@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logo DL Notes: folha com canto dobrado + monograma "DL" + traço de caneta -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Folha -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M34,28h30l12,12v38a4,4 0,0 1,-4 4h-38a4,4 0,0 1,-4 -4v-46a4,4 0,0 1,4 -4z" />
+    <!-- Canto dobrado -->
+    <path android:fillColor="#FFB4E4DE"
+        android:pathData="M64,28v8a4,4 0,0 0,4 4h8z" />
+    <!-- D -->
+    <path android:fillColor="#FF4338CA"
+        android:pathData="M37,46h7a9,9 0,0 1,0 18h-7zM41,50v10h3a5,5 0,0 0,0 -10z" />
+    <!-- L -->
+    <path android:fillColor="#FF14B8A6"
+        android:pathData="M56,46h4v14h9v4h-13z" />
+    <!-- Traço de caneta -->
+    <path android:strokeColor="#FF4338CA" android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M38,72c6,-4 10,4 16,0s10,4 16,0" />
+</vector>

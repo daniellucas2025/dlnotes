@@ -1,0 +1,309 @@
+package com.daniellucas.dlnotes.ui
+
+import android.app.Application
+import androidx.core.text.HtmlCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.daniellucas.dlnotes.DLNotesApp
+import com.daniellucas.dlnotes.data.*
+import com.daniellucas.dlnotes.sync.DriveSync
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+
+private val TAG_REGEX = Regex("(?<=^|\\s)#([\\p{L}\\p{N}_]+)")
+fun extractTags(text: String) = TAG_REGEX.findAll(text).map { it.groupValues[1].lowercase() }.distinct().joinToString(" ")
+fun htmlToPlain(html: String) = HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class NotesViewModel(app: Application) : AndroidViewModel(app) {
+    private val db = (app as DLNotesApp).db
+    private val settingsRepo = SettingsRepo(app)
+
+    val settings = settingsRepo.flow.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+    val query = MutableStateFlow("")
+    val folderFilter = MutableStateFlow<String?>(null)
+    val favoritesOnly = MutableStateFlow(false)
+    val copiedSnapshotPath = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    val notes: StateFlow<List<Note>> = combine(folderFilter, favoritesOnly, query, settings) { f, fav, q, s ->
+        listOf(f, fav, q.trim().removePrefix("#"), s)
+    }.flatMapLatest { args ->
+        val f = args[0] as String?; val fav = args[1] as Boolean; val q = args[2] as String; val s = args[3] as AppSettings
+        val dbFolder = if (f == "__PASTAS_ROOT__") null else f
+        db.notes().observe(dbFolder, q, s.sortOrder.name, s.pinFavoritesTop)
+            .map { list ->
+                val byFolder = if (f == "__PASTAS_ROOT__" && q.isBlank() && !fav) {
+                    list.filter { it.folderId == null }
+                } else list
+                if (fav) byFolder.filter { it.pinned } else byFolder
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allTags: StateFlow<List<String>> = db.notes().observe(null, "", SortOrder.MODIFIED.name, false)
+        .map { list -> list.flatMap { it.tags.split(' ') }.filter { it.isNotBlank() }.distinct().sorted() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val trash = db.notes().observeTrash().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val trashedFolders = db.folders().observeTrash().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val folders = db.folders().observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val folderCounts: StateFlow<Map<String, Int>> = combine(
+        db.notes().observe(null, "", SortOrder.MODIFIED.name, false),
+        folders
+    ) { list, folderList ->
+        val noteCounts = list.mapNotNull { it.folderId }.groupingBy { it }.eachCount()
+        val subCounts = folderList.mapNotNull { it.parentId }.groupingBy { it }.eachCount()
+        val rootNotes = list.count { it.folderId == null }
+        val rootFolders = folderList.count { it.parentId == null }
+        buildMap {
+            put("__PASTAS_ROOT__", rootFolders + rootNotes)
+            folderList.forEach { f ->
+                put(f.id, (noteCounts[f.id] ?: 0) + (subCounts[f.id] ?: 0))
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+    val syncStatus = MutableStateFlow<String?>(null)
+    private val autoSyncEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    init {
+        viewModelScope.launch {
+            settingsRepo.flow.first().let { s ->
+                DriveSync.schedule(getApplication(), s.syncEnabled && s.googleEmail != null, s.syncWifiOnly, s.syncIntervalMinutes)
+            }
+            launch {
+                @OptIn(kotlinx.coroutines.FlowPreview::class)
+                autoSyncEvents.debounce(2000L).collect {
+                    val s = settings.value
+                    if (s.syncEnabled && s.googleEmail != null && s.syncIntervalMinutes == 0) {
+                        runCatching {
+                            val count = DriveSync.syncNow(getApplication())
+                            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+                            syncStatus.value = "Sincronizado ($count notas) às $time"
+                        }
+                    }
+                }
+            }
+            while (true) {
+                val s = settings.value
+                if (s.syncEnabled && s.googleEmail != null && s.syncIntervalMinutes > 0) {
+                    val intervalMs = s.syncIntervalMinutes * 60_000L
+                    val elapsed = System.currentTimeMillis() - (s.lastSyncAt ?: 0L)
+                    if (elapsed >= intervalMs) {
+                        runCatching {
+                            val count = DriveSync.syncNow(getApplication())
+                            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+                            syncStatus.value = "Sincronizado ($count notas) às $time"
+                        }
+                    }
+                }
+                kotlinx.coroutines.delay(15_000L)
+            }
+        }
+    }
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) = viewModelScope.launch {
+        val next = transform(settings.value)
+        settingsRepo.update(next)
+        DriveSync.schedule(getApplication(), next.syncEnabled && next.googleEmail != null, next.syncWifiOnly, next.syncIntervalMinutes)
+    }
+
+    fun syncNow() = viewModelScope.launch {
+        syncStatus.value = "Sincronizando…"
+        syncStatus.value = runCatching {
+            val count = DriveSync.syncNow(getApplication())
+            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+            "Sincronizado ($count notas) às $time"
+        }.getOrElse { "Erro: ${it.message ?: "falha na conexão"}" }
+    }
+
+    private fun maybeSync() {
+        val s = settings.value
+        if (s.syncEnabled && s.googleEmail != null) {
+            if (s.syncIntervalMinutes == 0) autoSyncEvents.tryEmit(Unit)
+            DriveSync.triggerOnce(getApplication(), s.syncWifiOnly)
+        }
+    }
+
+    suspend fun load(id: String) = db.notes().get(id)
+
+    fun newNote(initialText: String?) = settings.value.let { s ->
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+        val paperSpec = s.defaultPaperSpec.ifBlank { s.paper.name }
+        Note(content = initialText.orEmpty(), plain = initialText.orEmpty(),
+            folderId = activeFolder ?: s.defaultFolderId, color = s.defaultColor, paper = paperSpec)
+    }
+
+    suspend fun createPdfNote(path: String, name: String): String {
+        val s = settings.value
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+        val paperSpec = s.defaultPaperSpec.ifBlank { s.paper.name }
+        val n = Note(
+            title = name.substringBeforeLast('.'),
+            folderId = activeFolder ?: s.defaultFolderId,
+            color = s.defaultColor,
+            paper = paperSpec,
+            attachments = serializeAttachments(listOf(NoteAttachment.PdfItem(path = path, name = name)))
+        )
+        db.notes().upsert(n)
+        maybeSync()
+        return n.id
+    }
+
+    suspend fun createMergedPdfNote(items: List<Pair<String, String>>): String {
+        val s = settings.value
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+        val paperSpec = s.defaultPaperSpec.ifBlank { s.paper.name }
+        val firstTitle = items.firstOrNull()?.second?.substringBeforeLast('.') ?: "PDF Unido"
+        val pdfAttachments = items.map { (path, name) -> NoteAttachment.PdfItem(path = path, name = name) }
+        val n = Note(
+            title = firstTitle,
+            folderId = activeFolder ?: s.defaultFolderId,
+            color = s.defaultColor,
+            paper = paperSpec,
+            attachments = serializeAttachments(pdfAttachments)
+        )
+        db.notes().upsert(n)
+        maybeSync()
+        return n.id
+    }
+
+    suspend fun createSeparatePdfNotes(items: List<Pair<String, String>>): List<String> {
+        val s = settings.value
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+        val paperSpec = s.defaultPaperSpec.ifBlank { s.paper.name }
+        val createdIds = mutableListOf<String>()
+        val baseTime = System.currentTimeMillis()
+        items.forEachIndexed { idx, (path, name) ->
+            val n = Note(
+                title = name.substringBeforeLast('.'),
+                folderId = activeFolder ?: s.defaultFolderId,
+                color = s.defaultColor,
+                paper = paperSpec,
+                attachments = serializeAttachments(listOf(NoteAttachment.PdfItem(path = path, name = name))),
+                createdAt = baseTime + idx,
+                updatedAt = baseTime + idx
+            )
+            db.notes().upsert(n)
+            createdIds += n.id
+        }
+        maybeSync()
+        return createdIds
+    }
+
+    fun save(note: Note) = viewModelScope.launch {
+        val plain = htmlToPlain(note.content)
+        if (note.title.isBlank() && plain.isBlank() && note.strokes.isBlank() && note.attachments.isBlank()) return@launch
+        db.notes().upsert(note.copy(plain = plain, tags = extractTags(plain), updatedAt = System.currentTimeMillis()))
+        maybeSync()
+    }
+
+    fun moveNoteToFolder(noteId: String, targetFolderId: String?) = viewModelScope.launch {
+        val n = db.notes().get(noteId) ?: return@launch
+        db.notes().upsert(n.copy(folderId = targetFolderId, updatedAt = System.currentTimeMillis()))
+        maybeSync()
+    }
+
+    fun moveNotesToFolder(noteIds: Collection<String>, targetFolderId: String?) = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        for (id in noteIds) {
+            val n = db.notes().get(id) ?: continue
+            db.notes().upsert(n.copy(folderId = targetFolderId, updatedAt = now))
+        }
+        maybeSync()
+    }
+
+    fun createFolderAndMove(name: String, color: Int = 0, parentId: String? = null, noteIds: Collection<String>) = viewModelScope.launch {
+        val clean = name.trim()
+        if (clean.isBlank()) return@launch
+        val f = Folder(name = clean, color = color, parentId = parentId)
+        db.folders().upsert(f)
+        val now = System.currentTimeMillis()
+        for (id in noteIds) {
+            val n = db.notes().get(id) ?: continue
+            db.notes().upsert(n.copy(folderId = f.id, updatedAt = now))
+        }
+        maybeSync()
+    }
+
+    suspend fun createFolder(name: String, color: Int = 0, parentId: String? = null): String? {
+        val clean = name.trim()
+        if (clean.isBlank()) return null
+        val f = Folder(name = clean, color = color, parentId = parentId)
+        db.folders().upsert(f)
+        maybeSync()
+        return f.id
+    }
+
+    fun moveFolderToParent(folderId: String, targetParentId: String?) = viewModelScope.launch {
+        if (folderId == targetParentId) return@launch
+        // Evita ciclo (mover pasta pai para dentro de sua própria subpasta)
+        var cur = targetParentId
+        while (cur != null) {
+            if (cur == folderId) return@launch
+            cur = folders.value.firstOrNull { it.id == cur }?.parentId
+        }
+        val f = folders.value.firstOrNull { it.id == folderId } ?: return@launch
+        db.folders().upsert(f.copy(parentId = targetParentId, updatedAt = System.currentTimeMillis()))
+        maybeSync()
+    }
+
+    fun togglePin(n: Note) = viewModelScope.launch { db.notes().upsert(n.copy(pinned = !n.pinned, updatedAt = System.currentTimeMillis())); maybeSync() }
+    fun toggleLock(n: Note) = viewModelScope.launch { db.notes().upsert(n.copy(isLocked = !n.isLocked, updatedAt = System.currentTimeMillis())); maybeSync() }
+    fun setCover(n: Note, cover: Int, coverImage: String = "") = viewModelScope.launch {
+        db.notes().upsert(n.copy(cover = cover, coverImage = coverImage, updatedAt = System.currentTimeMillis()))
+        maybeSync()
+    }
+    fun moveToTrash(n: Note) = viewModelScope.launch { db.notes().upsert(n.copy(deletedAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis())); maybeSync() }
+    fun restore(n: Note) = viewModelScope.launch {
+        // Se a pasta original ainda estiver na lixeira, restaura para "Todas as notas"
+        val folderActive = n.folderId == null || folders.value.any { it.id == n.folderId }
+        db.notes().upsert(n.copy(deletedAt = null, folderId = if (folderActive) n.folderId else null, updatedAt = System.currentTimeMillis()))
+        maybeSync()
+    }
+    fun deleteForever(n: Note) = viewModelScope.launch {
+        db.notes().upsert(n.copy(deletedAt = -1L, updatedAt = System.currentTimeMillis()))
+        maybeSync()
+    }
+    fun emptyTrash() = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        trash.value.forEach { db.notes().upsert(it.copy(deletedAt = -1L, updatedAt = now)) }
+        trashedFolders.value.forEach { db.folders().upsert(it.copy(deletedAt = -1L, updatedAt = now)) }
+        maybeSync()
+    }
+
+    fun addFolder(name: String, color: Int = 0, parentId: String? = null) = viewModelScope.launch {
+        db.folders().upsert(Folder(name = name.trim(), color = color, parentId = parentId)); maybeSync()
+    }
+    fun updateFolder(f: Folder) = viewModelScope.launch {
+        db.folders().upsert(f.copy(name = f.name.trim(), updatedAt = System.currentTimeMillis())); maybeSync()
+    }
+    fun deleteFolder(f: Folder) = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        // Move subpastas para o nível acima e envia a pasta (e suas notas) para a lixeira
+        folders.value.filter { it.parentId == f.id }.forEach { child ->
+            db.folders().upsert(child.copy(parentId = f.parentId, updatedAt = now))
+        }
+        db.notes().all().filter { it.folderId == f.id && it.deletedAt == null }.forEach { n ->
+            db.notes().upsert(n.copy(deletedAt = now, updatedAt = now))
+        }
+        db.folders().upsert(f.copy(deletedAt = now, updatedAt = now))
+        if (folderFilter.value == f.id) folderFilter.value = null
+        maybeSync()
+    }
+    fun restoreFolder(f: Folder) = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        val parentActive = f.parentId == null || folders.value.any { it.id == f.parentId }
+        db.folders().upsert(f.copy(deletedAt = null, parentId = if (parentActive) f.parentId else null, updatedAt = now))
+        // Restaura também notas que estavam nessa pasta e foram para a lixeira
+        db.notes().all().filter { it.folderId == f.id && it.deletedAt != null && it.deletedAt > 0 }.forEach { n ->
+            db.notes().upsert(n.copy(deletedAt = null, updatedAt = now))
+        }
+        maybeSync()
+    }
+    fun deleteFolderForever(f: Folder) = viewModelScope.launch {
+        db.notes().clearFolder(f.id)
+        db.folders().upsert(f.copy(deletedAt = -1L, updatedAt = System.currentTimeMillis()))
+        maybeSync()
+    }
+}

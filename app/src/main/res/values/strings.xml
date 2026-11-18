@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">DL Notes</string>
+    <string name="browser_label">Abrir no DL Notes</string>
+    <string name="google_web_client_id" translatable="false">571484828409-uvtfs8ljo9q1mgev286oef6uipgptspk.apps.googleusercontent.com</string>
+</resources>
