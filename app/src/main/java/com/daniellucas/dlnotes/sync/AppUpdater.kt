@@ -138,7 +138,23 @@ fun UpdatePromptDialog(
         title = { Text("Nova versão ${info.versionName} disponível", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(info.changelog, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Novidades desta versão:",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        info.changelog,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
                 if (downloading) {
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                     Text("Baixando atualização... ${(progress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)

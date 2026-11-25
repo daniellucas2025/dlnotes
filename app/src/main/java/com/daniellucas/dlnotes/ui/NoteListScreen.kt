@@ -1163,8 +1163,8 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     if (showLimitedTestDialog) {
         AlertDialog(
             onDismissRequest = { showLimitedTestDialog = false },
-            title = { Text("Versão de Teste Limitada") },
-            text = { Text("Esta compilação de teste limita a criação a no máximo 3 cadernos, além de restringir parte dos planners, adesivos e exportação sem marca d'água. Você pode desbloquear com seu e-mail e código individual.") },
+            title = { Text("Versão de Testes") },
+            text = { Text("Na versão de testes você pode criar até 3 cadernos, além de ter parte dos planners, adesivos e exportação com marca d'água. Desbloqueie com seu e-mail e código individual.") },
             confirmButton = {
                 Button(onClick = {
                     showLimitedTestDialog = false

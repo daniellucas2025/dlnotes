@@ -283,13 +283,15 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
             ListItem({ Text("Abrir lixeira") }, modifier = Modifier.clickable(onClick = onTrash))
 
             Section("Licença & Ativação")
-            val isLimited = com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx)
-            val activatedEmail = com.daniellucas.dlnotes.sync.LicenseManager.getActivatedEmail(ctx)
+            var licenseRefreshKey by remember { mutableIntStateOf(0) }
+            val isLimited = remember(licenseRefreshKey) { com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) }
+            val activatedEmail = remember(licenseRefreshKey) { com.daniellucas.dlnotes.sync.LicenseManager.getActivatedEmail(ctx) }
             var showActivateDialog by remember { mutableStateOf(false) }
             if (showActivateDialog) {
                 com.daniellucas.dlnotes.sync.ActivateLicenseDialog(
                     initialEmail = s.googleEmail ?: "",
                     onActivated = {
+                        licenseRefreshKey++
                         showActivateDialog = false
                         android.widget.Toast.makeText(ctx, "Licença ativada! Todos os recursos liberados.", android.widget.Toast.LENGTH_LONG).show()
                     },
@@ -301,17 +303,17 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                     Text(
                         when {
                             !BuildConfig.IS_LIMITED_TEST -> "Versão Completa"
-                            !isLimited -> "Licença Ativada (${activatedEmail ?: "E-mail"})"
-                            else -> "Versão de Teste Limitada"
+                            !isLimited -> "Ativado"
+                            else -> "Versão de Testes"
                         }
                     )
                 },
                 supportingContent = {
                     Text(
                         when {
-                            !BuildConfig.IS_LIMITED_TEST -> "Todos os recursos nativos liberados."
-                            !isLimited -> "Desbloqueado por código individual vinculado ao seu e-mail."
-                            else -> "Toque para desbloquear com seu e-mail e código individual."
+                            !BuildConfig.IS_LIMITED_TEST -> "Todos os recursos liberados."
+                            !isLimited -> "Licença ativada para ${activatedEmail ?: "seu e-mail"}. Todos os recursos liberados."
+                            else -> "Toque para ativar com seu e-mail e código individual."
                         }
                     )
                 },
@@ -345,7 +347,12 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
             )
 
             Section("Sobre")
-            ListItem({ Text("DL Notes") }, supportingContent = { Text("Versão ${BuildConfig.VERSION_NAME}") })
+            val aboutStatus = when {
+                !BuildConfig.IS_LIMITED_TEST -> "Versão ${BuildConfig.VERSION_NAME}"
+                !isLimited -> "Versão ${BuildConfig.VERSION_NAME} • Ativado"
+                else -> "Versão ${BuildConfig.VERSION_NAME} • Versão de Testes"
+            }
+            ListItem({ Text("DL Notes") }, supportingContent = { Text(aboutStatus) })
             ListItem({ Text("Licenças de código aberto") }, supportingContent = { Text("compose-rich-editor (Apache-2.0), AndroidX (Apache-2.0)") })
             Spacer(Modifier.height(32.dp))
         }
