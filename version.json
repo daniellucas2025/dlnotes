@@ -1,8 +1,8 @@
 {
-  "versionCode": 62,
-  "versionName": "0.9.14",
-  "changelog": "• Pop-up de atualização com seção destacada de novidades\n• Nome externo profissional: DL Notes Teste\n• Nas Configurações, status muda de \"Versão de Testes\" para \"Ativado\" ao desbloquear",
-  "apkFullUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-ChatGPT-v0.9.14-full-debug.apk",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-ChatGPT-v0.9.14-teste-limitado-debug.apk",
+  "versionCode": 63,
+  "versionName": "0.9.15",
+  "changelog": "• Nomes profissionais dos arquivos de instalação (DLNotes-v0.9.15.apk e DLNotes-v0.9.15-Teste.apk)\n• Exibição limpa da versão atual nas Configurações, sem código interno",
+  "apkFullUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.15.apk",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.15-Teste.apk",
   "mandatory": false
 }

@@ -331,7 +331,7 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
             }
             ListItem(
                 headlineContent = { Text(if (checkingUpdate) "Verificando atualizações..." else "Verificar atualizações") },
-                supportingContent = { Text("Versão atual: ${BuildConfig.VERSION_NAME} (cód. ${BuildConfig.VERSION_CODE})") },
+                supportingContent = { Text("Versão atual: ${BuildConfig.VERSION_NAME}") },
                 modifier = Modifier.clickable(enabled = !checkingUpdate) {
                     checkingUpdate = true
                     scope.launch {
