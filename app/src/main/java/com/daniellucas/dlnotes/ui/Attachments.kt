@@ -136,6 +136,10 @@ sealed class NoteAttachment {
         val pattern: String = "SOLID", // "SOLID" | "STRIPED" | "DOTS" | "GRADIENT"
         val revealed: Boolean = false,
     ) : NoteAttachment()
+    data class PageOrderItem(
+        override val id: String = "page_order",
+        val pages: List<Int> = listOf(0),
+    ) : NoteAttachment()
 }
 
 fun serializeAttachments(list: List<NoteAttachment>): String {
@@ -199,6 +203,11 @@ fun serializeAttachments(list: List<NoteAttachment>): String {
                 .put("color", a.color)
                 .put("pat", a.pattern)
                 .put("rev", a.revealed)
+            is NoteAttachment.PageOrderItem -> {
+                val pa = JSONArray()
+                for (p in a.pages) pa.put(p)
+                o.put("type", "page_order").put("pages", pa)
+            }
         }
         arr.put(o)
     }
@@ -286,6 +295,13 @@ fun deserializeAttachments(json: String): List<NoteAttachment> {
                         pattern = o.optString("pat", "SOLID"),
                         revealed = o.optBoolean("rev", false),
                     ))
+                    "page_order" -> {
+                        val pa = o.optJSONArray("pages")
+                        val pages = if (pa == null) listOf(0) else buildList {
+                            for (j in 0 until pa.length()) add(pa.optInt(j, 0))
+                        }.ifEmpty { listOf(0) }
+                        add(NoteAttachment.PageOrderItem(id = id, pages = pages))
+                    }
                 }
             }
         }
@@ -1133,7 +1149,14 @@ fun CheckAttachmentRow(
 }
 
 /** Exporta a nota (PDFs com todas as anotações embutidas / Flatten PDF, traços S Pen, adesivos e notas) e compartilha. */
-suspend fun exportAndSharePdf(ctx: Context, title: String, plain: String, attachments: List<NoteAttachment>, strokes: List<InkStroke>) {
+suspend fun exportAndSharePdf(
+    ctx: Context,
+    title: String,
+    plain: String,
+    attachments: List<NoteAttachment>,
+    strokes: List<InkStroke>,
+    paperSpec: String = ""
+) {
     val file = withContext(Dispatchers.IO) {
         val doc = PdfDocument()
         val pageW = 1080; val pageH = 1528
@@ -1141,6 +1164,11 @@ suspend fun exportAndSharePdf(ctx: Context, title: String, plain: String, attach
         val pdfItems = attachments.filterIsInstance<NoteAttachment.PdfItem>()
         val textBoxes = attachments.filterIsInstance<NoteAttachment.TextBoxItem>()
         val stickers = attachments.filterIsInstance<NoteAttachment.StickerItem>()
+        val templatePdfPath = when {
+            paperSpec.startsWith("asset_pdf:") -> runCatching { com.daniellucas.dlnotes.data.BuiltInPdfPlanners.resolveFile(ctx, paperSpec).absolutePath }.getOrNull()
+            paperSpec.startsWith("custom_pdf:") -> paperSpec.substringAfter(":")
+            else -> null
+        }
 
         fun drawInkList(c: android.graphics.Canvas, list: List<InkStroke>, yOffset: Float = 0f, scaleX: Float = 1f, scaleY: Float = 1f) {
             for (s in list) {
@@ -1215,6 +1243,33 @@ suspend fun exportAndSharePdf(ctx: Context, title: String, plain: String, attach
                     globalIdx++
                 }
             }
+        } else if (templatePdfPath != null && File(templatePdfPath).exists()) {
+            val tplPages = getPdfPageCount(templatePdfPath).coerceAtLeast(1)
+            for (pIdx in 0 until tplPages) {
+                val bmp = renderPdfPageThumbnail(templatePdfPath, pIdx, pageW, 0)
+                val curW = bmp?.width ?: pageW
+                val curH = bmp?.height ?: pageH
+                val pg = doc.startPage(PdfDocument.PageInfo.Builder(curW, curH, pageNum++).create())
+                val c = pg.canvas
+                c.drawColor(android.graphics.Color.WHITE)
+                if (bmp != null) {
+                    c.drawBitmap(bmp, 0f, 0f, null)
+                    bmp.recycle()
+                }
+                if (pIdx == 0 && plain.isNotBlank()) {
+                    val pBody = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 30f; color = android.graphics.Color.DKGRAY }
+                    var y = 100f
+                    plain.lines().forEach { line ->
+                        if (y < curH - 80) { c.drawText(line.take(65), 60f, y, pBody); y += 40f }
+                    }
+                }
+                val yStart = pIdx * curH.toFloat()
+                val yEnd = yStart + curH
+                val pageStrokes = strokes.filter { s -> s.points.any { it.y in yStart..yEnd } }
+                drawInkList(c, pageStrokes, yOffset = yStart)
+                drawPageOverlays(c, pIdx, curW, curH)
+                doc.finishPage(pg)
+            }
         } else {
             val page1 = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum++).create())
             val c = page1.canvas
@@ -1269,6 +1324,9 @@ suspend fun exportAndShareMarkdown(ctx: Context, title: String, plain: String, a
             boxes.forEach { b -> sb.append("- (Pág. ${b.pageIndex + 1}) ").append(b.text).append('\n') }
         }
         val out = File(ctx.cacheDir, "${title.ifBlank { "DLNotes" }.take(30)}.md")
+        if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx)) {
+            sb.append("\n---\n*Exportado na versão de teste DLNotes*\n")
+        }
         out.writeText(sb.toString(), Charsets.UTF_8)
         out
     }
@@ -1279,23 +1337,32 @@ suspend fun exportAndShareMarkdown(ctx: Context, title: String, plain: String, a
     ))
 }
 
-suspend fun exportAndSharePng(ctx: Context, title: String, plain: String, attachments: List<NoteAttachment>, strokes: List<InkStroke>) {
+suspend fun exportAndSharePng(ctx: Context, title: String, plain: String, attachments: List<NoteAttachment>, strokes: List<InkStroke>, paperSpec: String = "") {
     val file = withContext(Dispatchers.IO) {
         val pageW = 1080; val pageH = 1528
         val bmp = Bitmap.createBitmap(pageW, pageH, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(android.graphics.Color.WHITE)
         val firstPdf = attachments.filterIsInstance<NoteAttachment.PdfItem>().firstOrNull()
+        val templatePdfPath = when {
+            paperSpec.startsWith("asset_pdf:") -> runCatching { com.daniellucas.dlnotes.data.BuiltInPdfPlanners.resolveFile(ctx, paperSpec).absolutePath }.getOrNull()
+            paperSpec.startsWith("custom_pdf:") -> paperSpec.substringAfter(":")
+            else -> null
+        }
         if (firstPdf != null) {
             val spec = firstPdf.pages.firstOrNull() ?: PdfPageSpec(0, 0)
             cachedPdfPageBitmap(firstPdf.path, spec.srcPage, pageW, spec.rotation)?.let { pdfBmp ->
+                c.drawBitmap(pdfBmp.asAndroidBitmap(), null, android.graphics.RectF(0f, 0f, pageW.toFloat(), pageH.toFloat()), null)
+            }
+        } else if (templatePdfPath != null) {
+            cachedPdfPageBitmap(templatePdfPath, 0, pageW, 0)?.let { pdfBmp ->
                 c.drawBitmap(pdfBmp.asAndroidBitmap(), null, android.graphics.RectF(0f, 0f, pageW.toFloat(), pageH.toFloat()), null)
             }
         }
         val pTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 46f; isFakeBoldText = true; color = android.graphics.Color.BLACK }
         val pBody = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 30f; color = android.graphics.Color.DKGRAY }
         var y = 80f
-        if (firstPdf == null) {
+        if (firstPdf == null && templatePdfPath == null) {
             if (title.isNotBlank()) { c.drawText(title, 60f, y, pTitle); y += 64f }
             plain.lines().forEach { line -> if (y < pageH - 80) { c.drawText(line.take(65), 60f, y, pBody); y += 40f } }
         }
@@ -1310,6 +1377,10 @@ suspend fun exportAndSharePng(ctx: Context, title: String, plain: String, attach
                 c.drawLine(a.x, a.y, b.x, b.y, sp)
             }
         }
+        if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx)) {
+            val wmP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.DKGRAY; textSize = 24f; isFakeBoldText = true; alpha = 160 }
+            c.drawText("Versão de Teste • DLNotes", pageW - 330f, pageH - 28f, wmP)
+        }
         val out = File(ctx.cacheDir, "${title.ifBlank { "DLNotes" }.take(30)}.png")
         FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
         bmp.recycle()
@@ -1322,11 +1393,18 @@ suspend fun exportAndSharePng(ctx: Context, title: String, plain: String, attach
     ))
 }
 
-suspend fun printNoteAsPdf(ctx: Context, title: String, plain: String, attachments: List<NoteAttachment>, strokes: List<InkStroke>) {
+suspend fun printNoteAsPdf(ctx: Context, title: String, plain: String, attachments: List<NoteAttachment>, strokes: List<InkStroke>, paperSpec: String = "") {
     val file = withContext(Dispatchers.IO) {
         val firstPdf = attachments.filterIsInstance<NoteAttachment.PdfItem>().firstOrNull()
+        val templatePdfPath = when {
+            paperSpec.startsWith("asset_pdf:") -> runCatching { com.daniellucas.dlnotes.data.BuiltInPdfPlanners.resolveFile(ctx, paperSpec).absolutePath }.getOrNull()
+            paperSpec.startsWith("custom_pdf:") -> paperSpec.substringAfter(":")
+            else -> null
+        }
         if (firstPdf != null && strokes.isEmpty() && File(firstPdf.path).exists()) {
             File(firstPdf.path)
+        } else if (templatePdfPath != null && strokes.isEmpty() && plain.isBlank() && File(templatePdfPath).exists()) {
+            File(templatePdfPath)
         } else {
             val doc = PdfDocument()
             val pageW = 1080; val pageH = 1528
@@ -1337,6 +1415,10 @@ suspend fun printNoteAsPdf(ctx: Context, title: String, plain: String, attachmen
             if (firstPdf != null) {
                 val spec = firstPdf.pages.firstOrNull() ?: PdfPageSpec(0, 0)
                 cachedPdfPageBitmap(firstPdf.path, spec.srcPage, pageW, spec.rotation)?.let { pdfBmp ->
+                    c.drawBitmap(pdfBmp.asAndroidBitmap(), null, android.graphics.RectF(0f, 0f, pageW.toFloat(), pageH.toFloat()), null)
+                }
+            } else if (templatePdfPath != null) {
+                cachedPdfPageBitmap(templatePdfPath, 0, pageW, 0)?.let { pdfBmp ->
                     c.drawBitmap(pdfBmp.asAndroidBitmap(), null, android.graphics.RectF(0f, 0f, pageW.toFloat(), pageH.toFloat()), null)
                 }
             } else {
@@ -1364,46 +1446,9 @@ suspend fun printNoteAsPdf(ctx: Context, title: String, plain: String, attachmen
             out
         }
     }
-    val pm = ctx.getSystemService(Context.PRINT_SERVICE) as? android.print.PrintManager ?: return
-    val jobName = "DLNotes_${title.ifBlank { "Nota" }}"
-    pm.print(jobName, object : android.print.PrintDocumentAdapter() {
-        override fun onLayout(
-            oldAttributes: android.print.PrintAttributes?,
-            newAttributes: android.print.PrintAttributes?,
-            cancellationSignal: android.os.CancellationSignal?,
-            callback: LayoutResultCallback?,
-            extras: android.os.Bundle?
-        ) {
-            if (cancellationSignal?.isCanceled == true) {
-                callback?.onLayoutCancelled()
-                return
-            }
-            val info = android.print.PrintDocumentInfo.Builder("$jobName.pdf")
-                .setContentType(android.print.PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                .build()
-            callback?.onLayoutFinished(info, true)
-        }
-
-        override fun onWrite(
-            pages: Array<out android.print.PageRange>?,
-            destination: ParcelFileDescriptor?,
-            cancellationSignal: android.os.CancellationSignal?,
-            callback: WriteResultCallback?
-        ) {
-            if (destination == null) {
-                callback?.onWriteFailed("Destino inválido")
-                return
-            }
-            runCatching {
-                file.inputStream().use { input ->
-                    FileOutputStream(destination.fileDescriptor).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                callback?.onWriteFinished(arrayOf(android.print.PageRange.ALL_PAGES))
-            }.onFailure {
-                callback?.onWriteFailed(it.localizedMessage)
-            }
-        }
-    }, null)
+    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+    ctx.startActivity(Intent.createChooser(
+        Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        "Imprimir / Salvar PDF"
+    ))
 }

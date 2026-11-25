@@ -1,0 +1,224 @@
+package com.daniellucas.dlnotes.mindmap
+
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class MindMapModuleTest {
+
+    @Test
+    fun `templates create valid non-empty documents`() {
+        assertTrue(MindMapTemplates.all.size >= 7)
+        MindMapTemplates.all.forEach { tpl ->
+            val doc = tpl.builder()
+            assertTrue(doc.title.isNotBlank())
+            assertTrue(doc.root.text.isNotBlank())
+            val layout = MindMapLayoutEngine.compute(doc)
+            assertTrue(layout.nodes.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `tree operations add child sibling duplicate reparent and prevent cycles`() {
+        var root = MindMapNode(id = "root", text = "Central")
+        val c1 = MindMapNode(id = "c1", text = "Ramo 1")
+        val c2 = MindMapNode(id = "c2", text = "Ramo 2")
+        root = MindMapTreeOps.addChild(root, "root", c1)
+        root = MindMapTreeOps.addSibling(root, "c1", c2)
+        assertEquals(2, root.children.size)
+
+        val g1 = MindMapNode(id = "g1", text = "Neto 1")
+        root = MindMapTreeOps.addChild(root, "c1", g1)
+        assertEquals(1, MindMapTreeOps.findNode(root, "c1")?.children?.size)
+
+        // Prevenir ciclo: mover c1 para dentro de g1 (seu próprio filho) não deve alterar a árvore
+        val cycleAttempt = MindMapTreeOps.reparentNode(root, "c1", "g1")
+        assertNotNull(MindMapTreeOps.findNode(cycleAttempt, "c1"))
+        assertEquals(2, cycleAttempt.children.size)
+
+        // Mover g1 para c2 deve funcionar
+        val reparented = MindMapTreeOps.reparentNode(root, "g1", "c2")
+        assertEquals(0, MindMapTreeOps.findNode(reparented, "c1")?.children?.size)
+        assertEquals(1, MindMapTreeOps.findNode(reparented, "c2")?.children?.size)
+
+        // Duplicar c2
+        val (duplicated, dupId) = MindMapTreeOps.duplicateNode(reparented, "c2")
+        assertNotNull(dupId)
+        assertEquals(3, duplicated.children.size)
+
+        // Excluir nunca remove a raiz
+        val afterDelete = MindMapTreeOps.deleteNodes(duplicated, setOf("root", "c1"))
+        assertEquals("root", afterDelete.id)
+        assertNull(MindMapTreeOps.findNode(afterDelete, "c1"))
+    }
+
+    @Test
+    fun `all 11 layouts compute valid bounds and positions`() {
+        val doc = MindMapTemplates.all.first { it.id == "brainstorm" }.builder()
+        MindMapLayoutType.entries.forEach { layoutType ->
+            val res = MindMapLayoutEngine.compute(doc.copy(layout = layoutType))
+            assertTrue("Layout $layoutType should position nodes", res.nodes.isNotEmpty())
+            assertTrue(res.contentWidth > 0f)
+            assertTrue(res.contentHeight > 0f)
+        }
+    }
+
+    @Test
+    fun `style manager applies themes and scopes`() {
+        val base = MindMapDocument(
+            root = MindMapNode(
+                id = "r",
+                text = "Root",
+                children = listOf(
+                    MindMapNode(id = "a", text = "A", children = listOf(MindMapNode(id = "a1", text = "A1"))),
+                    MindMapNode(id = "b", text = "B"),
+                )
+            )
+        )
+        val dark = MindMapStyleManager.applyTheme(base, MindMapThemePreset.DARK_SLATE, appIsDark = true)
+        assertTrue(dark.theme.isDark)
+
+        val branchStyled = MindMapStyleManager.applyStyleToBranch(dark, "a") { it.copy(bold = true, shape = NodeShape.PILL) }
+        assertTrue(MindMapTreeOps.findNode(branchStyled.root, "a")?.style?.bold == true)
+        assertTrue(MindMapTreeOps.findNode(branchStyled.root, "a1")?.style?.bold == true)
+        assertFalse(MindMapTreeOps.findNode(branchStyled.root, "b")?.style?.bold == true)
+    }
+
+    @Test
+    fun `history undo and redo restore exact snapshots`() {
+        val history = MindMapHistory()
+        val d0 = MindMapDocument(title = "V0")
+        history.push(d0)
+        val d1 = d0.copy(title = "V1")
+        history.push(d1)
+        val d2 = d1.copy(title = "V2")
+
+        assertTrue(history.canUndo)
+        val u1 = history.undo(d2)!!
+        assertEquals("V1", u1.title)
+        val u0 = history.undo(u1)!!
+        assertEquals("V0", u0.title)
+        assertFalse(history.canUndo)
+        assertTrue(history.canRedo)
+        val r1 = history.redo(u0)!!
+        assertEquals("V1", r1.title)
+    }
+
+    @Test
+    fun `storage json round trip preserves nodes tasks attachments cross connections and ink`() {
+        val doc = MindMapDocument(
+            title = "Mapa Completo",
+            layout = MindMapLayoutType.ORG_CHART,
+            root = MindMapNode(
+                id = "r",
+                text = "Central",
+                noteBody = "Nota detalhada",
+                tags = listOf("estudo", "android"),
+                emojis = listOf("🎯"),
+                task = NodeTaskInfo(isTask = true, completed = false, priority = 1, progress = 40),
+                attachments = listOf(NodeAttachmentRef(kind = "NOTE_LINK", label = "Resumo", uriOrPath = "dlnotes://note/123", linkedNoteId = "123")),
+                children = listOf(MindMapNode(id = "c1", text = "Filho 1"))
+            ),
+            crossConnections = listOf(CrossConnection(fromNodeId = "r", toNodeId = "c1", label = "Depende")),
+            boundaries = listOf(NodeBoundary(nodeIds = listOf("c1"), label = "Grupo")),
+            floatingBoxes = listOf(FloatingTextBox(text = "Obs")),
+            inkStrokes = listOf(MindMapInkStroke(points = listOf(MindMapInkPoint(10f, 20f), MindMapInkPoint(30f, 40f)), color = 0xFF0000)),
+        )
+        val json = MindMapStorage.toJson(doc)
+        val restored = MindMapStorage.fromJson(json)
+        assertNotNull(restored)
+        assertEquals("Mapa Completo", restored!!.title)
+        assertEquals(MindMapLayoutType.ORG_CHART, restored.layout)
+        assertEquals(1, restored.root.task?.priority)
+        assertEquals(1, restored.root.attachments.size)
+        assertEquals(1, restored.crossConnections.size)
+        assertEquals(1, restored.boundaries.size)
+        assertEquals(1, restored.floatingBoxes.size)
+        assertEquals(1, restored.inkStrokes.size)
+    }
+
+    @Test
+    fun `search filter and stats work accurately`() {
+        val doc = MindMapDocument(
+            root = MindMapNode(
+                id = "r",
+                text = "Projeto",
+                children = listOf(
+                    MindMapNode(id = "t1", text = "Backend API", tags = listOf("dev"), task = NodeTaskInfo(completed = true, priority = 1)),
+                    MindMapNode(id = "t2", text = "UI Compose", tags = listOf("ui"), task = NodeTaskInfo(completed = false, priority = 2)),
+                )
+            )
+        )
+        val stats = MindMapSearch.computeStats(doc)
+        assertEquals(3, stats.totalNodes)
+        assertEquals(2, stats.totalTasks)
+        assertEquals(1, stats.completedTasks)
+        assertEquals(1, stats.pendingTasks)
+
+        assertEquals(1, MindMapSearch.search(doc, "Compose").size)
+        assertEquals(1, MindMapSearch.search(doc, "", MindMapFilterMode.TASKS_PENDING).size)
+        assertEquals(1, MindMapSearch.search(doc, "", MindMapFilterMode.HIGH_PRIORITY).size)
+    }
+
+    @Test
+    fun `import export markdown opml svg and xmind zip work`() {
+        val doc = MindMapTemplates.all.first { it.id == "project" }.builder()
+        val md = MindMapImportExport.toMarkdown(doc)
+        val fromMd = MindMapImportExport.fromMarkdown(md)
+        assertEquals(doc.root.text, fromMd.root.text)
+        assertEquals(doc.root.children.size, fromMd.root.children.size)
+
+        val svg = MindMapImportExport.toSvg(doc)
+        assertTrue(svg.contains("<svg") && svg.contains("</svg>"))
+
+        val txt = MindMapImportExport.toStructuredText(doc)
+        assertTrue(txt.contains("├──") || txt.contains("└──"))
+
+        // Teste OPML
+        val opml = MindMapImportExport.toOpml(doc)
+        assertTrue(opml.contains("<opml"))
+
+        // Teste .xmind (ZIP com content.json)
+        val xmindJson = """[{"id":"s1","title":"XMind Test","rootTopic":{"id":"r1","title":"Root X","children":{"attached":[{"id":"c1","title":"Child X"}]}}}]"""
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(ZipEntry("content.json"))
+            zos.write(xmindJson.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        val importedXmind = MindMapImportExport.fromXMindStream(ByteArrayInputStream(baos.toByteArray())).getOrThrow()
+        assertEquals("XMind Test", importedXmind.title)
+        assertEquals("Root X", importedXmind.root.text)
+        assertEquals("Child X", importedXmind.root.children.first().text)
+    }
+
+    @Test
+    fun `ai bridge generates reviewable proposals without mutating original`() = runTest {
+        val doc = MindMapDocument(root = MindMapNode(id = "r", text = "Inteligência Artificial"))
+        val proposal = LocalMindMapAiBridge.expandTopic(doc, "r")
+        assertTrue(proposal.operations.isNotEmpty())
+        assertEquals(0, doc.root.children.size) // Original intacto
+
+        val applied = LocalMindMapAiBridge.applyProposal(doc, proposal)
+        assertEquals(4, applied.root.children.size)
+    }
+
+    @Test
+    fun `large map with 600 nodes computes layout and search quickly`() {
+        val children = (1..20).map { b ->
+            MindMapNode(
+                text = "Ramo $b",
+                children = (1..29).map { sub -> MindMapNode(text = "Tópico $b.$sub") }
+            )
+        }
+        val bigDoc = MindMapDocument(root = MindMapNode(text = "Mapa Grande", children = children))
+        val layout = MindMapLayoutEngine.compute(bigDoc)
+        assertEquals(601, layout.nodes.size)
+        val hits = MindMapSearch.search(bigDoc, "15.20")
+        assertEquals(1, hits.size)
+    }
+}

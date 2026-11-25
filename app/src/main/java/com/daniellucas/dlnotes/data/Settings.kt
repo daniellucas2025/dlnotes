@@ -20,24 +20,33 @@ enum class PageSizePreset(val label: String, val aspectRatio: Float) {
     SQUARE("Quadrado (1:1)", 1f),
 }
 enum class PaperTemplate(val label: String, val category: String) {
-    BLANK("Em branco", "Notas"),
-    LINED("Pautado", "Notas"),
-    GRID("Quadriculado", "Notas"),
-    DOTTED("Pontilhado", "Notas"),
-    CHECKLIST("Lista de verificação", "Lista"),
-    TWO_COLUMN_LIST("Lista em 2 colunas", "Lista"),
-    DAILY_PLANNER("Planejador diário", "Plano"),
-    WEEKLY_PLANNER("Plano semanal", "Plano"),
-    MONTHLY_PLANNER("Plano mensal", "Plano"),
-    MEETING_NOTES("Notas de reunião", "Notas"),
-    CORNELL("Método Cornell", "Plano"),
-    CALLIGRAPHY("Caligrafia", "Notas"),
-    MUSIC("Partitura musical", "Notas"),
-    ISOMETRIC("Grade Isométrica (30°)", "Notas"),
-    HEXAGONAL("Hexagonal (Química)", "Notas"),
-    HABIT_TRACKER("Rastreador de Hábitos", "Plano"),
-    STORYBOARD("Storyboard / Quadros", "Plano"),
-    BULLET_JOURNAL("Bullet Journal", "Lista"),
+    // --- 1. PLANNERS & ORGANIZAÇÃO ("Planners") ---
+    DAILY_PLANNER("Planner Diário Essencial", "Planners"),
+    WEEKLY_PLANNER("Planner Semanal de Rotina", "Planners"),
+    MONTHLY_PLANNER("Planner Mensal Estruturado", "Planners"),
+    STUDY_PLANNER("Cronograma de Estudos & Revisões", "Planners"),
+    FINANCIAL_PLANNER("Planner Financeiro & Orçamento", "Planners"),
+
+    // --- 2. FOLHAS & CADERNOS ("Folhas") ---
+    BLANK("Folha Lisa / Em Branco", "Folhas"),
+    LINED("Pautado Universitário 8mm", "Folhas"),
+    GRID("Quadriculado Técnico 5mm", "Folhas"),
+    DOTTED("Pontilhado Bullet Journal 5mm", "Folhas"),
+    CORNELL("Método Cornell Estruturado", "Folhas"),
+
+    // --- 3. CONCURSOS & VESTIBULARES ("Concursos") ---
+    LAW_NOTEBOOK("Caderno de Legislação & Artigos", "Concursos"),
+    ERROR_NOTEBOOK("Caderno de Erros & Simulado", "Concursos"),
+    CASE_LAW("Fichamento de Súmulas & Informativos", "Concursos"),
+    SYLLABUS_CYCLE("Ciclo de Estudos & Metas de Edital", "Concursos"),
+    ESSAY_SHEET("Caderno de Redação & Peças Práticas", "Concursos"),
+
+    // --- 4. LISTAS & PRODUTIVIDADE ("Listas") ---
+    CHECKLIST("Lista de Tarefas com Checkbox", "Listas"),
+    TWO_COLUMN_LIST("Lista Dupla de Prioridades", "Listas"),
+    KANBAN_BOARD("Quadro Ágil Kanban", "Listas"),
+    EISENHOWER_MATRIX("Matriz de Eisenhower 4Q", "Listas"),
+    VOCABULARY_LIST("Ficha de Vocabulário & Conceitos", "Listas"),
 }
 enum class SortOrder(val label: String) { MODIFIED("Data de modificação"), CREATED("Data de criação"), TITLE("Título") }
 enum class ListLayout(val label: String) { GRID("Grade"), LIST("Lista"), SIMPLE("Lista simples") }
@@ -89,6 +98,9 @@ data class AppSettings(
     // Ferramentas de caneta e posição da barra ("BOTTOM" | "TOP" | "LEFT" | "RIGHT")
     val penStateJson: String = "",
     val toolbarDock: String = "BOTTOM",
+    // Workspaces / Múltiplos Perfis de Usuário
+    val currentWorkspace: String = "Pessoal",
+    val availableWorkspaces: String = "Pessoal,Estudos,Trabalho",
 )
 
 class SettingsRepo(private val ctx: Context) {
@@ -129,6 +141,8 @@ class SettingsRepo(private val ctx: Context) {
         val trashDays = intPreferencesKey("trashDays")
         val penStateJson = stringPreferencesKey("penStateJson")
         val toolbarDock = stringPreferencesKey("toolbarDock")
+        val currentWorkspace = stringPreferencesKey("currentWorkspace")
+        val availableWorkspaces = stringPreferencesKey("availableWorkspaces")
     }
 
     val flow: Flow<AppSettings> = ctx.store.data.map { p ->
@@ -170,6 +184,8 @@ class SettingsRepo(private val ctx: Context) {
             trashDays = p[K.trashDays] ?: d.trashDays,
             penStateJson = p[K.penStateJson] ?: d.penStateJson,
             toolbarDock = p[K.toolbarDock] ?: d.toolbarDock,
+            currentWorkspace = p[K.currentWorkspace] ?: d.currentWorkspace,
+            availableWorkspaces = p[K.availableWorkspaces] ?: d.availableWorkspaces,
         )
     }
 
@@ -191,5 +207,7 @@ class SettingsRepo(private val ctx: Context) {
         p[K.listLayout] = s.listLayout.name; p[K.sortOrder] = s.sortOrder.name; p[K.pinFavoritesTop] = s.pinFavoritesTop
         p[K.lockWithBiometrics] = s.lockWithBiometrics; p[K.trashDays] = s.trashDays
         p[K.penStateJson] = s.penStateJson; p[K.toolbarDock] = s.toolbarDock
+        p[K.currentWorkspace] = s.currentWorkspace
+        p[K.availableWorkspaces] = s.availableWorkspaces
     }
 }

@@ -284,12 +284,14 @@ object DriveSync {
 
 private fun Folder.toJson() = JSONObject().apply {
     put("id", id); put("name", name); put("color", color); put("parentId", parentId ?: JSONObject.NULL)
+    put("workspace", workspace)
     put("updatedAt", updatedAt); put("deletedAt", deletedAt ?: JSONObject.NULL)
 }
 private fun JSONObject.toFolder() = Folder(
     id = getString("id"), name = getString("name"),
     color = optInt("color", 0),
     parentId = if (isNull("parentId")) null else optString("parentId"),
+    workspace = optString("workspace", "Pessoal"),
     updatedAt = optLong("updatedAt", 0L),
     deletedAt = if (isNull("deletedAt")) null else optLong("deletedAt")
 )
@@ -299,6 +301,8 @@ private fun Note.toJson() = JSONObject().apply {
     put("folderId", folderId ?: JSONObject.NULL); put("tags", tags)
     put("pinned", pinned); put("color", color); put("cover", cover); put("coverImage", coverImage)
     put("isLocked", isLocked); put("bookmarkedPages", bookmarkedPages)
+    put("docType", docType); put("mindMapData", mindMapData)
+    put("workspace", workspace)
     put("createdAt", createdAt); put("updatedAt", updatedAt)
     put("deletedAt", deletedAt ?: JSONObject.NULL)
 }
@@ -311,6 +315,8 @@ private fun JSONObject.toNote() = Note(
     tags = optString("tags", ""), pinned = optBoolean("pinned", false),
     color = optInt("color", 0), cover = optInt("cover", 0), coverImage = optString("coverImage", ""),
     isLocked = optBoolean("isLocked", false), bookmarkedPages = optString("bookmarkedPages", ""),
+    docType = optString("docType", "NOTE"), mindMapData = optString("mindMapData", ""),
+    workspace = optString("workspace", "Pessoal"),
     createdAt = optLong("createdAt", 0L),
     updatedAt = optLong("updatedAt", 0L),
     deletedAt = if (isNull("deletedAt")) null else optLong("deletedAt")

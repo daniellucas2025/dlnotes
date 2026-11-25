@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.daniellucas.dlnotes.data.MindMapMode
@@ -152,6 +153,7 @@ fun EditorScreen(
     noteId: String?,
     initialText: String?,
     onOpenNote: (String) -> Unit = {},
+    onOpenMindMap: (String) -> Unit = onOpenNote,
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -177,9 +179,9 @@ fun EditorScreen(
     var pdfSearching by remember { mutableStateOf(false) }
     var focusCheckId by remember { mutableStateOf<String?>(null) }
     var currentVisiblePdfPage by remember { mutableIntStateOf(0) }
-    var individualPageCount by remember { mutableIntStateOf(1) }
+    val notePages = remember(noteId) { mutableStateListOf(0) }
     var holdingBottom by remember { mutableStateOf(false) }
-    var bottomHoldSeconds by remember { mutableIntStateOf(20) }
+    var bottomHoldSeconds by remember { mutableIntStateOf(12) }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     var targetPdfSearchPage by remember { mutableStateOf<Int?>(null) }
     var shapeFill by remember { mutableStateOf(false) }
@@ -273,6 +275,20 @@ fun EditorScreen(
 
     // Anexos (PDF, imagens, áudios, checklists) e gravador de voz
     val attachments = remember { mutableStateListOf<NoteAttachment>() }
+    LaunchedEffect(noteId, attachments.size) {
+        val maxAttPage = attachments.maxOfOrNull { att ->
+            when (att) {
+                is NoteAttachment.StickerItem -> att.pageIndex
+                is NoteAttachment.TextBoxItem -> att.pageIndex
+                is NoteAttachment.StudyTapeItem -> att.pageIndex
+                is NoteAttachment.LinkItem -> att.pageIndex
+                else -> 0
+            }
+        } ?: 0
+        while (notePages.size <= maxAttPage) {
+            notePages.add(0)
+        }
+    }
     var recorder by remember { mutableStateOf<Pair<MediaRecorder, File>?>(null) }
 
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -451,9 +467,24 @@ fun EditorScreen(
             pdfScrollHorizontal = settings.pdfScrollHorizontal
             pdfColorFilterMode = 0
         }
-        val initMode = if (attachments.any { it is NoteAttachment.PdfItem }) EditorMode.PEN else EditorMode.TEXT
+        val initMode = if (attachments.any { it is NoteAttachment.PdfItem } || n.paper.startsWith("asset_pdf:") || n.paper.startsWith("custom_pdf:")) EditorMode.PEN else EditorMode.TEXT
         mode = initMode
         lastEditMode = initMode
+        val savedOrder = attachments.filterIsInstance<NoteAttachment.PageOrderItem>().firstOrNull()?.pages
+        if (!savedOrder.isNullOrEmpty()) {
+            notePages.clear()
+            notePages.addAll(savedOrder)
+        } else {
+            val tplCount = when {
+                n.paper.startsWith("asset_pdf:") -> com.daniellucas.dlnotes.data.BuiltInPdfPlanners.findBySpec(n.paper)?.pageCount ?: 1
+                n.paper.startsWith("custom_pdf:") -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    getPdfPageCount(n.paper.removePrefix("custom_pdf:")).coerceAtLeast(1)
+                }
+                else -> 1
+            }
+            notePages.clear()
+            notePages.addAll((0 until tplCount).toList())
+        }
         if (n.strokes.isBlank()) {
             val defaultPen = when (settings.penTipStyle) {
                 "Ponta fina" -> PenType.FOUNTAIN
@@ -480,11 +511,20 @@ fun EditorScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    fun current() = n.copy(
-        content = autoLinkHtml(rich.toHtml()),
-        strokes = serializeStrokes(strokes),
-        attachments = serializeAttachments(attachments)
-    )
+    fun syncPageOrderAttachment() {
+        val idx = attachments.indexOfFirst { it is NoteAttachment.PageOrderItem }
+        val order = NoteAttachment.PageOrderItem(pages = notePages.toList())
+        if (idx >= 0) attachments[idx] = order else attachments.add(order)
+    }
+
+    fun current(): Note {
+        syncPageOrderAttachment()
+        return n.copy(
+            content = autoLinkHtml(rich.toHtml()),
+            strokes = serializeStrokes(strokes),
+            attachments = serializeAttachments(attachments)
+        )
+    }
     fun saveAndBack() { vm.save(current()); onBack() }
     BackHandler { saveAndBack() }
 
@@ -499,6 +539,28 @@ fun EditorScreen(
 
     val bg = NoteColors.getOrElse(n.color) { Color.Unspecified }
     val paper = runCatching { PaperTemplate.valueOf(n.paper) }.getOrDefault(PaperTemplate.BLANK)
+    val builtInPlanner = remember(n.paper) { com.daniellucas.dlnotes.data.BuiltInPdfPlanners.findBySpec(n.paper) }
+    val effectivePageAspect = when {
+        builtInPlanner != null -> if (builtInPlanner.isLandscape) (841.89f / 595.28f) else (595.28f / 841.89f)
+        settings.pageLandscape -> (1f / settings.pageSize.aspectRatio)
+        else -> settings.pageSize.aspectRatio
+    }
+    var lastSyncedPaper by remember(noteId) { mutableStateOf(n.paper) }
+    LaunchedEffect(n.paper) {
+        if (n.paper != lastSyncedPaper) {
+            lastSyncedPaper = n.paper
+            val tplCount = when {
+                n.paper.startsWith("asset_pdf:") -> com.daniellucas.dlnotes.data.BuiltInPdfPlanners.findBySpec(n.paper)?.pageCount ?: 1
+                n.paper.startsWith("custom_pdf:") -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    getPdfPageCount(n.paper.removePrefix("custom_pdf:")).coerceAtLeast(1)
+                }
+                else -> 1
+            }
+            notePages.clear()
+            notePages.addAll((0 until tplCount).toList())
+            syncPageOrderAttachment()
+        }
+    }
     val baseStyle = MaterialTheme.typography.bodyLarge.let { it.copy(fontSize = it.fontSize * settings.textScale, lineHeight = 28.sp * settings.textScale) }
 
     @Composable
@@ -755,12 +817,38 @@ fun EditorScreen(
                                     attachments.add(tb)
                                     editingTextBoxId = tb.id
                                 })
-                            DropdownMenuItem({ Text("Adesivo / Sticker de estudo") }, leadingIcon = { Icon(Icons.Default.Star, null) },
-                                onClick = { insertMenu = false; stickerDialog = true })
+                            DropdownMenuItem(
+                                { Text("Adesivos & Figuras (${StudyStickers.size})") },
+                                leadingIcon = { Icon(Icons.Default.EmojiEmotions, null, tint = MaterialTheme.colorScheme.primary) },
+                                onClick = { insertMenu = false; stickerDialog = true }
+                            )
                             DropdownMenuItem({ Text("Link interno (página ou nota)") }, leadingIcon = { Icon(Icons.Default.Link, null) },
                                 onClick = { insertMenu = false; internalLinkDialog = true })
                             DropdownMenuItem({ Text("Mapa mental (${if (settings.mindMapMode == MindMapMode.MARKDOWN) "Markdown" else "XMind"})") }, leadingIcon = { Icon(Icons.Default.AccountTree, null) },
                                 onClick = { insertMenu = false; mindMapDialog = true })
+                            DropdownMenuItem({ Text("Converter nota em Mapa Mental") }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
+                                onClick = {
+                                    insertMenu = false
+                                    scope.launch {
+                                        val mapId = vm.convertNoteToMindMap(n.copy(content = rich.toHtml()))
+                                        onOpenMindMap(mapId)
+                                    }
+                                })
+                            val existingMaps = allNotes.filter { it.docType == "MINDMAP" && it.deletedAt == null }
+                            if (existingMaps.isNotEmpty()) {
+                                DropdownMenuItem({ Text("Vincular Mapa Mental existente") }, leadingIcon = { Icon(Icons.Default.Link, null) },
+                                    onClick = {
+                                        insertMenu = false
+                                        val firstMap = existingMaps.first()
+                                        attachments.add(
+                                            NoteAttachment.LinkItem(
+                                                pageIndex = 0,
+                                                label = "🧠 ${firstMap.title.ifBlank { "Mapa Mental" }}",
+                                                targetNoteId = firstMap.id,
+                                            )
+                                        )
+                                    })
+                            }
                             if (hasPdf) {
                                 DropdownMenuItem({ Text("Recortar trecho do PDF (Snapshot)") }, leadingIcon = { Icon(Icons.Default.Crop, null) },
                                     onClick = { insertMenu = false; snapshotMode = true })
@@ -777,7 +865,28 @@ fun EditorScreen(
                             DropdownMenuItem({ Text("Exportar como PDF") }, leadingIcon = { Icon(Icons.Default.FileUpload, null) },
                                 onClick = {
                                     insertMenu = false
-                                    scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes) }
+                                    scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
+                                })
+                            DropdownMenuItem({ Text("Compartilhar Pacote (.dlnote)") }, leadingIcon = { Icon(Icons.Default.Share, null) },
+                                onClick = {
+                                    insertMenu = false
+                                    scope.launch {
+                                        val curNote = n.copy(
+                                            content = rich.toHtml(),
+                                            plain = htmlToPlain(rich.toHtml()),
+                                            attachments = serializeAttachments(attachments),
+                                            strokes = serializeStrokes(strokes)
+                                        )
+                                        val file = vm.exportDlNote(curNote)
+                                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                                        ctx.startActivity(android.content.Intent.createChooser(
+                                            android.content.Intent(android.content.Intent.ACTION_SEND)
+                                                .setType("application/octet-stream")
+                                                .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                            "Compartilhar Caderno Completo"
+                                        ))
+                                    }
                                 })
                             DropdownMenuItem({ Text("Exportar Markdown (.md)") }, leadingIcon = { Icon(Icons.Default.Description, null) },
                                 onClick = {
@@ -787,7 +896,7 @@ fun EditorScreen(
                             DropdownMenuItem({ Text("Exportar Imagem (PNG)") }, leadingIcon = { Icon(Icons.Default.Image, null) },
                                 onClick = {
                                     insertMenu = false
-                                    scope.launch { exportAndSharePng(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes) }
+                                    scope.launch { exportAndSharePng(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
                                 })
                         }
                     }
@@ -803,10 +912,31 @@ fun EditorScreen(
                         }) {
                             Icon(Icons.Default.Search, "Pesquisar no PDF")
                         }
-                        IconButton({ pdfSidebarOpen = !pdfSidebarOpen }) {
-                            Icon(Icons.Default.ViewSidebar, "Miniaturas, páginas e sumário",
-                                tint = if (pdfSidebarOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                    }
+                    val hasStudyTapeStrokes = strokes.any { it.pen == PenType.TAPE }
+                    if (hasStudyTapeStrokes) {
+                        val allRevealed = strokes.filter { it.pen == PenType.TAPE }.all { it.revealed }
+                        IconButton({
+                            val nextRev = !allRevealed
+                            for (i in strokes.indices) {
+                                if (strokes[i].pen == PenType.TAPE) {
+                                    strokes[i] = strokes[i].copy(revealed = nextRev)
+                                }
+                            }
+                        }) {
+                            Icon(
+                                if (allRevealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                if (allRevealed) "Ocultar fitas de estudo" else "Revelar fitas de estudo",
+                                tint = if (allRevealed) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                            )
                         }
+                    }
+                    IconButton({ pdfSidebarOpen = !pdfSidebarOpen }) {
+                        Icon(
+                            Icons.Default.ViewSidebar,
+                            if (firstPdf != null) "Miniaturas, páginas e sumário" else "Miniaturas e páginas",
+                            tint = if (pdfSidebarOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                        )
                     }
                     IconButton({
                         if (mode == EditorMode.READ) {
@@ -841,6 +971,15 @@ fun EditorScreen(
                                 onClick = { note = n.copy(isLocked = !n.isLocked); moreMenu = false })
                             DropdownMenuItem({ Text("Modelos de página") }, leadingIcon = { Icon(Icons.Default.GridOn, null) },
                                 onClick = { moreMenu = false; paperMenu = true })
+                            DropdownMenuItem(
+                                { Text("Organizar páginas (miniaturas)") },
+                                leadingIcon = { Icon(Icons.Default.GridView, null) },
+                                onClick = {
+                                    moreMenu = false
+                                    val firstPdfMenu = attachments.filterIsInstance<NoteAttachment.PdfItem>().firstOrNull()
+                                    if (firstPdfMenu != null) pageOrganizerPdf = firstPdfMenu else pdfSidebarOpen = true
+                                }
+                            )
                             DropdownMenuItem({ Text("Capa da nota") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, null) },
                                 onClick = { moreMenu = false; coverDialog = true })
                             if (hasPdf) {
@@ -920,6 +1059,19 @@ fun EditorScreen(
                             DropdownMenuItem({ Text("Compartilhar / Imprimir / Exportar") }, leadingIcon = { Icon(Icons.Default.Share, null) },
                                 onClick = { moreMenu = false; shareDialog = true })
                             if (noteId != null) {
+                                val linkedMaps = allNotes.filter {
+                                    it.docType == "MINDMAP" && it.deletedAt == null && it.mindMapData.contains(noteId)
+                                }
+                                if (linkedMaps.isNotEmpty()) {
+                                    HorizontalDivider()
+                                    linkedMaps.take(3).forEach { m ->
+                                        DropdownMenuItem(
+                                            text = { Text("Mapa vinculado: ${m.title.ifBlank { "Mapa Mental" }}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            leadingIcon = { Icon(Icons.Default.AccountTree, null) },
+                                            onClick = { moreMenu = false; onOpenMindMap(m.id) },
+                                        )
+                                    }
+                                }
                                 HorizontalDivider()
                                 DropdownMenuItem({ Text("Mover para a lixeira") }, leadingIcon = { Icon(Icons.Default.Delete, null) },
                                     onClick = { moreMenu = false; vm.moveToTrash(n); onBack() })
@@ -1249,8 +1401,117 @@ fun EditorScreen(
                     }
                 }
                 if (mode != EditorMode.READ && settings.toolbarDock == "TOP") ActiveEditorToolbar()
+                val realTotalNotePages = when {
+                    hasPdf -> pdfPageEntries.size
+                    else -> notePages.size.coerceAtLeast(1)
+                }
+                fun addBlankOrNextNotePage() {
+                    val tplCount = builtInPlanner?.pageCount ?: 1
+                    val nextTplIdx = if (tplCount > 1) (notePages.size % tplCount) else 0
+                    notePages.add(nextTplIdx)
+                    syncPageOrderAttachment()
+                }
+                fun duplicateNotePage(pIdx: Int) {
+                    if (pIdx !in notePages.indices) return
+                    val srcTpl = notePages[pIdx]
+                    notePages.add(pIdx + 1, srcTpl)
+                    // Duplica adesivos/notas/links dessa página para a página copiada e desloca páginas seguintes
+                    val updatedAtts = mutableListOf<NoteAttachment>()
+                    val duplicatedAtts = mutableListOf<NoteAttachment>()
+                    attachments.forEach { att ->
+                        when (att) {
+                            is NoteAttachment.TextBoxItem -> {
+                                updatedAtts.add(if (att.pageIndex > pIdx) att.copy(pageIndex = att.pageIndex + 1) else att)
+                                if (att.pageIndex == pIdx) duplicatedAtts.add(att.copy(id = java.util.UUID.randomUUID().toString(), pageIndex = pIdx + 1))
+                            }
+                            is NoteAttachment.StickerItem -> {
+                                updatedAtts.add(if (att.pageIndex > pIdx) att.copy(pageIndex = att.pageIndex + 1) else att)
+                                if (att.pageIndex == pIdx) duplicatedAtts.add(att.copy(id = java.util.UUID.randomUUID().toString(), pageIndex = pIdx + 1))
+                            }
+                            is NoteAttachment.LinkItem -> {
+                                updatedAtts.add(if (att.pageIndex > pIdx) att.copy(pageIndex = att.pageIndex + 1) else att)
+                                if (att.pageIndex == pIdx) duplicatedAtts.add(att.copy(id = java.util.UUID.randomUUID().toString(), pageIndex = pIdx + 1))
+                            }
+                            is NoteAttachment.StudyTapeItem -> {
+                                updatedAtts.add(if (att.pageIndex > pIdx) att.copy(pageIndex = att.pageIndex + 1) else att)
+                                if (att.pageIndex == pIdx) duplicatedAtts.add(att.copy(id = java.util.UUID.randomUUID().toString(), pageIndex = pIdx + 1))
+                            }
+                            else -> updatedAtts.add(att)
+                        }
+                    }
+                    attachments.clear()
+                    attachments.addAll(updatedAtts)
+                    attachments.addAll(duplicatedAtts)
+                    val curBm = n.bookmarkedPages.split(',').mapNotNull { it.trim().toIntOrNull() }
+                    val shiftedBm = curBm.map { if (it > pIdx) it + 1 else it }.distinct().sorted()
+                    note = n.copy(bookmarkedPages = shiftedBm.joinToString(","))
+                    syncPageOrderAttachment()
+                }
+                fun deleteNotePage(pIdx: Int) {
+                    if (notePages.size <= 1 || pIdx !in notePages.indices) return
+                    notePages.removeAt(pIdx)
+                    val updatedAtts = attachments.mapNotNull { att ->
+                        when (att) {
+                            is NoteAttachment.TextBoxItem -> when {
+                                att.pageIndex == pIdx -> null
+                                att.pageIndex > pIdx -> att.copy(pageIndex = att.pageIndex - 1)
+                                else -> att
+                            }
+                            is NoteAttachment.StickerItem -> when {
+                                att.pageIndex == pIdx -> null
+                                att.pageIndex > pIdx -> att.copy(pageIndex = att.pageIndex - 1)
+                                else -> att
+                            }
+                            is NoteAttachment.LinkItem -> when {
+                                att.pageIndex == pIdx -> null
+                                att.pageIndex > pIdx -> att.copy(pageIndex = att.pageIndex - 1)
+                                else -> att
+                            }
+                            is NoteAttachment.StudyTapeItem -> when {
+                                att.pageIndex == pIdx -> null
+                                att.pageIndex > pIdx -> att.copy(pageIndex = att.pageIndex - 1)
+                                else -> att
+                            }
+                            else -> att
+                        }
+                    }
+                    attachments.clear()
+                    attachments.addAll(updatedAtts)
+                    val curBm = n.bookmarkedPages.split(',').mapNotNull { it.trim().toIntOrNull() }
+                    val shiftedBm = curBm.filter { it != pIdx }.map { if (it > pIdx) it - 1 else it }.distinct().sorted()
+                    note = n.copy(bookmarkedPages = shiftedBm.joinToString(","))
+                    syncPageOrderAttachment()
+                }
+                fun moveNotePage(from: Int, to: Int) {
+                    if (from == to || from !in notePages.indices || to !in notePages.indices) return
+                    val moved = notePages.removeAt(from)
+                    notePages.add(to, moved)
+                    fun remapIdx(oldIdx: Int): Int {
+                        if (oldIdx == from) return to
+                        return if (from < to) {
+                            if (oldIdx in (from + 1)..to) oldIdx - 1 else oldIdx
+                        } else {
+                            if (oldIdx in to until from) oldIdx + 1 else oldIdx
+                        }
+                    }
+                    val updatedAtts = attachments.map { att ->
+                        when (att) {
+                            is NoteAttachment.TextBoxItem -> att.copy(pageIndex = remapIdx(att.pageIndex))
+                            is NoteAttachment.StickerItem -> att.copy(pageIndex = remapIdx(att.pageIndex))
+                            is NoteAttachment.LinkItem -> att.copy(pageIndex = remapIdx(att.pageIndex))
+                            is NoteAttachment.StudyTapeItem -> att.copy(pageIndex = remapIdx(att.pageIndex))
+                            else -> att
+                        }
+                    }
+                    attachments.clear()
+                    attachments.addAll(updatedAtts)
+                    val curBm = n.bookmarkedPages.split(',').mapNotNull { it.trim().toIntOrNull() }
+                    val remappedBm = curBm.map { remapIdx(it) }.distinct().sorted()
+                    note = n.copy(bookmarkedPages = remappedBm.joinToString(","))
+                    syncPageOrderAttachment()
+                }
                 Row(Modifier.weight(1f).fillMaxWidth()) {
-                androidx.compose.animation.AnimatedVisibility(visible = pdfSidebarOpen && hasPdf && !fullScreenMode) {
+                androidx.compose.animation.AnimatedVisibility(visible = pdfSidebarOpen && !fullScreenMode) {
                     val primaryPdf = pdfItems.firstOrNull()
                     Surface(
                         tonalElevation = 3.dp,
@@ -1259,6 +1520,186 @@ fun EditorScreen(
                         modifier = Modifier.width(216.dp).fillMaxHeight()
                     ) {
                         Column(Modifier.fillMaxSize()) {
+                            if (!hasPdf) {
+                                val totalNotePages = realTotalNotePages
+                                val bmNoteSet = remember(n.bookmarkedPages) {
+                                    n.bookmarkedPages.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        "Miniaturas",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { addBlankOrNextNotePage() },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.NoteAdd, "Nova página", Modifier.size(18.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { paperMenu = true },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.GridOn, "Modelos de página", Modifier.size(17.dp))
+                                    }
+                                    Text(
+                                        "$totalNotePages pág.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                var draggingNoteThumbIdx by remember { mutableStateOf<Int?>(null) }
+                                var targetNoteDropIdx by remember { mutableStateOf<Int?>(null) }
+                                var noteDragVisualY by remember { mutableFloatStateOf(0f) }
+                                var noteThumbHeightPx by remember { mutableFloatStateOf(165f) }
+                                val noteThumbHaptic = LocalHapticFeedback.current
+                                LazyColumn(
+                                    Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    lazyItemsIndexed(notePages, key = { idx, tplPg -> "note_thumb_${idx}_${tplPg}" }) { pIdx, tplPageIdx ->
+                                        val isCurrent = listState.firstVisibleItemIndex == pIdx
+                                        val isBm = pIdx in bmNoteSet
+                                        val isDragging = draggingNoteThumbIdx == pIdx
+                                        val isDropTarget = targetNoteDropIdx == pIdx && draggingNoteThumbIdx != null && targetNoteDropIdx != draggingNoteThumbIdx
+                                        Column(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .zIndex(if (isDragging) 1f else 0f)
+                                                .graphicsLayer {
+                                                    if (isDragging) {
+                                                        translationY = noteDragVisualY
+                                                        scaleX = 1.03f
+                                                        scaleY = 1.03f
+                                                    }
+                                                }
+                                        ) {
+                                            if (isDropTarget && (targetNoteDropIdx ?: 0) < (draggingNoteThumbIdx ?: 0)) {
+                                                HorizontalDivider(thickness = 3.dp, color = MaterialTheme.colorScheme.primary)
+                                                Spacer(Modifier.height(4.dp))
+                                            }
+                                            Surface(
+                                                shape = MaterialTheme.shapes.small,
+                                                tonalElevation = if (isDragging) 6.dp else if (isCurrent) 4.dp else 1.dp,
+                                                shadowElevation = if (isDragging) 8.dp else 0.dp,
+                                                border = androidx.compose.foundation.BorderStroke(
+                                                    if (isCurrent || isDragging) 2.dp else 1.dp,
+                                                    if (isCurrent || isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .onSizeChanged { if (it.height > 0) noteThumbHeightPx = it.height.toFloat() }
+                                                    .pointerInput(pIdx, notePages.size) {
+                                                        detectDragGesturesAfterLongPress(
+                                                            onDragStart = {
+                                                                noteThumbHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                draggingNoteThumbIdx = pIdx
+                                                                targetNoteDropIdx = pIdx
+                                                                noteDragVisualY = 0f
+                                                            },
+                                                            onDrag = { change, dragAmount ->
+                                                                change.consume()
+                                                                noteDragVisualY += dragAmount.y
+                                                                val stepH = (noteThumbHeightPx + 16f).coerceAtLeast(80f)
+                                                                val delta = (noteDragVisualY / stepH).roundToInt()
+                                                                targetNoteDropIdx = (pIdx + delta).coerceIn(0, notePages.lastIndex)
+                                                            },
+                                                            onDragEnd = {
+                                                                val from = draggingNoteThumbIdx
+                                                                val to = targetNoteDropIdx
+                                                                if (from != null && to != null && from != to) {
+                                                                    moveNotePage(from, to)
+                                                                    scope.launch { runCatching { listState.animateScrollToItem(to) } }
+                                                                }
+                                                                draggingNoteThumbIdx = null
+                                                                targetNoteDropIdx = null
+                                                                noteDragVisualY = 0f
+                                                            },
+                                                            onDragCancel = {
+                                                                draggingNoteThumbIdx = null
+                                                                targetNoteDropIdx = null
+                                                                noteDragVisualY = 0f
+                                                            }
+                                                        )
+                                                    }
+                                                    .clickable {
+                                                        scope.launch {
+                                                            runCatching { listState.animateScrollToItem(pIdx) }
+                                                        }
+                                                    }
+                                            ) {
+                                                Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Box(Modifier.fillMaxWidth().height(112.dp).clip(MaterialTheme.shapes.extraSmall)) {
+                                                        PaperBackground(paper, Modifier.matchParentSize(), customSpec = n.paper, pageIndex = tplPageIdx, previewMode = true)
+                                                        if (isBm) {
+                                                            Icon(
+                                                                Icons.Default.Bookmark,
+                                                                null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Row(
+                                                        Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text(
+                                                            "Pág. ${pIdx + 1}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            IconButton(
+                                                                onClick = { duplicateNotePage(pIdx) },
+                                                                modifier = Modifier.size(22.dp)
+                                                            ) {
+                                                                Icon(Icons.Default.ContentCopy, "Duplicar página", Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                            }
+                                                            IconButton(
+                                                                onClick = {
+                                                                    val nextSet = if (isBm) bmNoteSet - pIdx else bmNoteSet + pIdx
+                                                                    note = n.copy(bookmarkedPages = nextSet.sorted().joinToString(","))
+                                                                },
+                                                                modifier = Modifier.size(22.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    if (isBm) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                                                    "Favoritar página",
+                                                                    Modifier.size(14.dp),
+                                                                    tint = if (isBm) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                            if (notePages.size > 1) {
+                                                                IconButton(
+                                                                    onClick = { deleteNotePage(pIdx) },
+                                                                    modifier = Modifier.size(22.dp)
+                                                                ) {
+                                                                    Icon(Icons.Default.DeleteOutline, "Apagar página", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (isDropTarget && (targetNoteDropIdx ?: 0) > (draggingNoteThumbIdx ?: 0)) {
+                                                Spacer(Modifier.height(4.dp))
+                                                HorizontalDivider(thickness = 3.dp, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1303,6 +1744,12 @@ fun EditorScreen(
                                         modifier = Modifier.size(34.dp)
                                     ) {
                                         Icon(Icons.Default.NoteAdd, "Adicionar página em branco", Modifier.size(19.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { pageOrganizerPdf = primaryPdf },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.GridView, "Organizar em grade", Modifier.size(19.dp))
                                     }
                                     IconButton(
                                         onClick = { pdfSearchOpen = !pdfSearchOpen },
@@ -1478,6 +1925,20 @@ fun EditorScreen(
                                                             ) { Icon(Icons.Default.ContentCopy, "Duplicar", Modifier.size(12.dp)) }
                                                             IconButton(
                                                                 onClick = {
+                                                                    val nextSet = if (isBm) bmSet - idx else bmSet + idx
+                                                                    note = n.copy(bookmarkedPages = nextSet.sorted().joinToString(","))
+                                                                },
+                                                                modifier = Modifier.size(20.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    if (isBm) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                                                    "Favoritar",
+                                                                    Modifier.size(13.dp),
+                                                                    tint = if (isBm) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                                                                )
+                                                            }
+                                                            IconButton(
+                                                                onClick = {
                                                                     mutatePdfPages { list ->
                                                                         if (list.size > 1 && idx in list.indices) list.removeAt(idx)
                                                                     }
@@ -1616,6 +2077,7 @@ fun EditorScreen(
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -1632,10 +2094,6 @@ fun EditorScreen(
                     scaleX = zoom, scaleY = zoom,
                     translationX = pan.x, translationY = pan.y
                 )) {
-                    // Se a nota tiver PDF, o modelo de página só influencia páginas em branco / adicionadas (nunca o fundo todo do PDF)
-                    if (!hasPdf) {
-                        PaperBackground(paper, Modifier.matchParentSize(), customSpec = n.paper)
-                    }
                     val richColors = RichTextEditorDefaults.richTextEditorColors(
                         containerColor = Color.Transparent,
                         focusedIndicatorColor = Color.Transparent,
@@ -1658,15 +2116,15 @@ fun EditorScreen(
                         keyboard?.show()
                     }
 
-                    val bottomHoldConn = remember(hasPdf, pdfItems.size) {
+                    val bottomHoldConn = remember(hasPdf, pdfItems.size, settings.pageStyle) {
                         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
                             override fun onPostScroll(consumed: Offset, available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
-                                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput &&
-                                    !listState.canScrollForward && available.y < -6f
-                                ) {
-                                    holdingBottom = true
-                                } else if (available.y > 6f || listState.canScrollForward) {
-                                    holdingBottom = false
+                                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
+                                    if (!listState.canScrollForward && available.y < -1f) {
+                                        holdingBottom = true
+                                    } else if (available.y > 40f || (listState.canScrollForward && consumed.y > 12f)) {
+                                        holdingBottom = false
+                                    }
                                 }
                                 return Offset.Zero
                             }
@@ -1677,12 +2135,12 @@ fun EditorScreen(
                         }
                     }
                     LaunchedEffect(holdingBottom) {
-                        // Arrastar para cima no fim e segurar 2s cria nova página (soltar antes cancela)
+                        // Arrastar para cima no fim e segurar 1.2s cria nova página (soltar antes cancela)
                         if (!holdingBottom) {
-                            bottomHoldSeconds = 20
+                            bottomHoldSeconds = 12
                             return@LaunchedEffect
                         }
-                        bottomHoldSeconds = 20
+                        bottomHoldSeconds = 12
                         while (holdingBottom && bottomHoldSeconds > 0) {
                             kotlinx.coroutines.delay(100L)
                             bottomHoldSeconds--
@@ -1697,12 +2155,109 @@ fun EditorScreen(
                                     attachments[firstIdx] = pdf.copy(pages = base + PdfPageSpec(-1, 0))
                                 }
                             } else {
-                                individualPageCount++
+                                addBlankOrNextNotePage()
                             }
                             holdingBottom = false
-                            bottomHoldSeconds = 20
+                            bottomHoldSeconds = 12
                             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                             runCatching { kotlinx.coroutines.delay(120L); listState.animateScrollToItem(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
+                        }
+                    }
+                    @Composable
+                    fun BoxScope.FreePageOverlays(pageIdx: Int, pageBoxSize: IntSize) {
+                        val editableOverlay = mode != EditorMode.READ && !readOnlyPanMode
+                        attachments.forEach { att ->
+                            when (att) {
+                                is NoteAttachment.TextBoxItem -> if (att.pageIndex == pageIdx) {
+                                    val pxX = (att.xNorm * pageBoxSize.width).roundToInt()
+                                    val pxY = (att.yNorm * pageBoxSize.height).roundToInt()
+                                    Box(Modifier.offset { IntOffset(pxX, pxY) }) {
+                                        StickyTextBoxCard(
+                                            item = att,
+                                            editable = editableOverlay,
+                                            onClick = { editingTextBoxId = att.id },
+                                            onToggleCollapse = {
+                                                val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                if (curIdx >= 0) attachments[curIdx] = att.copy(collapsed = !att.collapsed)
+                                            },
+                                            onDelete = { attachments.removeAll { it.id == att.id } },
+                                            onMove = { dx, dy ->
+                                                val rawX = (att.xNorm + dx / pageBoxSize.width.coerceAtLeast(1)).coerceIn(0f, 0.92f)
+                                                val rawY = (att.yNorm + dy / pageBoxSize.height.coerceAtLeast(1)).coerceIn(0f, 0.94f)
+                                                val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                if (curIdx >= 0) attachments[curIdx] = att.copy(xNorm = rawX, yNorm = rawY)
+                                            }
+                                        )
+                                    }
+                                }
+                                is NoteAttachment.StudyTapeItem -> if (att.pageIndex == pageIdx) {
+                                    val pxX = (att.xNorm * pageBoxSize.width).roundToInt()
+                                    val pxY = (att.yNorm * pageBoxSize.height).roundToInt()
+                                    Box(Modifier.offset { IntOffset(pxX, pxY) }) {
+                                        DraggableStudyTapeCard(
+                                            item = att,
+                                            pageWidthPx = pageBoxSize.width.coerceAtLeast(600),
+                                            editable = editableOverlay,
+                                            onToggleReveal = {
+                                                val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                if (curIdx >= 0) attachments[curIdx] = att.copy(revealed = !att.revealed)
+                                            },
+                                            onUpdate = { updated ->
+                                                val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                if (curIdx >= 0) attachments[curIdx] = updated
+                                            },
+                                            onMove = { dx, dy ->
+                                                val rawX = (att.xNorm + dx / pageBoxSize.width.coerceAtLeast(1)).coerceIn(0f, 0.92f)
+                                                val rawY = (att.yNorm + dy / pageBoxSize.height.coerceAtLeast(1)).coerceIn(0f, 0.95f)
+                                                val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                if (curIdx >= 0) attachments[curIdx] = att.copy(xNorm = rawX, yNorm = rawY)
+                                            },
+                                            onDragEnd = {},
+                                            onDelete = { attachments.removeAll { it.id == att.id } }
+                                        )
+                                    }
+                                }
+                                is NoteAttachment.StickerItem -> if (att.pageIndex == pageIdx) {
+                                    val pxX = (att.xNorm * pageBoxSize.width).roundToInt()
+                                    val pxY = (att.yNorm * pageBoxSize.height).roundToInt()
+                                    Box(Modifier.offset { IntOffset(pxX, pxY) }) {
+                                        DraggableStickerCard(
+                                            item = att,
+                                            editable = editableOverlay,
+                                            onMove = { dx, dy ->
+                                                val rawX = (att.xNorm + dx / pageBoxSize.width.coerceAtLeast(1)).coerceIn(0f, 0.92f)
+                                                val rawY = (att.yNorm + dy / pageBoxSize.height.coerceAtLeast(1)).coerceIn(0f, 0.95f)
+                                                val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                if (curIdx >= 0) attachments[curIdx] = att.copy(xNorm = rawX, yNorm = rawY)
+                                            },
+                                            onDragEnd = {},
+                                            onDelete = { attachments.removeAll { it.id == att.id } }
+                                        )
+                                    }
+                                }
+                                is NoteAttachment.LinkItem -> if (att.pageIndex == pageIdx) {
+                                    val pxX = (att.xNorm * pageBoxSize.width).roundToInt()
+                                    val pxY = (att.yNorm * pageBoxSize.height).roundToInt()
+                                    Box(Modifier.offset { IntOffset(pxX, pxY) }) {
+                                        DraggableLinkChip(
+                                            item = att,
+                                            editable = editableOverlay,
+                                            onClick = {
+                                                if (att.targetNoteId != null) onOpenNote(att.targetNoteId)
+                                            },
+                                            onMove = { dx, dy ->
+                                                val rawX = (att.xNorm + dx / pageBoxSize.width.coerceAtLeast(1)).coerceIn(0f, 0.90f)
+                                                val rawY = (att.yNorm + dy / pageBoxSize.height.coerceAtLeast(1)).coerceIn(0f, 0.95f)
+                                                val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                if (curIdx >= 0) attachments[curIdx] = att.copy(xNorm = rawX, yNorm = rawY)
+                                            },
+                                            onDragEnd = {},
+                                            onDelete = { attachments.removeAll { it.id == att.id } }
+                                        )
+                                    }
+                                }
+                                else -> {}
+                            }
                         }
                     }
                     LazyColumn(
@@ -1712,16 +2267,17 @@ fun EditorScreen(
                     ) {
                         item(key = "header") {
                             val pagedMode = !hasPdf && settings.pageStyle == PageStyle.PAGES
-                            val headerPageAspect = if (settings.pageLandscape) (1f / settings.pageSize.aspectRatio) else settings.pageSize.aspectRatio
+                            val headerPageAspect = effectivePageAspect
                             val pageBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            val pagedModifier = if (!pagedMode) Modifier else Modifier
+                            val pagedModifier = Modifier
                                 .padding(vertical = 6.dp)
                                 .layout { measurable, constraints ->
-                                    // Página 1 com EXATAMENTE o mesmo tamanho das demais (múltiplos inteiros da folha escolhida)
+                                    // Folhas dimensionadas como múltiplos inteiros da página (A4/A5/Carta), para que o papel role junto com o texto e traços S Pen!
                                     val w = constraints.maxWidth
                                     val pageH = (w / headerPageAspect).toInt().coerceAtLeast(1)
                                     val p = measurable.measure(constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
-                                    val n = ((p.height + pageH - 1) / pageH).coerceAtLeast(1)
+                                    val minPages = 1
+                                    val n = ((p.height + pageH - 1) / pageH).coerceAtLeast(minPages)
                                     val h = n * pageH
                                     val pp = if (p.height == h) p else measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
                                     layout(w, h) { pp.place(0, 0) }
@@ -1737,163 +2293,102 @@ fun EditorScreen(
                                         y += pageH
                                     }
                                 }
-                            Column(pagedModifier.fillMaxWidth().onSizeChanged { itemHeights[0] = it.height }) {
-                                if (!hasPdf && paper in listOf(PaperTemplate.DAILY_PLANNER, PaperTemplate.WEEKLY_PLANNER, PaperTemplate.MONTHLY_PLANNER, PaperTemplate.CORNELL)) {
-                                    val plannerLinks = when (paper) {
-                                        PaperTemplate.DAILY_PLANNER -> listOf("Início" to 0, "Manhã" to 1, "Tarde" to 2, "Noite" to 3, "Metas" to 4)
-                                        PaperTemplate.WEEKLY_PLANNER -> listOf("Semana" to 0, "Seg" to 1, "Ter" to 2, "Qua" to 3, "Qui" to 4, "Sex" to 5, "FDS" to 6)
-                                        PaperTemplate.CORNELL -> listOf("Tópicos (Cue)" to 0, "Notas" to 1, "Resumo" to 2, "Revisão" to 3)
-                                        PaperTemplate.MONTHLY_PLANNER -> listOf("Mês" to 0, "Sem. 1" to 1, "Sem. 2" to 2, "Sem. 3" to 3, "Sem. 4" to 4)
-                                        else -> emptyList()
-                                    }
-                                    Row(
-                                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.Link, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                                        plannerLinks.forEach { (label, targetIdx) ->
-                                            AssistChip(
-                                                onClick = {
-                                                    scope.launch {
-                                                        if (settings.pageStyle == PageStyle.PAGES) {
-                                                            if (targetIdx > individualPageCount) individualPageCount = targetIdx
-                                                            runCatching { listState.animateScrollToItem(targetIdx.coerceAtLeast(0)) }
-                                                        } else {
-                                                            runCatching { listState.animateScrollToItem(0, targetIdx * 720) }
+                            var headerPageSize by remember { mutableStateOf(IntSize(800, 1100)) }
+                            Box(pagedModifier.fillMaxWidth().onSizeChanged {
+                                itemHeights[0] = it.height
+                                if (it.width > 0 && it.height > 0) headerPageSize = it
+                            }) {
+                                if (!hasPdf) {
+                                    PaperBackground(paper, Modifier.matchParentSize(), customSpec = n.paper, pageIndex = notePages.firstOrNull() ?: 0)
+                                }
+                                Column(Modifier.fillMaxWidth()) {
+                                    val hasMedia = attachments.any { it is NoteAttachment.PdfItem || it is NoteAttachment.ImageItem }
+                                    val hasBodyText = htmlToPlain(rich.toHtml()).isNotBlank()
+                                    if (!hasPdf) {
+                                        // Título único no topo: o corpo da nota exibe apenas o conteúdo de texto/anexos
+                                        if (mode == EditorMode.TEXT) {
+                                            LaunchedEffect(focusBodyOnText) {
+                                                if (focusBodyOnText) {
+                                                    runCatching { bodyFocus.requestFocus() }
+                                                    focusBodyOnText = false
+                                                }
+                                            }
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = if (hasMedia || settings.pageStyle == PageStyle.PAGES) 140.dp else 540.dp)
+                                                    .pointerInput(lineStepPx) {
+                                                        detectTapGestures { pos ->
+                                                            jumpCursorToClickedLine(pos.y)
                                                         }
                                                     }
-                                                },
-                                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                                            )
-                                        }
-                                    }
-                                }
-                                val hasMedia = attachments.any { it is NoteAttachment.PdfItem || it is NoteAttachment.ImageItem }
-                                val hasBodyText = htmlToPlain(rich.toHtml()).isNotBlank()
-                                if (!hasPdf) {
-                                    // Título único no topo: o corpo da nota exibe apenas o conteúdo de texto/anexos
-                                    if (mode == EditorMode.TEXT) {
-                                        LaunchedEffect(focusBodyOnText) {
-                                            if (focusBodyOnText) {
-                                                runCatching { bodyFocus.requestFocus() }
-                                                focusBodyOnText = false
+                                            ) {
+                                                RichTextEditor(
+                                                    state = rich, textStyle = baseStyle, colors = richColors,
+                                                    modifier = Modifier.fillMaxWidth().focusRequester(bodyFocus)
+                                                        .heightIn(min = if (hasMedia || settings.pageStyle == PageStyle.PAGES) 140.dp else 540.dp)
+                                                )
+                                            }
+                                        } else {
+                                            if (!hasMedia || hasBodyText) {
+                                                RichText(state = rich, style = baseStyle, modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth()
+                                                    .heightIn(min = if (attachments.isEmpty() && settings.pageStyle != PageStyle.PAGES) 520.dp else 32.dp)
+                                                    .let { m ->
+                                                        if (mode == EditorMode.READ) m.clickable {
+                                                            lastEditMode = EditorMode.TEXT
+                                                            focusBodyOnText = true
+                                                            mode = EditorMode.TEXT
+                                                            keyboard?.show()
+                                                        } else m
+                                                    })
                                             }
                                         }
-                                        Box(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = if (hasMedia || settings.pageStyle == PageStyle.PAGES) 140.dp else 540.dp)
-                                                .pointerInput(lineStepPx) {
-                                                    detectTapGestures { pos ->
-                                                        jumpCursorToClickedLine(pos.y)
-                                                    }
-                                                }
-                                        ) {
-                                            RichTextEditor(
-                                                state = rich, textStyle = baseStyle, colors = richColors,
-                                                modifier = Modifier.fillMaxWidth().focusRequester(bodyFocus)
-                                                    .heightIn(min = if (hasMedia || settings.pageStyle == PageStyle.PAGES) 140.dp else 540.dp)
-                                            )
+                                    }
+
+                                    recorder?.let { (rec, file) ->
+                                        Card(Modifier.fillMaxWidth().padding(8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.FiberManualRecord, null, tint = Color.Red)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(String.format("Gravando áudio • %02d:%02d", recSeconds / 60, recSeconds % 60), modifier = Modifier.weight(1f))
+                                                Button({
+                                                    runCatching { rec.stop(); rec.release() }
+                                                    recorder = null
+                                                    val label = "Gravação " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+                                                    attachments.add(NoteAttachment.AudioItem(path = file.absolutePath, name = label))
+                                                }) { Text("Parar") }
+                                            }
                                         }
-                                    } else {
-                                        if (!hasMedia || hasBodyText) {
-                                            RichText(state = rich, style = baseStyle, modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth()
-                                                .heightIn(min = if (attachments.isEmpty() && settings.pageStyle != PageStyle.PAGES) 520.dp else 32.dp)
-                                                .let { m ->
-                                                    if (mode == EditorMode.READ) m.clickable {
-                                                        lastEditMode = EditorMode.TEXT
-                                                        focusBodyOnText = true
-                                                        mode = EditorMode.TEXT
-                                                        keyboard?.show()
-                                                    } else m
-                                                })
+                                    }
+
+                                    if (!hasPdf) {
+                                        val editableAtt = mode != EditorMode.READ
+                                        attachments.forEachIndexed { idx, item ->
+                                            when (item) {
+                                                is NoteAttachment.CheckItem -> CheckAttachmentRow(item, editableAtt,
+                                                    onToggle = { attachments[idx] = item.copy(done = !item.done) },
+                                                    onText = { t -> attachments[idx] = item.copy(text = t) },
+                                                    onAddBelow = {
+                                                        val nb = NoteAttachment.CheckItem(text = "")
+                                                        attachments.add(idx + 1, nb)
+                                                        focusCheckId = nb.id
+                                                    },
+                                                    onRemove = { attachments.removeAt(idx) },
+                                                    requestFocus = item.id == focusCheckId)
+                                                is NoteAttachment.AudioItem -> AudioAttachmentView(item, editableAtt) { attachments.removeAt(idx) }
+                                                is NoteAttachment.ImageItem -> ImageAttachmentView(
+                                                    item = item,
+                                                    editable = editableAtt,
+                                                    onUpdate = { updated -> attachments[idx] = updated },
+                                                    onRemove = { attachments.removeAt(idx) }
+                                                )
+                                                else -> {}
+                                            }
                                         }
                                     }
                                 }
-
-                                recorder?.let { (rec, file) ->
-                                    Card(Modifier.fillMaxWidth().padding(8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Default.FiberManualRecord, null, tint = Color.Red)
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(String.format("Gravando áudio • %02d:%02d", recSeconds / 60, recSeconds % 60), modifier = Modifier.weight(1f))
-                                            Button({
-                                                runCatching { rec.stop(); rec.release() }
-                                                recorder = null
-                                                val label = "Gravação " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
-                                                attachments.add(NoteAttachment.AudioItem(path = file.absolutePath, name = label))
-                                            }) { Text("Parar") }
-                                        }
-                                    }
-                                }
-
                                 if (!hasPdf) {
-                                    val editableAtt = mode != EditorMode.READ
-                                    attachments.forEachIndexed { idx, item ->
-                                        when (item) {
-                                            is NoteAttachment.CheckItem -> CheckAttachmentRow(item, editableAtt,
-                                                onToggle = { attachments[idx] = item.copy(done = !item.done) },
-                                                onText = { t -> attachments[idx] = item.copy(text = t) },
-                                                onAddBelow = {
-                                                    val nb = NoteAttachment.CheckItem(text = "")
-                                                    attachments.add(idx + 1, nb)
-                                                    focusCheckId = nb.id
-                                                },
-                                                onRemove = { attachments.removeAt(idx) },
-                                                requestFocus = item.id == focusCheckId)
-                                            is NoteAttachment.AudioItem -> AudioAttachmentView(item, editableAtt) { attachments.removeAt(idx) }
-                                            is NoteAttachment.ImageItem -> ImageAttachmentView(
-                                                item = item,
-                                                editable = editableAtt,
-                                                onUpdate = { updated -> attachments[idx] = updated },
-                                                onRemove = { attachments.removeAt(idx) }
-                                            )
-                                            is NoteAttachment.PdfItem -> {}
-                                            is NoteAttachment.TextBoxItem -> StickyTextBoxCard(
-                                                item = item,
-                                                editable = editableAtt,
-                                                onClick = { editingTextBoxId = item.id },
-                                                onMove = { _, _ -> }
-                                            )
-                                            is NoteAttachment.StudyTapeItem -> DraggableStudyTapeCard(
-                                                item = item,
-                                                pageWidthPx = boxSize.width.coerceAtLeast(600),
-                                                editable = editableAtt && !readOnlyPanMode,
-                                                onToggleReveal = { attachments[idx] = item.copy(revealed = !item.revealed) },
-                                                onUpdate = { updated -> attachments[idx] = updated },
-                                                onMove = { _, _ -> },
-                                                onDragEnd = {},
-                                                onDelete = { attachments.removeAt(idx) }
-                                            )
-                                            is NoteAttachment.StickerItem -> DraggableStickerCard(
-                                                item = item,
-                                                editable = editableAtt && !readOnlyPanMode,
-                                                onMove = { dx, dy ->
-                                                    val rawX = (item.xNorm + dx / boxSize.width.coerceAtLeast(1)).coerceIn(0f, 0.88f)
-                                                    val rawY = (item.yNorm + dy / boxSize.height.coerceAtLeast(1)).coerceIn(0f, 0.92f)
-                                                    attachments[idx] = item.copy(xNorm = rawX, yNorm = rawY)
-                                                },
-                                                onDragEnd = {},
-                                                onDelete = { attachments.removeAt(idx) }
-                                            )
-                                            is NoteAttachment.LinkItem -> DraggableLinkChip(
-                                                item = item,
-                                                editable = editableAtt && !readOnlyPanMode,
-                                                onClick = {
-                                                    if (item.targetNoteId != null) onOpenNote(item.targetNoteId)
-                                                },
-                                                onMove = { dx, dy ->
-                                                    val rawX = (item.xNorm + dx / boxSize.width.coerceAtLeast(1)).coerceIn(0f, 0.85f)
-                                                    val rawY = (item.yNorm + dy / boxSize.height.coerceAtLeast(1)).coerceIn(0f, 0.92f)
-                                                    attachments[idx] = item.copy(xNorm = rawX, yNorm = rawY)
-                                                },
-                                                onDragEnd = {},
-                                                onDelete = { attachments.removeAt(idx) }
-                                            )
-                                            else -> {}
-                                        }
-                                    }
+                                    FreePageOverlays(pageIdx = 0, pageBoxSize = headerPageSize)
                                 }
                             }
                         }
@@ -1970,32 +2465,7 @@ fun EditorScreen(
                                                     onUpdate = { updated -> attachments[aIdx] = updated },
                                                     onRemove = { attachments.removeAt(aIdx) }
                                                 )
-                                                is NoteAttachment.StickerItem -> DraggableStickerCard(
-                                                item = item,
-                                                editable = editableAtt && !readOnlyPanMode,
-                                                onMove = { dx, dy ->
-                                                    val rawX = (item.xNorm + dx / boxSize.width.coerceAtLeast(1)).coerceIn(0f, 0.88f)
-                                                    val rawY = (item.yNorm + dy / boxSize.height.coerceAtLeast(1)).coerceIn(0f, 0.92f)
-                                                    attachments[idx] = item.copy(xNorm = rawX, yNorm = rawY)
-                                                },
-                                                onDragEnd = {},
-                                                onDelete = { attachments.removeAt(idx) }
-                                            )
-                                            is NoteAttachment.LinkItem -> DraggableLinkChip(
-                                                item = item,
-                                                editable = editableAtt && !readOnlyPanMode,
-                                                onClick = {
-                                                    if (item.targetNoteId != null) onOpenNote(item.targetNoteId)
-                                                },
-                                                onMove = { dx, dy ->
-                                                    val rawX = (item.xNorm + dx / boxSize.width.coerceAtLeast(1)).coerceIn(0f, 0.85f)
-                                                    val rawY = (item.yNorm + dy / boxSize.height.coerceAtLeast(1)).coerceIn(0f, 0.92f)
-                                                    attachments[idx] = item.copy(xNorm = rawX, yNorm = rawY)
-                                                },
-                                                onDragEnd = {},
-                                                onDelete = { attachments.removeAt(idx) }
-                                            )
-                                            else -> {}
+                                                else -> {}
                                             }
                                         }
                                         if (mode == EditorMode.TEXT) {
@@ -2250,43 +2720,85 @@ fun EditorScreen(
                                     }
                                 }
                             }
-                        } else if (!hasPdf && settings.pageStyle == PageStyle.PAGES) {
-                            val pageAspect = if (settings.pageLandscape) (1f / settings.pageSize.aspectRatio) else settings.pageSize.aspectRatio
-                            items(individualPageCount, key = { pIdx -> "ind_page_$pIdx" }) { pIdx ->
+                        } else if (!hasPdf) {
+                            val pageAspect = effectivePageAspect
+                            val extraNotePages = if (notePages.size > 1) notePages.drop(1) else emptyList()
+                            lazyItemsIndexed(extraNotePages, key = { idx, tplPg -> "note_page_${idx + 1}_$tplPg" }) { idx, tplPageIdx ->
+                                val realPageIdx = idx + 1
+                                var subPageSize by remember { mutableStateOf(IntSize(800, 1100)) }
                                 Surface(
                                     shape = MaterialTheme.shapes.small,
                                     tonalElevation = 1.dp,
                                     shadowElevation = 2.dp,
                                     border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).aspectRatio(pageAspect)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = if (settings.pageStyle == PageStyle.PAGES) 6.dp else 4.dp)
+                                        .aspectRatio(pageAspect)
+                                        .onSizeChanged {
+                                            itemHeights[realPageIdx] = it.height
+                                            if (it.width > 0 && it.height > 0) subPageSize = it
+                                        }
                                 ) {
                                     Box(Modifier.fillMaxSize()) {
-                                        PaperBackground(paper, Modifier.matchParentSize(), customSpec = n.paper)
-                                        Text(
-                                            "${settings.pageSize.name} • Pág. ${pIdx + 2}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                                        )
+                                        PaperBackground(paper, Modifier.matchParentSize(), customSpec = n.paper, pageIndex = tplPageIdx)
+                                        FreePageOverlays(pageIdx = realPageIdx, pageBoxSize = subPageSize)
+                                        if (settings.pageStyle == PageStyle.PAGES) {
+                                            Text(
+                                                "Pág. ${realPageIdx + 1}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
-                            // Adicionar páginas livremente, mesmo com as anteriores vazias (estilo Samsung Notes)
-                            item(key = "add_page_btn") {
-                                Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                                    OutlinedButton(onClick = { individualPageCount++ }) {
-                                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Adicionar página")
+                            item(key = "add_page_footer") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (holdingBottom) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp, horizontal = 24.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            addBlankOrNextNotePage()
+                                            scope.launch {
+                                                kotlinx.coroutines.delay(80L)
+                                                runCatching { listState.animateScrollToItem(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        if (holdingBottom) {
+                                            CircularProgressIndicator(
+                                                progress = { (1f - bottomHoldSeconds / 12f).coerceIn(0f, 1f) },
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.5.dp
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                "Segure ${String.format(java.util.Locale.US, "%.1f", bottomHoldSeconds / 10f)}s para adicionar página...",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.Add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                "Toque ou puxe e segure aqui para nova página",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                        } else if (!hasPdf) {
-                            // Rolagem contínua: área extra longa (≈ 3 folhas A4) que cresce conforme se escreve
-                            item(key = "scroll_extension") {
-                                val maxStrokeY = strokes.maxOfOrNull { s -> s.points.maxOfOrNull { it.y } ?: 0f } ?: 0f
-                                val baseH = with(density) { (maxStrokeY - (itemHeights[0] ?: 0)).coerceAtLeast(0f).toDp() }
-                                Spacer(Modifier.fillMaxWidth().height(baseH + 2400.dp))
                             }
                         } else {
                             lazyItemsIndexed(pdfPageEntries, key = { idx, e -> "${e.first.id}_${e.second.srcPage}_${e.second.rotation}_$idx" }) { idx, (pdf, spec, pageNum) ->
@@ -2577,7 +3089,7 @@ fun EditorScreen(
                     ) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             CircularProgressIndicator(
-                                progress = { (1f - bottomHoldSeconds / 20f).coerceIn(0f, 1f) },
+                                progress = { (1f - bottomHoldSeconds / 12f).coerceIn(0f, 1f) },
                                 modifier = Modifier.size(20.dp), strokeWidth = 3.dp
                             )
                             Text(
@@ -2671,8 +3183,39 @@ fun EditorScreen(
                         }
                     }
                 }
-                if (pdfSidebarOpen && hasPdf && !fullScreenMode) {
-                    // Tocar fora da barra lateral de miniaturas fecha ela e mostra o PDF em tamanho normal
+                if (!presentationMode && !fullScreenMode && realTotalNotePages > 1) {
+                    val indicatorCurPage = if (hasPdf) {
+                        ((targetPdfSearchPage ?: (listState.firstVisibleItemIndex - 1)) + 1).coerceIn(1, realTotalNotePages)
+                    } else {
+                        (listState.firstVisibleItemIndex + 1).coerceIn(1, realTotalNotePages)
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                        tonalElevation = 4.dp,
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 12.dp, bottom = 12.dp)
+                            .clip(CircleShape)
+                            .clickable { pdfSidebarOpen = !pdfSidebarOpen }
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Default.ViewSidebar, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Pág. $indicatorCurPage / $realTotalNotePages",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                if (pdfSidebarOpen && !fullScreenMode) {
+                    // Tocar fora da barra lateral de miniaturas fecha ela e mostra o conteúdo em tamanho normal
                     Box(
                         Modifier
                             .matchParentSize()
@@ -2851,15 +3394,15 @@ fun EditorScreen(
             },
             onSavePng = {
                 shareDialog = false
-                scope.launch { exportAndSharePng(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes) }
+                scope.launch { exportAndSharePng(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
             },
             onPrint = {
                 shareDialog = false
-                scope.launch { printNoteAsPdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes) }
+                scope.launch { printNoteAsPdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
             },
             onExportPdf = {
                 shareDialog = false
-                scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes) }
+                scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
             },
             onDismiss = { shareDialog = false }
         )
@@ -3146,10 +3689,11 @@ private fun ManageAttachmentsDialog(
         title = { Text("Gerenciar anexos") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (attachments.isEmpty()) {
+                val visibleAttachments = attachments.filterNot { it is NoteAttachment.PageOrderItem }
+                if (visibleAttachments.isEmpty()) {
                     Text("Nenhum anexo nesta nota.")
                 } else {
-                    attachments.forEach { a ->
+                    visibleAttachments.forEach { a ->
                         val (icon, label) = when (a) {
                             is NoteAttachment.PdfItem -> Icons.Default.PictureAsPdf to a.name
                             is NoteAttachment.ImageItem -> Icons.Default.Image to "Imagem"
@@ -3159,6 +3703,7 @@ private fun ManageAttachmentsDialog(
                             is NoteAttachment.StickerItem -> Icons.Default.Star to "Adesivo: ${a.kind}"
                             is NoteAttachment.LinkItem -> Icons.Default.Link to "Link: ${a.label}"
                             is NoteAttachment.StudyTapeItem -> Icons.Default.VisibilityOff to "Fita de estudo"
+                            is NoteAttachment.PageOrderItem -> Icons.Default.AutoStories to "Ordem de páginas"
                         }
                         ListItem(
                             headlineContent = { Text(label, maxLines = 1) },
@@ -3626,18 +4171,28 @@ private fun ToggleIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, de
     IconToggleButton(checked = on, onCheckedChange = { onClick() }) { Icon(icon, desc) }
 }
 
-/** Fundo de papel adaptável ao Modo Claro e Escuro + suporte a modelo customizado por Imagem (PNG/JPG) ou PDF. */
+/** Fundo de papel adaptável ao Modo Claro e Escuro + suporte a modelo customizado por Imagem (PNG/JPG), PDF ou Planners nativos em PDF. */
 @Composable
-fun PaperBackground(t: PaperTemplate, modifier: Modifier, customSpec: String = "") {
-    if (customSpec.startsWith("custom_img:") || customSpec.startsWith("custom_pdf:")) {
-        val isPdf = customSpec.startsWith("custom_pdf:")
-        val path = customSpec.substringAfter(":")
-        var bmp by remember(customSpec) { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(customSpec) {
+fun PaperBackground(t: PaperTemplate, modifier: Modifier, customSpec: String = "", pageIndex: Int = 0, previewMode: Boolean = false) {
+    if (customSpec.startsWith("custom_img:") || customSpec.startsWith("custom_pdf:") || customSpec.startsWith("asset_pdf:")) {
+        val ctx = LocalContext.current
+        val isAssetPdf = customSpec.startsWith("asset_pdf:")
+        val isPdf = customSpec.startsWith("custom_pdf:") || isAssetPdf
+        var bmp by remember(customSpec, pageIndex, previewMode) { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(customSpec, pageIndex, previewMode) {
             bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
-                    if (isPdf) cachedPdfPageBitmap(path, 0, 1080, 0)
-                    else android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap()
+                    val path = if (isAssetPdf) {
+                        com.daniellucas.dlnotes.data.BuiltInPdfPlanners.resolveFile(ctx, customSpec).absolutePath
+                    } else {
+                        customSpec.substringAfter(":")
+                    }
+                    if (isPdf) {
+                        val total = getPdfPageCount(path).coerceAtLeast(1)
+                        val targetIdx = pageIndex.coerceAtLeast(0) % total
+                        val renderW = if (previewMode) 280 else 1080
+                        cachedPdfPageBitmap(path, targetIdx, renderW, 0)
+                    } else android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap()
                 }.getOrNull()
             }
         }
@@ -3647,8 +4202,8 @@ fun PaperBackground(t: PaperTemplate, modifier: Modifier, customSpec: String = "
                 bitmap = img,
                 contentDescription = "Modelo personalizado",
                 modifier = modifier,
-                contentScale = ContentScale.FillWidth,
-                alpha = 0.92f
+                contentScale = if (isAssetPdf) ContentScale.FillBounds else ContentScale.FillWidth,
+                alpha = if (isAssetPdf) 1f else 0.92f
             )
             return
         }
@@ -3662,223 +4217,455 @@ fun PaperBackground(t: PaperTemplate, modifier: Modifier, customSpec: String = "
         val step = 28.dp.toPx()
         val w = size.width
         val h = size.height
+        val isFullPage = w > 180.dp.toPx()
+        val textColor = if (isDarkBg) Color.White.copy(alpha = 0.65f) else Color(0xFF1E293B).copy(alpha = 0.72f)
+        fun drawLabel(txt: String, x: Float, y: Float, sizeDp: Float = 9.5f, bold: Boolean = true, alignCenter: Boolean = false) {
+            if (!isFullPage) return
+            drawContext.canvas.nativeCanvas.apply {
+                val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = textColor.toArgb()
+                    textSize = sizeDp.dp.toPx()
+                    isFakeBoldText = bold
+                    textAlign = if (alignCenter) android.graphics.Paint.Align.CENTER else android.graphics.Paint.Align.LEFT
+                }
+                drawText(txt, x, y, p)
+            }
+        }
         when (t) {
             PaperTemplate.LINED -> {
-                val marginX = 34.dp.toPx()
-                drawLine(accent.copy(alpha = 0.28f), Offset(marginX, 0f), Offset(marginX, h), 1.2.dp.toPx())
-                var y = step * 3
-                while (y < h) { drawLine(line, Offset(0f, y), Offset(w, y), 1.dp.toPx()); y += step }
+                val marginX = (w * 0.11f).coerceIn(8.dp.toPx(), 34.dp.toPx())
+                drawLine(accent.copy(alpha = 0.35f), Offset(marginX, 0f), Offset(marginX, h), 1.2.dp.toPx())
+                val lineStep = if (isFullPage) step else h / 9f
+                var y = lineStep * 2f
+                while (y < h) { drawLine(line, Offset(0f, y), Offset(w, y), 1.dp.toPx()); y += lineStep }
             }
             PaperTemplate.GRID -> {
-                var y = 0f; while (y < h) { drawLine(line, Offset(0f, y), Offset(w, y), 1f); y += step }
-                var x = 0f; while (x < w) { drawLine(line, Offset(x, 0f), Offset(x, h), 1f); x += step }
+                val gStep = if (isFullPage) step else w / 6f
+                var y = 0f; while (y < h) { drawLine(line, Offset(0f, y), Offset(w, y), 1f); y += gStep }
+                var x = 0f; while (x < w) { drawLine(line, Offset(x, 0f), Offset(x, h), 1f); x += gStep }
             }
             PaperTemplate.DOTTED -> {
-                var y = step; while (y < h) { var x = step; while (x < w) { drawCircle(line, 1.6.dp.toPx(), Offset(x, y)); x += step }; y += step }
+                val dStep = if (isFullPage) step else w / 6f
+                val r = if (isFullPage) 1.6.dp.toPx() else 1.1.dp.toPx()
+                var y = dStep; while (y < h) { var x = dStep; while (x < w) { drawCircle(line, r, Offset(x, y)); x += dStep }; y += dStep }
             }
             PaperTemplate.CHECKLIST -> {
-                val boxSz = 12.dp.toPx()
-                val leftMargin = 20.dp.toPx()
-                var y = step * 3
-                while (y < h) {
-                    drawRect(accent, Offset(leftMargin, y - boxSz * 0.85f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
-                    drawLine(line, Offset(leftMargin + boxSz + 10.dp.toPx(), y), Offset(w - 16.dp.toPx(), y), 1.dp.toPx())
-                    y += step * 1.25f
+                val padX = w * 0.06f
+                val boxSz = (w * 0.045f).coerceIn(5.dp.toPx(), 13.dp.toPx())
+                val rStep = if (isFullPage) step * 1.25f else h / 8f
+                var y = rStep * 1.8f
+                drawLabel("LISTA DE TAREFAS & CHECKLIST", padX, rStep * 1.1f, 10f)
+                while (y < h - rStep * 0.5f) {
+                    drawRect(accent, Offset(padX, y - boxSz * 0.85f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
+                    drawLine(line, Offset(padX + boxSz + padX * 0.6f, y), Offset(w - padX, y), 1.dp.toPx())
+                    y += rStep
                 }
             }
             PaperTemplate.TWO_COLUMN_LIST -> {
+                val padX = w * 0.04f
                 val midX = w * 0.5f
-                val boxSz = 11.dp.toPx()
-                drawLine(line, Offset(midX, step * 2.5f), Offset(midX, h - 16.dp.toPx()), 1.2.dp.toPx())
-                var y = step * 3
-                while (y < h - 16.dp.toPx()) {
-                    drawRect(accent, Offset(14.dp.toPx(), y - boxSz * 0.85f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
-                    drawLine(line, Offset(14.dp.toPx() + boxSz + 8.dp.toPx(), y), Offset(midX - 10.dp.toPx(), y), 1.dp.toPx())
-                    drawRect(accent, Offset(midX + 12.dp.toPx(), y - boxSz * 0.85f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
-                    drawLine(line, Offset(midX + 12.dp.toPx() + boxSz + 8.dp.toPx(), y), Offset(w - 14.dp.toPx(), y), 1.dp.toPx())
-                    y += step * 1.25f
+                val boxSz = (w * 0.04f).coerceIn(4.dp.toPx(), 11.dp.toPx())
+                val topY = h * 0.12f
+                val hdrH = (h * 0.045f).coerceIn(8.dp.toPx(), 22.dp.toPx())
+                drawRect(accent.copy(alpha = 0.20f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(w - padX * 2, hdrH))
+                drawLabel("PRIORIDADES / URGENTE", padX + 6.dp.toPx(), topY - hdrH * 0.28f)
+                drawLabel("IMPORTANTES / ROTINA", midX + 6.dp.toPx(), topY - hdrH * 0.28f)
+                drawLine(accent, Offset(midX, topY - hdrH), Offset(midX, h - padX), 1.3.dp.toPx())
+                val rStep = if (isFullPage) step * 1.25f else (h - topY) / 7f
+                var y = topY + rStep * 0.8f
+                while (y < h - padX) {
+                    drawRect(accent, Offset(padX, y - boxSz * 0.85f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx()))
+                    drawLine(line, Offset(padX + boxSz + 4.dp.toPx(), y), Offset(midX - padX, y), 1.dp.toPx())
+                    drawRect(accent, Offset(midX + padX, y - boxSz * 0.85f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx()))
+                    drawLine(line, Offset(midX + padX + boxSz + 4.dp.toPx(), y), Offset(w - padX, y), 1.dp.toPx())
+                    y += rStep
                 }
             }
             PaperTemplate.DAILY_PLANNER -> {
-                val headerY = step * 2.6f
-                drawLine(accent, Offset(16.dp.toPx(), headerY), Offset(w - 16.dp.toPx(), headerY), 2.dp.toPx())
-                val splitX = w * 0.52f
-                drawLine(line, Offset(splitX, headerY + 8.dp.toPx()), Offset(splitX, h - 16.dp.toPx()), 1.2.dp.toPx())
-                var y = headerY + step * 1.2f
-                while (y < h - 16.dp.toPx()) {
-                    drawLine(line, Offset(16.dp.toPx(), y), Offset(splitX - 10.dp.toPx(), y), 1.dp.toPx())
-                    drawLine(line, Offset(splitX + 10.dp.toPx(), y), Offset(w - 16.dp.toPx(), y), 1.dp.toPx())
-                    y += step * 1.15f
+                val padX = w * 0.04f
+                val topBoxY = h * 0.04f
+                val topBoxH = h * 0.13f
+                // Cabeçalho de Prioridades do Dia
+                drawRect(accent.copy(alpha = 0.16f), Offset(padX, topBoxY), androidx.compose.ui.geometry.Size(w - padX * 2, topBoxH))
+                drawRect(accent, Offset(padX, topBoxY), androidx.compose.ui.geometry.Size(w - padX * 2, topBoxH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
+                drawLabel("PRIORIDADES & FOCO DO DIA", padX + 8.dp.toPx(), topBoxY + 15.dp.toPx())
+                // Divisão Horários (Esquerda 38%) vs Tarefas do Dia (Direita 62%)
+                val splitX = w * 0.38f
+                val bodyTop = topBoxY + topBoxH + h * 0.03f
+                drawLabel("HORÁRIO (06h - 22h)", padX + 4.dp.toPx(), bodyTop + 10.dp.toPx())
+                drawLabel("BLOCOS DE TAREFAS & NOTAS", splitX + 8.dp.toPx(), bodyTop + 10.dp.toPx())
+                drawLine(accent, Offset(splitX, bodyTop), Offset(splitX, h - padX), 1.4.dp.toPx())
+                val rStep = if (isFullPage) step * 1.15f else (h - bodyTop) / 7f
+                var y = bodyTop + rStep
+                var hour = 7
+                while (y < h - padX) {
+                    drawLine(line, Offset(padX, y), Offset(splitX - 4.dp.toPx(), y), 1.dp.toPx())
+                    if (isFullPage && hour <= 22) {
+                        drawLabel(String.format("%02d:00", hour), padX + 4.dp.toPx(), y - 5.dp.toPx(), 8.5f, bold = false)
+                        hour++
+                    }
+                    val cR = (w * 0.015f).coerceIn(2.dp.toPx(), 4.dp.toPx())
+                    drawCircle(accent.copy(alpha = 0.6f), cR, Offset(splitX + padX * 0.8f, y - cR), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                    drawLine(line, Offset(splitX + padX * 1.5f, y), Offset(w - padX, y), 1.dp.toPx())
+                    y += rStep
                 }
             }
             PaperTemplate.WEEKLY_PLANNER -> {
-                val topY = step * 2.5f
+                val padX = w * 0.04f
+                val topY = h * 0.06f
                 val cols = 2
                 val rows = 4
-                val cellW = (w - 36.dp.toPx()) / cols
-                val cellH = ((h - topY - 36.dp.toPx()).coerceAtLeast(240f)) / rows
+                val gap = w * 0.025f
+                val cellW = (w - padX * 2 - gap) / cols
+                val cellH = (h - topY - padX - gap * (rows - 1)) / rows
+                val hdrH = (cellH * 0.22f).coerceIn(6.dp.toPx(), 20.dp.toPx())
+                val days = listOf("SEGUNDA-FEIRA", "TERÇA-FEIRA", "QUARTA-FEIRA", "QUINTA-FEIRA", "SEXTA-FEIRA", "SÁBADO", "DOMINGO", "METAS DA SEMANA")
+                var dIdx = 0
                 for (r in 0 until rows) {
                     for (c in 0 until cols) {
-                        val cx = 16.dp.toPx() + c * (cellW + 4.dp.toPx())
-                        val cy = topY + r * (cellH + 4.dp.toPx())
+                        val cx = padX + c * (cellW + gap)
+                        val cy = topY + r * (cellH + gap)
+                        drawRect(accent.copy(alpha = 0.22f), Offset(cx, cy), androidx.compose.ui.geometry.Size(cellW, hdrH))
                         drawRect(line, Offset(cx, cy), androidx.compose.ui.geometry.Size(cellW, cellH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
-                        drawRect(accent.copy(alpha = 0.16f), Offset(cx, cy), androidx.compose.ui.geometry.Size(cellW, 20.dp.toPx()))
+                        drawLabel(days.getOrElse(dIdx++) { "" }, cx + 6.dp.toPx(), cy + hdrH * 0.72f, 8.5f)
+                        val lStep = (cellH - hdrH) / 4f
+                        for (l in 1..3) {
+                            val ly = cy + hdrH + l * lStep
+                            drawLine(line.copy(alpha = 0.16f), Offset(cx + 4.dp.toPx(), ly), Offset(cx + cellW - 4.dp.toPx(), ly), 0.8.dp.toPx())
+                        }
                     }
                 }
             }
             PaperTemplate.MONTHLY_PLANNER -> {
-                val topY = step * 2.6f
+                val padX = w * 0.04f
+                val topY = h * 0.10f
+                val hdrH = (h * 0.04f).coerceIn(6.dp.toPx(), 20.dp.toPx())
                 val cols = 7
                 val rows = 5
-                val gridW = w - 28.dp.toPx()
-                val gridH = (h - topY - 28.dp.toPx()).coerceAtLeast(240f)
+                val gridW = w - padX * 2
+                val gridH = h - topY - padX * 1.5f
                 val cw = gridW / cols
                 val ch = gridH / rows
-                drawRect(accent.copy(alpha = 0.18f), Offset(14.dp.toPx(), topY - 18.dp.toPx()), androidx.compose.ui.geometry.Size(gridW, 18.dp.toPx()))
+                drawRect(accent.copy(alpha = 0.22f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(gridW, hdrH))
+                val weekDays = listOf("SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM")
+                for (c in 0 until cols) {
+                    drawLabel(weekDays[c], padX + c * cw + cw * 0.5f, topY - hdrH * 0.25f, 8.5f, alignCenter = true)
+                }
                 for (r in 0..rows) {
                     val ry = topY + r * ch
-                    drawLine(line, Offset(14.dp.toPx(), ry), Offset(14.dp.toPx() + gridW, ry), 1.dp.toPx())
+                    drawLine(line, Offset(padX, ry), Offset(padX + gridW, ry), 1.dp.toPx())
                 }
                 for (c in 0..cols) {
-                    val cx = 14.dp.toPx() + c * cw
-                    drawLine(line, Offset(cx, topY - 18.dp.toPx()), Offset(cx, topY + gridH), 1.dp.toPx())
+                    val cx = padX + c * cw
+                    drawLine(line, Offset(cx, topY - hdrH), Offset(cx, topY + gridH), 1.dp.toPx())
                 }
             }
-            PaperTemplate.MEETING_NOTES -> {
-                val topBoxY = step * 2.4f
-                val topBoxH = step * 2.8f
-                drawRect(line, Offset(16.dp.toPx(), topBoxY), androidx.compose.ui.geometry.Size(w - 32.dp.toPx(), topBoxH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
-                drawLine(line, Offset(16.dp.toPx(), topBoxY + topBoxH * 0.5f), Offset(w - 16.dp.toPx(), topBoxY + topBoxH * 0.5f), 1.dp.toPx())
-                var y = topBoxY + topBoxH + step * 1.2f
-                while (y < h - 16.dp.toPx()) {
-                    drawLine(line, Offset(16.dp.toPx(), y), Offset(w - 16.dp.toPx(), y), 1.dp.toPx())
-                    y += step
+            PaperTemplate.STUDY_PLANNER -> {
+                // Cronograma de Estudos: Matéria (34%), Teoria (20%), Questões (20%), Revisões D1, D7, D30 (26%)
+                val padX = w * 0.04f
+                val topY = h * 0.10f
+                val hdrH = (h * 0.045f).coerceIn(7.dp.toPx(), 22.dp.toPx())
+                val fullW = w - padX * 2
+                drawRect(accent.copy(alpha = 0.24f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(fullW, hdrH))
+                val c1 = padX + fullW * 0.34f
+                val c2 = c1 + fullW * 0.20f
+                val c3 = c2 + fullW * 0.20f
+                drawLabel("MATÉRIA / ASSUNTO", padX + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                drawLabel("TEORIA", c1 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                drawLabel("QUESTÕES", c2 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                drawLabel("REVISÃO D1/D7/D30", c3 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                val rStep = if (isFullPage) 28.dp.toPx() else (h - topY - padX) / 7f
+                var y = topY
+                val revW = (padX + fullW - c3) / 3f
+                val cR = (revW * 0.22f).coerceIn(1.8.dp.toPx(), 4.5.dp.toPx())
+                while (y + rStep <= h - padX) {
+                    drawLine(line, Offset(padX, y + rStep), Offset(padX + fullW, y + rStep), 1.dp.toPx())
+                    for (i in 0 until 3) {
+                        val rx = c3 + i * revW + revW * 0.5f
+                        drawCircle(accent.copy(alpha = 0.55f), cR, Offset(rx, y + rStep * 0.5f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.1.dp.toPx()))
+                    }
+                    y += rStep
+                }
+                drawLine(accent, Offset(c1, topY - hdrH), Offset(c1, y), 1.2.dp.toPx())
+                drawLine(accent, Offset(c2, topY - hdrH), Offset(c2, y), 1.2.dp.toPx())
+                drawLine(accent, Offset(c3, topY - hdrH), Offset(c3, y), 1.2.dp.toPx())
+            }
+            PaperTemplate.FINANCIAL_PLANNER -> {
+                val padX = w * 0.04f
+                val topY = h * 0.10f
+                val hdrH = (h * 0.045f).coerceIn(7.dp.toPx(), 22.dp.toPx())
+                val midX = w * 0.5f
+                val botY = h * 0.80f
+                val fullW = w - padX * 2
+                // Top header
+                drawRect(accent.copy(alpha = 0.22f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(fullW, hdrH))
+                drawLabel("ENTRADAS & RECEITAS (+)", padX + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                drawLabel("SAÍDAS & DESPESAS (-)", midX + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                // Coluna Receitas (esquerda) vs Despesas (direita)
+                drawLine(accent, Offset(midX, topY - hdrH), Offset(midX, botY), 1.4.dp.toPx())
+                val rStep = if (isFullPage) 26.dp.toPx() else (botY - topY) / 6f
+                var y = topY + rStep
+                while (y < botY) {
+                    drawLine(line, Offset(padX, y), Offset(padX + fullW, y), 1.dp.toPx())
+                    y += rStep
+                }
+                // Rodapé de Balanço e Saldo Final
+                val footH = h - botY - padX * 1.2f
+                drawRect(accent.copy(alpha = 0.16f), Offset(padX, botY + 4.dp.toPx()), androidx.compose.ui.geometry.Size(fullW, footH))
+                drawRect(accent, Offset(padX, botY + 4.dp.toPx()), androidx.compose.ui.geometry.Size(fullW, footH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
+                drawLabel("BALANÇO MENSAL & SALDO LÍQUIDO (R$):", padX + 8.dp.toPx(), botY + 20.dp.toPx(), 9.5f)
+            }
+            PaperTemplate.KANBAN_BOARD -> {
+                val padX = w * 0.04f
+                val topY = h * 0.07f
+                val cols = 3
+                val gap = w * 0.02f
+                val colW = (w - padX * 2 - gap * 2) / cols
+                val colH = h - topY - padX * 1.5f
+                val hdrH = (colH * 0.07f).coerceIn(8.dp.toPx(), 24.dp.toPx())
+                val titles = listOf("A FAZER", "FAZENDO", "FEITO")
+                for (c in 0 until cols) {
+                    val cx = padX + c * (colW + gap)
+                    drawRect(accent.copy(alpha = 0.08f), Offset(cx, topY), androidx.compose.ui.geometry.Size(colW, colH))
+                    drawRect(accent.copy(alpha = 0.24f), Offset(cx, topY), androidx.compose.ui.geometry.Size(colW, hdrH))
+                    drawRect(line, Offset(cx, topY), androidx.compose.ui.geometry.Size(colW, colH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                    drawLabel(titles[c], cx + colW * 0.5f, topY + hdrH * 0.7f, 8.5f, alignCenter = true)
+                    val cardH = (colH - hdrH) / 5.5f
+                    var cardY = topY + hdrH + cardH * 0.2f
+                    val padC = colW * 0.08f
+                    while (cardY + cardH < topY + colH) {
+                        drawRect(line.copy(alpha = 0.45f), Offset(cx + padC, cardY), androidx.compose.ui.geometry.Size(colW - padC * 2, cardH * 0.8f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                        cardY += cardH
+                    }
+                }
+            }
+            PaperTemplate.EISENHOWER_MATRIX -> {
+                val padX = w * 0.04f
+                val topY = h * 0.07f
+                val matW = w - padX * 2
+                val matH = h - topY - padX * 1.5f
+                val midX = padX + matW * 0.5f
+                val midY = topY + matH * 0.5f
+                val hdrH = (matH * 0.06f).coerceIn(6.dp.toPx(), 22.dp.toPx())
+                // Cabeçalhos dos 4 quadrantes
+                drawRect(accent.copy(alpha = 0.24f), Offset(padX, topY), androidx.compose.ui.geometry.Size(matW * 0.5f, hdrH))
+                drawRect(accent.copy(alpha = 0.16f), Offset(midX, topY), androidx.compose.ui.geometry.Size(matW * 0.5f, hdrH))
+                drawRect(accent.copy(alpha = 0.16f), Offset(padX, midY), androidx.compose.ui.geometry.Size(matW * 0.5f, hdrH))
+                drawRect(accent.copy(alpha = 0.09f), Offset(midX, midY), androidx.compose.ui.geometry.Size(matW * 0.5f, hdrH))
+                drawLabel("1. URGENTE & IMPORTANTE (FAÇA)", padX + 6.dp.toPx(), topY + hdrH * 0.72f, 8.2f)
+                drawLabel("2. NÃO URGENTE & IMP. (AGENDE)", midX + 6.dp.toPx(), topY + hdrH * 0.72f, 8.2f)
+                drawLabel("3. URGENTE & NÃO IMP. (DELEGUE)", padX + 6.dp.toPx(), midY + hdrH * 0.72f, 8.2f)
+                drawLabel("4. NÃO URGENTE / NÃO IMP. (ELIMINE)", midX + 6.dp.toPx(), midY + hdrH * 0.72f, 8.2f)
+                // Borda externa e cruz central
+                drawRect(accent, Offset(padX, topY), androidx.compose.ui.geometry.Size(matW, matH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx()))
+                drawLine(accent, Offset(midX, topY), Offset(midX, topY + matH), 1.6.dp.toPx())
+                drawLine(accent, Offset(padX, midY), Offset(padX + matW, midY), 1.6.dp.toPx())
+            }
+            PaperTemplate.VOCABULARY_LIST -> {
+                val padX = w * 0.04f
+                val topY = h * 0.10f
+                val hdrH = (h * 0.045f).coerceIn(7.dp.toPx(), 22.dp.toPx())
+                val listW = w - padX * 2
+                val c1 = padX + listW * 0.28f
+                val c2 = c1 + listW * 0.42f
+                drawRect(accent.copy(alpha = 0.22f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(listW, hdrH))
+                drawLabel("TERMO / CONCEITO", padX + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                drawLabel("DEFINIÇÃO / SIGNIFICADO", c1 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                drawLabel("APLICAÇÃO / EXEMPLO", c2 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                drawLine(accent, Offset(c1, topY - hdrH), Offset(c1, h - padX), 1.2.dp.toPx())
+                drawLine(accent, Offset(c2, topY - hdrH), Offset(c2, h - padX), 1.2.dp.toPx())
+                val rStep = if (isFullPage) 28.dp.toPx() else (h - topY - padX) / 7f
+                var y = topY + rStep
+                while (y < h - padX) {
+                    drawLine(line, Offset(padX, y), Offset(padX + listW, y), 1.dp.toPx())
+                    y += rStep
                 }
             }
             PaperTemplate.CORNELL -> {
-                val headerY = step * 2.6f
-                val footerY = (h - step * 4.5f).coerceAtLeast(headerY + step * 4f)
+                val headerY = h * 0.11f
+                val footerY = h * 0.80f
                 val cueX = w * 0.30f
+                // Cabeçalho de Tópico / Matéria / Data
+                drawRect(accent.copy(alpha = 0.14f), Offset(0f, 0f), androidx.compose.ui.geometry.Size(w, headerY))
                 drawLine(accent, Offset(0f, headerY), Offset(w, headerY), 1.8.dp.toPx())
-                drawLine(accent, Offset(cueX, headerY), Offset(cueX, footerY), 1.5.dp.toPx())
+                drawLabel("MÉTODO CORNELL • TEMA / DISCIPLINA:", 14.dp.toPx(), headerY * 0.62f, 9.5f)
+                // Coluna de palavras-chave à esquerda
+                drawLine(accent, Offset(cueX, headerY), Offset(cueX, footerY), 1.6.dp.toPx())
+                drawLabel("TÓPICOS / CUE", 10.dp.toPx(), headerY + 16.dp.toPx(), 8.5f)
+                drawLabel("ANOTAÇÕES & DESENVOLVIMENTO", cueX + 10.dp.toPx(), headerY + 16.dp.toPx(), 8.5f)
+                // Linha divisória de Resumo no rodapé
                 drawLine(accent, Offset(0f, footerY), Offset(w, footerY), 1.8.dp.toPx())
-                var y = headerY + step
+                drawRect(accent.copy(alpha = 0.10f), Offset(0f, footerY), androidx.compose.ui.geometry.Size(w, h - footerY))
+                drawLabel("SÍNTESE & RESUMO FINAL", 14.dp.toPx(), footerY + 16.dp.toPx(), 8.5f)
+                val rStep = if (isFullPage) step * 0.95f else (footerY - headerY) / 6f
+                var y = headerY + rStep * 1.2f
                 while (y < footerY) {
-                    drawLine(line, Offset(cueX + 8.dp.toPx(), y), Offset(w - 12.dp.toPx(), y), 1.dp.toPx())
-                    y += step
+                    drawLine(line, Offset(cueX + 6.dp.toPx(), y), Offset(w - 8.dp.toPx(), y), 1.dp.toPx())
+                    y += rStep
                 }
             }
-            PaperTemplate.CALLIGRAPHY -> {
-                var y = step * 2.8f
-                while (y < h - step) {
-                    drawLine(accent, Offset(14.dp.toPx(), y), Offset(w - 14.dp.toPx(), y), 1.2.dp.toPx())
-                    drawLine(line, Offset(14.dp.toPx(), y + step * 0.38f), Offset(w - 14.dp.toPx(), y + step * 0.38f), 0.8.dp.toPx())
-                    drawLine(accent, Offset(14.dp.toPx(), y + step * 0.76f), Offset(w - 14.dp.toPx(), y + step * 0.76f), 1.2.dp.toPx())
-                    y += step * 1.45f
+            PaperTemplate.LAW_NOTEBOOK -> {
+                // Caderno de Legislação & Artigos: Cabeçalho Lei/Artigo + 3 colunas (Artigo | Doutrina | Banca)
+                val padX = w * 0.04f
+                val topY = h * 0.10f
+                val hdrH = (h * 0.045f).coerceIn(7.dp.toPx(), 22.dp.toPx())
+                val fullW = w - padX * 2
+                drawRect(accent.copy(alpha = 0.22f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(fullW, hdrH))
+                val c1 = padX + fullW * 0.34f
+                val c2 = c1 + fullW * 0.38f
+                drawLabel("DISPOSITIVO / ARTIGO", padX + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                drawLabel("DOUTRINA & INTERPRETAÇÃO", c1 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                drawLabel("ALERTA DE BANCA", c2 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
+                drawLine(accent, Offset(c1, topY - hdrH), Offset(c1, h - padX), 1.4.dp.toPx())
+                drawLine(accent, Offset(c2, topY - hdrH), Offset(c2, h - padX), 1.4.dp.toPx())
+                val rStep = if (isFullPage) 28.dp.toPx() else (h - topY - padX) / 7f
+                var y = topY + rStep
+                while (y < h - padX) {
+                    drawLine(line, Offset(padX, y), Offset(padX + fullW, y), 1.dp.toPx())
+                    y += rStep
                 }
             }
-            PaperTemplate.MUSIC -> {
-                var y = step * 2.8f
-                val lineGap = 5.dp.toPx()
-                while (y < h - step) {
-                    for (i in 0 until 5) {
-                        val ly = y + i * lineGap
-                        drawLine(line, Offset(16.dp.toPx(), ly), Offset(w - 16.dp.toPx(), ly), 1.dp.toPx())
-                    }
-                    y += lineGap * 5 + step * 1.1f
-                }
-            }
-            PaperTemplate.ISOMETRIC -> {
-                val isoStep = 26.dp.toPx()
-                val slope = 0.57735f // tan(30 deg)
-                var x = -h * 2f
-                while (x < w + h * 2f) {
-                    drawLine(line, Offset(x, 0f), Offset(x + h / slope, h), 0.8.dp.toPx())
-                    drawLine(line, Offset(x, 0f), Offset(x - h / slope, h), 0.8.dp.toPx())
-                    x += isoStep
-                }
-                var y = isoStep
-                while (y < h) {
-                    drawLine(line, Offset(0f, y), Offset(w, y), 0.8.dp.toPx())
-                    y += isoStep * slope
-                }
-            }
-            PaperTemplate.HEXAGONAL -> {
-                val r = 18.dp.toPx()
-                val dx = r * 1.5f
-                val dy = r * 1.732f
-                var col = 0
-                var cx = r
-                while (cx < w + r) {
-                    var cy = if (col % 2 == 0) r else r + dy * 0.5f
-                    while (cy < h + r) {
-                        val path = androidx.compose.ui.graphics.Path()
-                        for (k in 0 until 6) {
-                            val ang = Math.toRadians((60 * k).toDouble())
-                            val px = cx + (r * kotlin.math.cos(ang)).toFloat()
-                            val py = cy + (r * kotlin.math.sin(ang)).toFloat()
-                            if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                        }
-                        path.close()
-                        drawPath(path, line, style = androidx.compose.ui.graphics.drawscope.Stroke(0.9.dp.toPx()))
-                        cy += dy
-                    }
-                    cx += dx
-                    col++
-                }
-            }
-            PaperTemplate.HABIT_TRACKER -> {
-                val topY = step * 2.5f
-                val rowH = 26.dp.toPx()
-                val nameW = w * 0.34f
-                val cols = 7
-                val cellW = (w - nameW - 24.dp.toPx()) / cols
-                drawRect(accent.copy(alpha = 0.16f), Offset(12.dp.toPx(), topY - 22.dp.toPx()), androidx.compose.ui.geometry.Size(w - 24.dp.toPx(), 22.dp.toPx()))
-                var y = topY
-                while (y < h - 36.dp.toPx()) {
-                    drawLine(line, Offset(12.dp.toPx(), y), Offset(w - 12.dp.toPx(), y), 1.dp.toPx())
-                    for (c in 0 until cols) {
-                        val cx = nameW + c * cellW + cellW * 0.5f
-                        drawCircle(accent.copy(alpha = 0.45f), 5.dp.toPx(), Offset(cx, y + rowH * 0.5f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
-                    }
-                    y += rowH
-                }
-            }
-            PaperTemplate.STORYBOARD -> {
-                val topY = step * 2.4f
-                val cols = 2
-                val rows = 3
-                val padX = 16.dp.toPx()
-                val gap = 10.dp.toPx()
-                val boxW = (w - padX * 2 - gap) / cols
-                val boxH = (boxW * 9f / 16f)
-                for (r in 0 until rows) {
-                    for (c in 0 until cols) {
-                        val bx = padX + c * (boxW + gap)
-                        val by = topY + r * (boxH + step * 1.4f)
-                        if (by + boxH < h - 20.dp.toPx()) {
-                            drawRect(accent.copy(alpha = 0.6f), Offset(bx, by), androidx.compose.ui.geometry.Size(boxW, boxH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
-                            drawLine(line, Offset(bx, by + boxH + 14.dp.toPx()), Offset(bx + boxW, by + boxH + 14.dp.toPx()), 1.dp.toPx())
-                        }
+            PaperTemplate.ERROR_NOTEBOOK -> {
+                // Caderno de Erros & Simulado: Cards de erro (Questão/Banca | Meu Erro vs Fundamentação)
+                val padX = w * 0.04f
+                val topY = h * 0.06f
+                val boxW = w - padX * 2
+                val gap = h * 0.025f
+                val cardH = (h - topY - padX - gap * 2) / 3f
+                val hdrH = (cardH * 0.22f).coerceIn(6.dp.toPx(), 20.dp.toPx())
+                for (i in 0 until 3) {
+                    val cy = topY + i * (cardH + gap)
+                    drawRect(accent.copy(alpha = 0.20f), Offset(padX, cy), androidx.compose.ui.geometry.Size(boxW, hdrH))
+                    drawRect(line, Offset(padX, cy), androidx.compose.ui.geometry.Size(boxW, cardH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx()))
+                    val midX = padX + boxW * 0.48f
+                    drawLabel("QUESTÃO #${i + 1} • DIAGNÓSTICO DO ERRO", padX + 6.dp.toPx(), cy + hdrH * 0.72f, 8.2f)
+                    drawLabel("FUNDAMENTAÇÃO CORRETA / GABARITO", midX + 6.dp.toPx(), cy + hdrH * 0.72f, 8.2f)
+                    drawLine(accent.copy(alpha = 0.65f), Offset(midX, cy + hdrH), Offset(midX, cy + cardH), 1.2.dp.toPx())
+                    val lStep = (cardH - hdrH) / 4f
+                    for (l in 1..3) {
+                        val ly = cy + hdrH + l * lStep
+                        drawLine(line.copy(alpha = 0.16f), Offset(padX + 4.dp.toPx(), ly), Offset(padX + boxW - 4.dp.toPx(), ly), 0.8.dp.toPx())
                     }
                 }
             }
-            PaperTemplate.BULLET_JOURNAL -> {
-                val g = 18.dp.toPx()
-                var x = g
-                while (x < w) {
-                    var y = g
-                    while (y < h) {
-                        drawCircle(line, 1.3.dp.toPx(), Offset(x, y))
-                        y += g
-                    }
-                    x += g
+            PaperTemplate.CASE_LAW -> {
+                // Fichamento de Súmulas & Informativos
+                val padX = w * 0.04f
+                val boxY = h * 0.05f
+                val boxH = h * 0.18f
+                val fullW = w - padX * 2
+                val hdrH = (boxH * 0.28f).coerceIn(6.dp.toPx(), 20.dp.toPx())
+                drawRect(accent.copy(alpha = 0.16f), Offset(padX, boxY), androidx.compose.ui.geometry.Size(fullW, boxH))
+                drawRect(accent, Offset(padX, boxY), androidx.compose.ui.geometry.Size(fullW, boxH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+                drawLine(accent.copy(alpha = 0.5f), Offset(padX, boxY + hdrH), Offset(padX + fullW, boxY + hdrH), 1.dp.toPx())
+                drawLabel("SÚMULA / INFORMATIVO STF-STJ • TESE FIXADA", padX + 8.dp.toPx(), boxY + hdrH * 0.72f, 8.8f)
+                val bodyTop = boxY + boxH + h * 0.03f
+                val footerY = h * 0.78f
+                drawLabel("FUNDAMENTOS & ANÁLISE DO PRECEDENTE", padX + 4.dp.toPx(), bodyTop, 8.5f)
+                val rStep = if (isFullPage) step * 0.95f else (footerY - bodyTop) / 5f
+                var y = bodyTop + rStep
+                while (y < footerY) {
+                    drawLine(line, Offset(padX, y), Offset(padX + fullW, y), 1.dp.toPx())
+                    y += rStep
                 }
-                drawLine(accent.copy(alpha = 0.45f), Offset(32.dp.toPx(), step * 2.2f), Offset(w - 32.dp.toPx(), step * 2.2f), 1.6.dp.toPx())
+                val footH = h - footerY - padX * 1.2f
+                drawRect(accent.copy(alpha = 0.12f), Offset(padX, footerY), androidx.compose.ui.geometry.Size(fullW, footH))
+                drawRect(line, Offset(padX, footerY), androidx.compose.ui.geometry.Size(fullW, footH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                drawLabel("JULGADOS CORRELATOS / DISTINÇÃO (DISTINGUISHING)", padX + 8.dp.toPx(), footerY + 16.dp.toPx(), 8.5f)
+            }
+            PaperTemplate.SYLLABUS_CYCLE -> {
+                // Ciclo de Estudos & Metas de Edital
+                val padX = w * 0.04f
+                val fullW = w - padX * 2
+                val topY = h * 0.05f
+                val cycleH = h * 0.14f
+                val bGap = w * 0.02f
+                val bW = (fullW - bGap * 3) / 4f
+                for (b in 0 until 4) {
+                    val bx = padX + b * (bW + bGap)
+                    drawRect(accent.copy(alpha = 0.15f), Offset(bx, topY), androidx.compose.ui.geometry.Size(bW, cycleH))
+                    drawRect(accent, Offset(bx, topY), androidx.compose.ui.geometry.Size(bW, cycleH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                    drawLabel("CICLO ${b + 1}", bx + bW * 0.5f, topY + 15.dp.toPx(), 8.2f, alignCenter = true)
+                }
+                val tblY = topY + cycleH + h * 0.03f
+                val hdrH = (h * 0.045f).coerceIn(6.dp.toPx(), 20.dp.toPx())
+                drawRect(accent.copy(alpha = 0.22f), Offset(padX, tblY), androidx.compose.ui.geometry.Size(fullW, hdrH))
+                val c1 = padX + fullW * 0.52f
+                val c2 = c1 + fullW * 0.24f
+                drawLabel("TÓPICO DO EDITAL VERTICALIZADO", padX + 6.dp.toPx(), tblY + hdrH * 0.72f, 8.5f)
+                drawLabel("CUMPRIDO", c1 + 6.dp.toPx(), tblY + hdrH * 0.72f, 8.5f)
+                drawLabel("% ACERTO", c2 + 6.dp.toPx(), tblY + hdrH * 0.72f, 8.5f)
+                val rStep = if (isFullPage) 24.dp.toPx() else (h - tblY - hdrH - padX) / 6f
+                var y = tblY + hdrH
+                val boxSz = (rStep * 0.45f).coerceIn(3.dp.toPx(), 11.dp.toPx())
+                while (y + rStep <= h - padX) {
+                    drawLine(line, Offset(padX, y + rStep), Offset(padX + fullW, y + rStep), 1.dp.toPx())
+                    drawRect(accent, Offset(c1 + (c2 - c1 - boxSz) * 0.5f, y + (rStep - boxSz) * 0.5f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.1.dp.toPx()))
+                    y += rStep
+                }
+                drawLine(line, Offset(c1, tblY), Offset(c1, y), 1.dp.toPx())
+                drawLine(line, Offset(c2, tblY), Offset(c2, y), 1.dp.toPx())
+            }
+            PaperTemplate.ESSAY_SHEET -> {
+                // Caderno de Redação & Peças Práticas
+                val padX = w * 0.04f
+                val leftM = w * 0.14f
+                val rightM = w - padX
+                val topY = h * 0.06f
+                val botY = h * 0.80f
+                drawLabel("FOLHA DE REDAÇÃO OFICIAL & PEÇA PRÁTICA (1 A 30 LINHAS)", padX + 4.dp.toPx(), topY - 6.dp.toPx(), 8.8f)
+                drawRect(line, Offset(padX, topY), androidx.compose.ui.geometry.Size(rightM - padX, botY - topY), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
+                drawLine(accent, Offset(leftM, topY), Offset(leftM, botY), 1.4.dp.toPx())
+                val rStep = if (isFullPage) step * 0.9f else (botY - topY) / 9f
+                var y = topY + rStep
+                var lineNum = 1
+                while (y < botY) {
+                    drawLine(line, Offset(padX, y), Offset(rightM, y), 1.dp.toPx())
+                    if (isFullPage && lineNum <= 30) {
+                        drawLabel(String.format("%02d", lineNum++), padX + (leftM - padX) * 0.5f, y - 4.dp.toPx(), 8f, bold = false, alignCenter = true)
+                    } else {
+                        drawCircle(accent.copy(alpha = 0.45f), 1.6.dp.toPx(), Offset(padX + (leftM - padX) * 0.5f, y - rStep * 0.45f))
+                    }
+                    y += rStep
+                }
+                val footH = h - botY - padX * 1.5f
+                drawRect(accent.copy(alpha = 0.14f), Offset(padX, botY + 6.dp.toPx()), androidx.compose.ui.geometry.Size(rightM - padX, footH))
+                drawRect(accent, Offset(padX, botY + 6.dp.toPx()), androidx.compose.ui.geometry.Size(rightM - padX, footH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                drawLabel("ESPELHO DE CORREÇÃO • COMPETÊNCIAS & NOTA FINAL:", padX + 8.dp.toPx(), botY + 22.dp.toPx(), 8.8f)
             }
             else -> {}
         }
     }
+}
+
+private sealed class UnifiedTemplateChoice(
+    val spec: String,
+    val title: String,
+    val subtitle: String,
+    val category: String,
+    val pageCount: Int,
+    val isLandscape: Boolean,
+    val proceduralTemplate: PaperTemplate? = null,
+) {
+    class PdfPlannerChoice(p: com.daniellucas.dlnotes.data.BuiltInPdfPlanner) : UnifiedTemplateChoice(
+        spec = p.paperSpec,
+        title = p.title,
+        subtitle = p.subtitle,
+        category = p.category,
+        pageCount = p.pageCount,
+        isLandscape = p.isLandscape,
+        proceduralTemplate = null
+    )
+
+    class ProceduralChoice(tpl: PaperTemplate) : UnifiedTemplateChoice(
+        spec = tpl.name,
+        title = tpl.label,
+        subtitle = tpl.category,
+        category = "Básicos",
+        pageCount = 1,
+        isLandscape = false,
+        proceduralTemplate = tpl
+    )
 }
 
 @Composable
@@ -3890,9 +4677,13 @@ fun TemplatesPickerDialog(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var cat by remember { mutableStateOf("Tudo") }
+    var cat by remember { mutableStateOf("Todos") }
+    var searchQuery by remember { mutableStateOf("") }
     var tempSpec by remember(selected, currentSpec) {
-        mutableStateOf(if (currentSpec.startsWith("custom_")) currentSpec else selected.name)
+        mutableStateOf(
+            if (currentSpec.startsWith("custom_") || currentSpec.startsWith("asset_pdf:")) currentSpec
+            else selected.name
+        )
     }
     val imgTemplateLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -3914,22 +4705,37 @@ fun TemplatesPickerDialog(
             }
         }
     }
-    val categories = listOf("Tudo", "Notas", "Lista", "Plano")
-    val filtered = remember(cat) {
-        if (cat == "Tudo") PaperTemplate.entries.toList()
-        else PaperTemplate.entries.filter { it.category == cat }
+    val categories = com.daniellucas.dlnotes.data.BuiltInPdfPlanners.categories
+    val allChoices = remember {
+        val pdfChoices = com.daniellucas.dlnotes.data.BuiltInPdfPlanners.all.map { UnifiedTemplateChoice.PdfPlannerChoice(it) }
+        val basicChoices = PaperTemplate.entries.map { UnifiedTemplateChoice.ProceduralChoice(it) }
+        pdfChoices + basicChoices
+    }
+    val filtered = remember(cat, searchQuery) {
+        val q = searchQuery.trim()
+        allChoices.filter { item ->
+            val matchCat = cat == "Todos" || item.category == cat
+            val matchSearch = q.isEmpty() ||
+                item.title.contains(q, ignoreCase = true) ||
+                item.subtitle.contains(q, ignoreCase = true) ||
+                item.category.contains(q, ignoreCase = true)
+            matchCat && matchSearch
+        }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(26.dp),
         title = {
-            Text("Modelos de página", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Planners & Modelos de Página", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("${filtered.size} modelos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Botões para importar modelo personalizado por Imagem (PNG/JPG/JPEG) ou PDF
                 Row(
@@ -3939,84 +4745,167 @@ fun TemplatesPickerDialog(
                     FilledTonalButton(
                         onClick = { imgTemplateLauncher.launch(arrayOf("image/*")) },
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.Image, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Imagem", style = MaterialTheme.typography.labelMedium)
+                        Text("Importar Imagem", style = MaterialTheme.typography.labelMedium)
                     }
                     FilledTonalButton(
                         onClick = { pdfTemplateLauncher.launch(arrayOf("application/pdf")) },
                         shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.PictureAsPdf, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("PDF", style = MaterialTheme.typography.labelMedium)
+                        Text("Importar PDF", style = MaterialTheme.typography.labelMedium)
                     }
                 }
 
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Buscar planner, matéria ou cor (ex: Dark, Matcha, Creme)...", style = MaterialTheme.typography.bodySmall) },
+                    leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Default.Close, "Limpar", Modifier.size(16.dp))
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     categories.forEach { c ->
                         val isSel = cat == c
                         FilterChip(
                             selected = isSel,
                             onClick = { cat = c },
-                            label = { Text(c) },
+                            label = { Text(c, style = MaterialTheme.typography.labelMedium) },
                             shape = CircleShape
                         )
                     }
                 }
-                val rows = filtered.chunked(3)
-                rows.forEach { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        for (i in 0 until 3) {
-                            val tpl = rowItems.getOrNull(i)
-                            if (tpl != null) {
-                                val isSel = tempSpec == tpl.name
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { tempSpec = tpl.name }
-                                        .padding(4.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        shadowElevation = 2.dp,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(0.74f)
-                                            .border(
-                                                if (isSel) 2.5.dp else 1.dp,
-                                                if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                                RoundedCornerShape(10.dp)
-                                            )
-                                    ) {
-                                        PaperBackground(tpl, Modifier.fillMaxSize())
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxWidth().height(380.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(filtered, key = { _, it -> it.spec }) { idx, item ->
+                        val isSel = tempSpec == item.spec
+                        val isLockedTest = com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && (
+                            (item.proceduralTemplate != null && item.proceduralTemplate !in setOf(PaperTemplate.BLANK, PaperTemplate.LINED, PaperTemplate.DAILY_PLANNER, PaperTemplate.WEEKLY_PLANNER)) ||
+                            (item.proceduralTemplate == null && idx >= 4)
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (isLockedTest) {
+                                        android.widget.Toast.makeText(ctx, "Disponível na versão completa", android.widget.Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        tempSpec = item.spec
                                     }
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        tpl.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 2
-                                    )
                                 }
-                            } else {
-                                Spacer(Modifier.weight(1f))
+                                .padding(3.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(0.74f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .border(
+                                            if (isSel) 2.5.dp else 1.dp,
+                                            if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                ) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        if (item.proceduralTemplate != null) {
+                                            PaperBackground(item.proceduralTemplate, Modifier.fillMaxSize())
+                                        } else {
+                                            PaperBackground(
+                                                PaperTemplate.BLANK,
+                                                modifier = if (item.isLandscape) Modifier.fillMaxWidth().aspectRatio(1.414f) else Modifier.fillMaxSize(),
+                                                customSpec = item.spec,
+                                                pageIndex = 0,
+                                                previewMode = true
+                                            )
+                                        }
+                                    }
+                                }
+                                if (item.pageCount > 1) {
+                                    Surface(
+                                        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 0.dp),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                    ) {
+                                        Text(
+                                            text = "${item.pageCount} pág.",
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                } else if (isLockedTest) {
+                                    Surface(
+                                        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 0.dp),
+                                        color = Color(0xFFFF8F00),
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Lock,
+                                            contentDescription = "Bloqueado na versão de teste",
+                                            tint = Color.White,
+                                            modifier = Modifier.padding(3.dp).size(11.dp)
+                                        )
+                                    }
+                                } else if (item.isLandscape) {
+                                    Surface(
+                                        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 0.dp),
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                    ) {
+                                        Text(
+                                            text = "Paisagem",
+                                            fontSize = 7.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondary,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                             }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                item.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -4026,7 +4915,10 @@ fun TemplatesPickerDialog(
             TextButton(onClick = onDismiss) { Text("Cancelar") }
         },
         confirmButton = {
-            Button(onClick = { onPick(tempSpec) }, shape = CircleShape) { Text("Aplicar") }
+            Button(
+                onClick = { onPick(tempSpec) },
+                shape = CircleShape
+            ) { Text("Aplicar") }
         }
     )
 }

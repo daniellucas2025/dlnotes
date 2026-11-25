@@ -33,9 +33,15 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val dbFolder = if (f == "__PASTAS_ROOT__") null else f
         db.notes().observe(dbFolder, q, s.sortOrder.name, s.pinFavoritesTop)
             .map { list ->
+                // Filtra estritamente pelo Workspace atual (notas sem workspace pertencem a "Pessoal")
+                val targetWs = s.currentWorkspace.ifBlank { "Pessoal" }
+                val inWorkspace = list.filter {
+                    val noteWs = it.workspace.ifBlank { "Pessoal" }
+                    noteWs.equals(targetWs, ignoreCase = true)
+                }
                 val byFolder = if (f == "__PASTAS_ROOT__" && q.isBlank() && !fav) {
-                    list.filter { it.folderId == null }
-                } else list
+                    inWorkspace.filter { it.folderId == null }
+                } else inWorkspace
                 if (fav) byFolder.filter { it.pinned } else byFolder
             }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -46,7 +52,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     val trash = db.notes().observeTrash().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val trashedFolders = db.folders().observeTrash().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val folders = db.folders().observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val folders: StateFlow<List<Folder>> = combine(db.folders().observe(), settings) { list, s ->
+        val targetWs = s.currentWorkspace.ifBlank { "Pessoal" }
+        list.filter { (it.workspace.ifBlank { "Pessoal" }).equals(targetWs, ignoreCase = true) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val folderCounts: StateFlow<Map<String, Int>> = combine(
         db.notes().observe(null, "", SortOrder.MODIFIED.name, false),
@@ -130,8 +139,14 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun newNote(initialText: String?) = settings.value.let { s ->
         val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
         val paperSpec = s.defaultPaperSpec.ifBlank { s.paper.name }
-        Note(content = initialText.orEmpty(), plain = initialText.orEmpty(),
-            folderId = activeFolder ?: s.defaultFolderId, color = s.defaultColor, paper = paperSpec)
+        Note(
+            content = initialText.orEmpty(),
+            plain = initialText.orEmpty(),
+            folderId = activeFolder ?: s.defaultFolderId,
+            color = s.defaultColor,
+            paper = paperSpec,
+            workspace = s.currentWorkspace
+        )
     }
 
     suspend fun createPdfNote(path: String, name: String): String {
@@ -143,6 +158,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             folderId = activeFolder ?: s.defaultFolderId,
             color = s.defaultColor,
             paper = paperSpec,
+            workspace = s.currentWorkspace,
             attachments = serializeAttachments(listOf(NoteAttachment.PdfItem(path = path, name = name)))
         )
         db.notes().upsert(n)
@@ -161,6 +177,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             folderId = activeFolder ?: s.defaultFolderId,
             color = s.defaultColor,
             paper = paperSpec,
+            workspace = s.currentWorkspace,
             attachments = serializeAttachments(pdfAttachments)
         )
         db.notes().upsert(n)
@@ -180,6 +197,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 folderId = activeFolder ?: s.defaultFolderId,
                 color = s.defaultColor,
                 paper = paperSpec,
+                workspace = s.currentWorkspace,
                 attachments = serializeAttachments(listOf(NoteAttachment.PdfItem(path = path, name = name))),
                 createdAt = baseTime + idx,
                 updatedAt = baseTime + idx
@@ -193,9 +211,58 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun save(note: Note) = viewModelScope.launch {
         val plain = htmlToPlain(note.content)
-        if (note.title.isBlank() && plain.isBlank() && note.strokes.isBlank() && note.attachments.isBlank()) return@launch
+        if (note.title.isBlank() && plain.isBlank() && note.strokes.isBlank() && note.attachments.isBlank() && note.mindMapData.isBlank()) return@launch
         db.notes().upsert(note.copy(plain = plain, tags = extractTags(plain), updatedAt = System.currentTimeMillis()))
         maybeSync()
+    }
+
+    fun saveMindMapNote(note: Note) = viewModelScope.launch {
+        if (note.mindMapData.isBlank()) return@launch
+        db.notes().upsert(note.copy(docType = "MINDMAP", updatedAt = System.currentTimeMillis()))
+        maybeSync()
+    }
+
+    suspend fun createNoteFromMarkdown(title: String, markdown: String): String {
+        val s = settings.value
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+        val html = markdown.lines().joinToString("<br>") { android.text.TextUtils.htmlEncode(it) }
+        val plain = htmlToPlain(html)
+        val n = Note(
+            title = title.ifBlank { "Nota de Mapa Mental" },
+            content = html,
+            plain = plain,
+            tags = extractTags(plain),
+            folderId = activeFolder ?: s.defaultFolderId,
+            color = s.defaultColor,
+            paper = s.defaultPaperSpec.ifBlank { s.paper.name },
+            workspace = s.currentWorkspace,
+        )
+        db.notes().upsert(n)
+        maybeSync()
+        return n.id
+    }
+
+    suspend fun convertNoteToMindMap(note: Note): String {
+        val sourceText = htmlToPlain(note.content).ifBlank { note.plain }
+        val doc = com.daniellucas.dlnotes.mindmap.MindMapImportExport.fromMarkdown(
+            md = sourceText,
+            title = note.title.ifBlank { "Mapa Mental" },
+        )
+        val plain = com.daniellucas.dlnotes.mindmap.MindMapTreeOps.extractPlainSearchText(doc)
+        val mapNote = Note(
+            id = doc.id,
+            title = doc.title,
+            plain = plain,
+            folderId = note.folderId,
+            color = note.color,
+            paper = "MINDMAP",
+            docType = "MINDMAP",
+            mindMapData = com.daniellucas.dlnotes.mindmap.MindMapStorage.toJson(doc),
+            workspace = note.workspace.ifBlank { settings.value.currentWorkspace },
+        )
+        db.notes().upsert(mapNote)
+        maybeSync()
+        return mapNote.id
     }
 
     fun moveNoteToFolder(noteId: String, targetFolderId: String?) = viewModelScope.launch {
@@ -216,7 +283,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun createFolderAndMove(name: String, color: Int = 0, parentId: String? = null, noteIds: Collection<String>) = viewModelScope.launch {
         val clean = name.trim()
         if (clean.isBlank()) return@launch
-        val f = Folder(name = clean, color = color, parentId = parentId)
+        val f = Folder(name = clean, color = color, parentId = parentId, workspace = settings.value.currentWorkspace)
         db.folders().upsert(f)
         val now = System.currentTimeMillis()
         for (id in noteIds) {
@@ -229,7 +296,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun createFolder(name: String, color: Int = 0, parentId: String? = null): String? {
         val clean = name.trim()
         if (clean.isBlank()) return null
-        val f = Folder(name = clean, color = color, parentId = parentId)
+        val f = Folder(name = clean, color = color, parentId = parentId, workspace = settings.value.currentWorkspace)
         db.folders().upsert(f)
         maybeSync()
         return f.id
@@ -273,7 +340,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addFolder(name: String, color: Int = 0, parentId: String? = null) = viewModelScope.launch {
-        db.folders().upsert(Folder(name = name.trim(), color = color, parentId = parentId)); maybeSync()
+        db.folders().upsert(Folder(name = name.trim(), color = color, parentId = parentId, workspace = settings.value.currentWorkspace)); maybeSync()
     }
     fun updateFolder(f: Folder) = viewModelScope.launch {
         db.folders().upsert(f.copy(name = f.name.trim(), updatedAt = System.currentTimeMillis())); maybeSync()
@@ -305,5 +372,62 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         db.notes().clearFolder(f.id)
         db.folders().upsert(f.copy(deletedAt = -1L, updatedAt = System.currentTimeMillis()))
         maybeSync()
+    }
+
+    // --- MÉTODOS DE PERFIS / WORKSPACES & PACOTE .DLNOTE ---
+
+    fun switchWorkspace(name: String) = viewModelScope.launch {
+        folderFilter.value = null
+        updateSettings { it.copy(currentWorkspace = name.trim()) }
+    }
+
+    fun addWorkspace(name: String) = viewModelScope.launch {
+        val clean = name.trim()
+        if (clean.isBlank()) return@launch
+        val current = settings.value.availableWorkspaces.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toMutableList()
+        val exists = current.firstOrNull { it.equals(clean, ignoreCase = true) }
+        if (exists == null) {
+            current.add(clean)
+            updateSettings { it.copy(availableWorkspaces = current.joinToString(","), currentWorkspace = clean) }
+        } else {
+            updateSettings { it.copy(currentWorkspace = exists) }
+        }
+        folderFilter.value = null
+    }
+
+    fun exportDlNote(note: Note): java.io.File {
+        return DlNotePackageHelper.exportToDlNote(getApplication(), note)
+    }
+
+    suspend fun createNoteFromPlannerSpec(paperSpec: String): String {
+        val s = settings.value
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+        val builtIn = com.daniellucas.dlnotes.data.BuiltInPdfPlanners.findBySpec(paperSpec)
+        val tplEnum = runCatching { PaperTemplate.valueOf(paperSpec) }.getOrNull()
+        val noteTitle = builtIn?.title ?: tplEnum?.label ?: "Novo Planner"
+        val n = Note(
+            title = noteTitle,
+            folderId = activeFolder ?: s.defaultFolderId,
+            color = s.defaultColor,
+            paper = paperSpec,
+            workspace = s.currentWorkspace
+        )
+        db.notes().upsert(n)
+        maybeSync()
+        return n.id
+    }
+
+    suspend fun importDlNote(uri: android.net.Uri): Note? {
+        val targetWs = settings.value.currentWorkspace
+        val note = DlNotePackageHelper.importDlNote(getApplication(), uri, targetWorkspace = targetWs)
+        if (note != null) {
+            db.notes().upsert(note)
+            maybeSync()
+        }
+        return note
     }
 }

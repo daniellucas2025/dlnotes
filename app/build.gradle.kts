@@ -13,15 +13,44 @@ android {
         applicationId = "com.daniellucas.dlnotes"
         minSdk = 29
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.7.5"
+        versionCode = 56
+        versionName = "0.9.8"
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/daniellucas2025/dlnotes/releases/latest/download/version.json\"")
+        buildConfigField("String", "LICENSE_SERVER_URL", "\"\"")
+        buildConfigField("String", "LICENSE_SERVER_KEY", "\"\"")
+    }
+
+    signingConfigs {
+        create("fixed") {
+            storeFile = file("../keystore/dlnotes-release.jks")
+            storePassword = System.getenv("DLNOTES_STORE_PASS") ?: "dlnotes2026"
+            keyAlias = "dlnotes"
+            keyPassword = System.getenv("DLNOTES_KEY_PASS") ?: "dlnotes2026"
+        }
+    }
+
+    flavorDimensions += "tier"
+    productFlavors {
+        create("full") {
+            dimension = "tier"
+            buildConfigField("boolean", "IS_LIMITED_TEST", "false")
+        }
+        create("limited") {
+            dimension = "tier"
+            applicationIdSuffix = ".teste"
+            versionNameSuffix = "-teste-limitado"
+            buildConfigField("boolean", "IS_LIMITED_TEST", "true")
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("fixed")
         }
     }
     compileOptions {
@@ -70,4 +99,10 @@ dependencies {
     implementation("androidx.room:room-runtime:2.8.2")
     implementation("androidx.room:room-ktx:2.8.2")
     ksp("androidx.room:room-compiler:2.8.2")
+    // Suporte nativo a JPEG XL (.jxl)
+    implementation("io.github.awxkee:jxl-coder:2.5.2")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    testImplementation("org.json:json:20240303")
 }

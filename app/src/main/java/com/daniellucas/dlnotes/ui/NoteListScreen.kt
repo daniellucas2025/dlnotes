@@ -83,7 +83,7 @@ private data class FolderDialogState(val editing: Folder? = null, val parentId: 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Unit, onTrash: () -> Unit, onSettings: () -> Unit) {
+fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Unit, onNewMindMap: (String) -> Unit = {}, onTrash: () -> Unit, onSettings: () -> Unit) {
     val ctx = LocalContext.current
     val notes by vm.notes.collectAsStateWithLifecycle()
     val folders by vm.folders.collectAsStateWithLifecycle()
@@ -110,11 +110,31 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     var sortOrderDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     var coverNoteTarget by remember { mutableStateOf<Note?>(null) }
+    var newMindMapDialog by remember { mutableStateOf(false) }
+    var newPlannerDialog by remember { mutableStateOf(false) }
+    var showLimitedTestDialog by remember { mutableStateOf(false) }
+    var showActivateLicenseDialog by remember { mutableStateOf(false) }
+    var showWorkspaceMenu by remember { mutableStateOf(false) }
+    var showNewWorkspaceDialog by remember { mutableStateOf(false) }
+    var newWorkspaceInput by remember { mutableStateOf("") }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
-
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
     fun closeDrawer() { scope.launch { drawerState.close() } }
+
+    val dlNoteImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val imported = vm.importDlNote(uri)
+                if (imported != null) {
+                    snackbarHostState.showSnackbar("Caderno '${imported.title}' importado com sucesso!")
+                    onOpen(imported.id)
+                } else {
+                    snackbarHostState.showSnackbar("Erro ao importar pacote .dlnote")
+                }
+            }
+        }
+    }
 
     var pendingPdfUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var isImportingPdfs by remember { mutableStateOf(false) }
@@ -381,6 +401,21 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                     modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                 )
                 HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 16.dp))
+                NavigationDrawerItem(
+                    label = { Text("Planners & Modelos de Página") },
+                    icon = { Icon(Icons.Default.AutoStories, null, tint = MaterialTheme.colorScheme.primary) },
+                    selected = false,
+                    onClick = { closeDrawer(); newPlannerDialog = true },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Importar Caderno (.dlnote)") },
+                    icon = { Icon(Icons.Default.FileOpen, null, tint = Color(0xFF10B981)) },
+                    selected = false,
+                    onClick = { closeDrawer(); dlNoteImportLauncher.launch(arrayOf("*/*")) },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                )
+                HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 16.dp))
                 val totalPastasRoot = counts["__PASTAS_ROOT__"] ?: folders.count { it.parentId == null }
                 val isPastasHovered = hoveredTargetId == "__PASTAS_ROOT__"
                 val isPastasSelected = (folder == "__PASTAS_ROOT__" && !favOnly) || isPastasHovered
@@ -611,6 +646,78 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             }
                         },
                         actions = {
+                            // Seletor Rápido de Workspace / Perfil (único na barra de ações para evitar duplicação)
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                    modifier = Modifier.clickable { showWorkspaceMenu = true }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Default.AccountCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = settings.currentWorkspace,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Icon(
+                                            Icons.Default.ArrowDropDown,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+
+                                DropdownMenu(
+                                    expanded = showWorkspaceMenu,
+                                    onDismissRequest = { showWorkspaceMenu = false }
+                                ) {
+                                    val wsList = settings.availableWorkspaces.split(",")
+                                        .map { it.trim() }
+                                        .filter { it.isNotBlank() }
+                                        .distinct()
+                                    wsList.forEach { ws ->
+                                        DropdownMenuItem(
+                                            text = { Text(ws) },
+                                            trailingIcon = {
+                                                if (ws.equals(settings.currentWorkspace, ignoreCase = true)) {
+                                                    Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
+                                                }
+                                            },
+                                            onClick = {
+                                                showWorkspaceMenu = false
+                                                vm.switchWorkspace(ws)
+                                            }
+                                        )
+                                    }
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("+ Novo Perfil...") },
+                                        leadingIcon = { Icon(Icons.Default.Add, null) },
+                                        onClick = {
+                                            showWorkspaceMenu = false
+                                            showNewWorkspaceDialog = true
+                                        }
+                                    )
+                                }
+                            }
+                            IconButton({ newPlannerDialog = true }) {
+                                Icon(Icons.Default.AutoStories, "Novo planner ou folha")
+                            }
+                            IconButton({ newMindMapDialog = true }) {
+                                Icon(Icons.Default.AccountTree, "Novo mapa mental")
+                            }
                             IconButton({ pdfImportLauncher.launch(arrayOf("application/pdf")) }) {
                                 Icon(Icons.Default.PictureAsPdf, "Importar PDF")
                             }
@@ -626,6 +733,15 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                     Icon(Icons.Default.MoreVert, "Mais opções")
                                 }
                                 DropdownMenu(listMoreMenu, { listMoreMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Importar Caderno (.dlnote)") },
+                                        leadingIcon = { Icon(Icons.Default.FileOpen, null) },
+                                        onClick = {
+                                            listMoreMenu = false
+                                            dlNoteImportLauncher.launch(arrayOf("*/*"))
+                                        }
+                                    )
+                                    HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text("Selecionar") },
                                         onClick = { listMoreMenu = false; selectionMode = true; selectedNoteIds = emptySet() }
@@ -727,7 +843,13 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             .size(56.dp)
                             .clip(FloatingActionButtonDefaults.shape)
                             .combinedClickable(
-                                onClick = onNew,
+                                onClick = {
+                                    if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
+                                        showLimitedTestDialog = true
+                                    } else {
+                                        onNew()
+                                    }
+                                },
                                 onLongClick = { pdfImportLauncher.launch(arrayOf("application/pdf")) }
                             )
                     ) {
@@ -985,6 +1107,114 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
             coverImage = n.coverImage,
             onPick = { c, img -> vm.setCover(n, c, img); coverNoteTarget = null },
             onDismiss = { coverNoteTarget = null }
+        )
+    }
+
+    if (newMindMapDialog) {
+        AlertDialog(
+            onDismissRequest = { newMindMapDialog = false },
+            title = { Text("Novo Mapa Mental") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    com.daniellucas.dlnotes.mindmap.MindMapTemplates.all.forEach { tpl ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                newMindMapDialog = false
+                                if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
+                                    showLimitedTestDialog = true
+                                } else {
+                                    onNewMindMap(tpl.id)
+                                }
+                            }
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(tpl.title, fontWeight = FontWeight.SemiBold)
+                                Text(tpl.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ newMindMapDialog = false }) { Text("Cancelar") } }
+        )
+    }
+
+    if (newPlannerDialog) {
+        TemplatesPickerDialog(
+            selected = settings.paper,
+            currentSpec = settings.defaultPaperSpec.ifBlank { settings.paper.name },
+            onPick = { pickedSpec ->
+                newPlannerDialog = false
+                if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
+                    showLimitedTestDialog = true
+                } else {
+                    scope.launch {
+                        val newId = vm.createNoteFromPlannerSpec(pickedSpec)
+                        onOpen(newId)
+                    }
+                }
+            },
+            onDismiss = { newPlannerDialog = false }
+        )
+    }
+
+    if (showLimitedTestDialog) {
+        AlertDialog(
+            onDismissRequest = { showLimitedTestDialog = false },
+            title = { Text("Versão de Teste Limitada") },
+            text = { Text("Esta compilação de teste limita a criação a no máximo 3 cadernos, além de restringir parte dos planners, adesivos e exportação sem marca d'água. Você pode desbloquear com seu e-mail e código individual.") },
+            confirmButton = {
+                Button(onClick = {
+                    showLimitedTestDialog = false
+                    showActivateLicenseDialog = true
+                }) { Text("Ativar com Código") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLimitedTestDialog = false }) { Text("Fechar") }
+            }
+        )
+    }
+
+    if (showActivateLicenseDialog) {
+        com.daniellucas.dlnotes.sync.ActivateLicenseDialog(
+            initialEmail = settings.googleEmail ?: "",
+            onActivated = {
+                showActivateLicenseDialog = false
+                scope.launch {
+                    snackbarHostState.showSnackbar("Licença ativada! Todos os recursos foram liberados.")
+                }
+            },
+            onDismiss = { showActivateLicenseDialog = false }
+        )
+    }
+
+    if (showNewWorkspaceDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewWorkspaceDialog = false },
+            title = { Text("Novo Perfil / Espaço de Trabalho") },
+            text = {
+                OutlinedTextField(
+                    value = newWorkspaceInput,
+                    onValueChange = { newWorkspaceInput = it },
+                    label = { Text("Nome (ex: Estudos, Medicina, Trabalho)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (newWorkspaceInput.isNotBlank()) {
+                        vm.addWorkspace(newWorkspaceInput)
+                        newWorkspaceInput = ""
+                        showNewWorkspaceDialog = false
+                    }
+                }) { Text("Criar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewWorkspaceDialog = false }) { Text("Cancelar") }
+            }
         )
     }
 
@@ -1862,16 +2092,24 @@ fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
         return
     }
 
-    // 3. Padrão (cover == 0): mostra Página 1 do PDF ou primeira imagem como capa do card (oculto se bloqueada)
-    if (!n.isLocked && n.cover == 0 && !simple && (firstPdf != null || firstImg != null)) {
+    // 3. Padrão (cover == 0): mostra Página 1 do PDF, imagem ou Planner PDF como capa do card (oculto se bloqueada)
+    val isPlannerPdf = n.paper.startsWith("asset_pdf:") || n.paper.startsWith("custom_pdf:")
+    if (!n.isLocked && n.cover == 0 && !simple && (firstPdf != null || firstImg != null || isPlannerPdf)) {
+        val ctx = LocalContext.current
         val firstSpec = firstPdf?.pages?.firstOrNull()
         val pageIdx = firstSpec?.takeIf { it.srcPage >= 0 }?.srcPage ?: 0
         val rot = firstSpec?.rotation ?: 0
-        var thumb by remember(firstPdf?.path, pageIdx, rot, firstImg?.path) { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(firstPdf?.path, pageIdx, rot, firstImg?.path) {
+        var thumb by remember(firstPdf?.path, pageIdx, rot, firstImg?.path, n.paper) { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(firstPdf?.path, pageIdx, rot, firstImg?.path, n.paper) {
             thumb = withContext(Dispatchers.IO) {
                 when {
                     firstPdf != null -> cachedPdfPageBitmap(firstPdf.path, pageIdx, 420, rot)
+                    isPlannerPdf -> runCatching {
+                        val p = if (n.paper.startsWith("asset_pdf:")) {
+                            com.daniellucas.dlnotes.data.BuiltInPdfPlanners.resolveFile(ctx, n.paper).absolutePath
+                        } else n.paper.substringAfter(":")
+                        cachedPdfPageBitmap(p, 0, 420, 0)
+                    }.getOrNull()
                     firstImg != null -> runCatching {
                         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(firstImg.path, opts)
@@ -1909,6 +2147,7 @@ fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (n.title.isNotBlank()) Text(n.title, style = MaterialTheme.typography.titleMedium, maxLines = if (simple) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 else Spacer(Modifier.weight(1f))
+                if (n.docType == "MINDMAP") Icon(Icons.Default.AccountTree, "Mapa mental", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                 if (n.attachments.contains("\"pdf\"")) Icon(Icons.Default.PictureAsPdf, "PDF", Modifier.size(14.dp))
                 if (n.attachments.contains("\"image\"")) Icon(Icons.Default.Image, "Imagem", Modifier.size(14.dp))
                 if (n.attachments.contains("\"audio\"")) Icon(Icons.Default.Mic, "Áudio", Modifier.size(14.dp))

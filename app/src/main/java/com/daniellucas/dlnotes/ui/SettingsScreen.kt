@@ -10,12 +10,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.daniellucas.dlnotes.BuildConfig
 import com.daniellucas.dlnotes.data.*
@@ -50,6 +52,37 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
         }
     }
 
+    var showNewWorkspaceDialog by remember { mutableStateOf(false) }
+    var newWorkspaceName by remember { mutableStateOf("") }
+
+    if (showNewWorkspaceDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewWorkspaceDialog = false },
+            title = { Text("Novo Perfil / Espaço de Trabalho") },
+            text = {
+                OutlinedTextField(
+                    value = newWorkspaceName,
+                    onValueChange = { newWorkspaceName = it },
+                    label = { Text("Nome do perfil (ex: Medicina, OAB, Família)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (newWorkspaceName.isNotBlank()) {
+                        vm.addWorkspace(newWorkspaceName)
+                        newWorkspaceName = ""
+                        showNewWorkspaceDialog = false
+                    }
+                }) { Text("Criar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewWorkspaceDialog = false }) { Text("Cancelar") }
+            }
+        )
+    }
+
     fun connectGoogle() = scope.launch {
         val act = ctx as? Activity ?: return@launch
         vm.syncStatus.value = "Conectando ao Google…"
@@ -73,6 +106,23 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
             navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } })
     }) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState())) {
+            Section("Perfis & Workspaces (Múltiplos Usuários)")
+            val wsList = s.availableWorkspaces.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            Choice(
+                title = "Perfil Ativo",
+                value = s.currentWorkspace,
+                options = wsList,
+                onPick = { idx ->
+                    vm.switchWorkspace(wsList[idx])
+                }
+            )
+            ListItem(
+                headlineContent = { Text("Criar Novo Perfil / Espaço") },
+                supportingContent = { Text("Separe cadernos de Estudos, Trabalho, Pessoal ou outros usuários") },
+                leadingContent = { Icon(Icons.Default.Add, null) },
+                modifier = Modifier.clickable { showNewWorkspaceDialog = true }
+            )
+
             Section("Sincronização")
             ListItem(
                 headlineContent = { Text(if (s.googleEmail != null) "Conta Google: ${s.googleEmail}" else "Conectar conta Google") },
@@ -114,6 +164,7 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
             ) { i -> set { it.copy(pageLandscape = i == 1) } }
             var showDefaultTemplatePicker by remember { mutableStateOf(false) }
             val defaultTemplateLabel = when {
+                s.defaultPaperSpec.startsWith("asset_pdf:") -> com.daniellucas.dlnotes.data.BuiltInPdfPlanners.findBySpec(s.defaultPaperSpec)?.title ?: "Planner PDF"
                 s.defaultPaperSpec.startsWith("custom_img:") -> "Imagem personalizada"
                 s.defaultPaperSpec.startsWith("custom_pdf:") -> "PDF personalizado"
                 else -> s.paper.label
@@ -230,6 +281,100 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                 listOf("1 dia", "7 dias", "15 dias", "30 dias", "60 dias", "90 dias", "Nunca (apagar só manualmente)")) { i ->
                 set { it.copy(trashDays = listOf(1, 7, 15, 30, 60, 90, 0)[i]) } }
             ListItem({ Text("Abrir lixeira") }, modifier = Modifier.clickable(onClick = onTrash))
+
+            Section("Licença & Ativação")
+            val isLimited = com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx)
+            val activatedEmail = com.daniellucas.dlnotes.sync.LicenseManager.getActivatedEmail(ctx)
+            var showActivateDialog by remember { mutableStateOf(false) }
+            if (showActivateDialog) {
+                com.daniellucas.dlnotes.sync.ActivateLicenseDialog(
+                    initialEmail = s.googleEmail ?: "",
+                    onActivated = {
+                        showActivateDialog = false
+                        android.widget.Toast.makeText(ctx, "Licença ativada! Todos os recursos liberados.", android.widget.Toast.LENGTH_LONG).show()
+                    },
+                    onDismiss = { showActivateDialog = false }
+                )
+            }
+            ListItem(
+                headlineContent = {
+                    Text(
+                        when {
+                            !BuildConfig.IS_LIMITED_TEST -> "Versão Completa"
+                            !isLimited -> "Licença Ativada (${activatedEmail ?: "E-mail"})"
+                            else -> "Versão de Teste Limitada"
+                        }
+                    )
+                },
+                supportingContent = {
+                    Text(
+                        when {
+                            !BuildConfig.IS_LIMITED_TEST -> "Todos os recursos nativos liberados."
+                            !isLimited -> "Desbloqueado por código individual vinculado ao seu e-mail."
+                            else -> "Toque para desbloquear com seu e-mail e código individual."
+                        }
+                    )
+                },
+                trailingContent = if (BuildConfig.IS_LIMITED_TEST && isLimited) {
+                    { TextButton(onClick = { showActivateDialog = true }) { Text("Ativar") } }
+                } else null,
+                modifier = if (BuildConfig.IS_LIMITED_TEST && isLimited) Modifier.clickable { showActivateDialog = true } else Modifier
+            )
+
+            Section("Atualizações do App")
+            var checkingUpdate by remember { mutableStateOf(false) }
+            var foundUpdate by remember { mutableStateOf<com.daniellucas.dlnotes.sync.AppUpdateInfo?>(null) }
+            var showUpdateUrlDialog by remember { mutableStateOf(false) }
+            var updateUrlInput by remember { mutableStateOf(com.daniellucas.dlnotes.sync.AppUpdater.getManifestUrl(ctx)) }
+            foundUpdate?.let { upd ->
+                com.daniellucas.dlnotes.sync.UpdatePromptDialog(info = upd, onDismiss = { foundUpdate = null })
+            }
+            if (showUpdateUrlDialog) {
+                AlertDialog(
+                    onDismissRequest = { showUpdateUrlDialog = false },
+                    title = { Text("URL de Atualização (version.json)") },
+                    text = {
+                        OutlinedTextField(
+                            value = updateUrlInput,
+                            onValueChange = { updateUrlInput = it },
+                            label = { Text("URL do version.json") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            com.daniellucas.dlnotes.sync.AppUpdater.setCustomManifestUrl(ctx, updateUrlInput)
+                            showUpdateUrlDialog = false
+                        }) { Text("Salvar") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showUpdateUrlDialog = false }) { Text("Cancelar") }
+                    }
+                )
+            }
+            ListItem(
+                headlineContent = { Text(if (checkingUpdate) "Verificando atualizações..." else "Verificar atualizações") },
+                supportingContent = { Text("Versão atual: ${BuildConfig.VERSION_NAME} (cód. ${BuildConfig.VERSION_CODE})") },
+                trailingContent = {
+                    TextButton(onClick = { showUpdateUrlDialog = true }) { Text("Servidor") }
+                },
+                modifier = Modifier.clickable(enabled = !checkingUpdate) {
+                    checkingUpdate = true
+                    scope.launch {
+                        val res = com.daniellucas.dlnotes.sync.AppUpdater.checkForUpdate(ctx)
+                        checkingUpdate = false
+                        if (res != null) {
+                            foundUpdate = res
+                        } else {
+                            val msg = if (com.daniellucas.dlnotes.sync.AppUpdater.getManifestUrl(ctx).isBlank())
+                                "Configure a URL do version.json em 'Servidor' para ativar o auto-update."
+                            else "Você já está na versão mais recente!"
+                            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            )
 
             Section("Sobre")
             ListItem({ Text("DL Notes") }, supportingContent = { Text("Versão ${BuildConfig.VERSION_NAME}") })

@@ -32,6 +32,12 @@ data class Note(
     val isLocked: Boolean = false,
     /** Índices (0-based) de páginas favoritadas/marcadas, separados por vírgula. */
     val bookmarkedPages: String = "",
+    /** Tipo do documento: "NOTE" ou "MINDMAP". */
+    val docType: String = "NOTE",
+    /** Estrutura JSON completa do mapa mental quando docType == "MINDMAP". */
+    val mindMapData: String = "",
+    /** Perfil / Workspace a que esta nota pertence (ex: "Pessoal", "Estudos", "Trabalho"). */
+    val workspace: String = "Pessoal",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     /** null = ativa; preenchido = na lixeira. */
@@ -44,6 +50,7 @@ data class Folder(
     val name: String,
     val color: Int = 0,
     val parentId: String? = null,
+    val workspace: String = "Pessoal",
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null,
 )
@@ -91,7 +98,7 @@ interface FolderDao {
     suspend fun purgeTrash(before: Long, now: Long = System.currentTimeMillis())
 }
 
-@Database(entities = [Note::class, Folder::class], version = 8, exportSchema = false)
+@Database(entities = [Note::class, Folder::class], version = 10, exportSchema = false)
 abstract class NotesDb : RoomDatabase() {
     abstract fun notes(): NoteDao
     abstract fun folders(): FolderDao
@@ -133,11 +140,23 @@ abstract class NotesDb : RoomDatabase() {
                 db.execSQL("ALTER TABLE notes ADD COLUMN bookmarkedPages TEXT NOT NULL DEFAULT ''")
             }
         }
+        private val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN docType TEXT NOT NULL DEFAULT 'NOTE'")
+                db.execSQL("ALTER TABLE notes ADD COLUMN mindMapData TEXT NOT NULL DEFAULT ''")
+            }
+        }
+        private val MIGRATION_9_10 = object : androidx.room.migration.Migration(9, 10) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN workspace TEXT NOT NULL DEFAULT 'Pessoal'")
+                db.execSQL("ALTER TABLE folders ADD COLUMN workspace TEXT NOT NULL DEFAULT 'Pessoal'")
+            }
+        }
 
         @Volatile private var instance: NotesDb? = null
         fun get(ctx: Context): NotesDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(ctx.applicationContext, NotesDb::class.java, "dlnotes.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build().also { instance = it }
         }
     }
 }

@@ -1939,7 +1939,7 @@ fun PenToolbar(
 
 /** Ilustração vetorial de cada caneta/pincel/borracha/laço (alto contraste no tema claro e escuro, proporcional em dp). */
 @Composable
-private fun PenIllustration(pen: PenType, color: Color) {
+fun PenIllustration(pen: PenType, color: Color) {
     val slateBody = Color(0xFF64748B)
     val silver = Color(0xFFCBD5E1)
     val rim = Color(0xFF94A3B8).copy(alpha = 0.75f)

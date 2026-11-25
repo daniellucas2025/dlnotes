@@ -153,25 +153,56 @@ fun AlignmentGuideLinesOverlay(guideX: Float?, guideY: Float?, modifier: Modifie
     }
 }
 
-// 3. Adesivos / Figuras prontas (Stickers)
+// 3. Adesivos / Figuras prontas (Stickers) nativos
 data class StudyStickerSpec(
     val kind: String,
     val label: String,
     val icon: ImageVector,
     val defaultColor: Int,
+    val packId: String = "stickers_essenciais",
+    val packTitle: String = "Marcadores & Destaques",
 )
 
 val StudyStickers = listOf(
-    StudyStickerSpec("IMPORTANTE", "Importante", Icons.Default.PriorityHigh, 0xFFDC2626.toInt()),
-    StudyStickerSpec("PROVA", "Cai na Prova", Icons.Default.School, 0xFF7C3AED.toInt()),
-    StudyStickerSpec("ATENCAO", "Atenção", Icons.Default.Warning, 0xFFD97706.toInt()),
-    StudyStickerSpec("ESTRELA", "Destaque", Icons.Default.Star, 0xFFEAB308.toInt()),
-    StudyStickerSpec("DICA", "Dica", Icons.Default.Lightbulb, 0xFF0284C7.toInt()),
-    StudyStickerSpec("DUVIDA", "Dúvida", Icons.Default.Help, 0xFFDB2777.toInt()),
-    StudyStickerSpec("CHECK", "Revisado", Icons.Default.CheckCircle, 0xFF16A34A.toInt()),
-    StudyStickerSpec("SETA_DIR", "Seta →", Icons.AutoMirrored.Filled.ArrowForward, 0xFF2563EB.toInt()),
-    StudyStickerSpec("SETA_BAIXO", "Seta ↓", Icons.Default.ArrowDownward, 0xFF2563EB.toInt()),
-    StudyStickerSpec("RESUMO", "Resumo", Icons.Default.BookmarkAdded, 0xFF0D9488.toInt()),
+    // 1. Pack Marcadores & Destaques
+    StudyStickerSpec("IMPORTANTE", "Importante", Icons.Default.PriorityHigh, 0xFFDC2626.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
+    StudyStickerSpec("PROVA", "Cai na Prova", Icons.Default.School, 0xFF7C3AED.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
+    StudyStickerSpec("ATENCAO", "Atenção", Icons.Default.Warning, 0xFFD97706.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
+    StudyStickerSpec("ESTRELA", "Destaque", Icons.Default.Star, 0xFFEAB308.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
+    StudyStickerSpec("DICA", "Dica / Bizu", Icons.Default.Lightbulb, 0xFF0284C7.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
+    StudyStickerSpec("DUVIDA", "Dúvida", Icons.Default.Help, 0xFFDB2777.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
+
+    // 2. Pack Setas & Conectores Visuais
+    StudyStickerSpec("SETA_DIR", "Seta →", Icons.AutoMirrored.Filled.ArrowForward, 0xFF2563EB.toInt(), "stickers_setas", "Setas & Conectores"),
+    StudyStickerSpec("SETA_BAIXO", "Seta ↓", Icons.Default.ArrowDownward, 0xFF2563EB.toInt(), "stickers_setas", "Setas & Conectores"),
+    StudyStickerSpec("SETA_DUPLA", "Conexão ↔", Icons.Default.CompareArrows, 0xFF0284C7.toInt(), "stickers_setas", "Setas & Conectores"),
+    StudyStickerSpec("FLUXO", "Fluxo / Ideia", Icons.Default.AccountTree, 0xFF0D9488.toInt(), "stickers_setas", "Setas & Conectores"),
+    StudyStickerSpec("ALVO", "Foco / Meta", Icons.Default.TrackChanges, 0xFFE11D48.toInt(), "stickers_setas", "Setas & Conectores"),
+    StudyStickerSpec("LINK_CONCEITO", "Conectar", Icons.Default.Hub, 0xFF4F46E5.toInt(), "stickers_setas", "Setas & Conectores"),
+
+    // 3. Pack Post-its & Lembretes Neon
+    StudyStickerSpec("POSTIT_AMARELO", "Post-it Amarelo", Icons.Default.StickyNote2, 0xFFEAB308.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
+    StudyStickerSpec("POSTIT_ROSA", "Post-it Rosa Neon", Icons.Default.StickyNote2, 0xFFEC4899.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
+    StudyStickerSpec("POSTIT_VERDE", "Post-it Verde Neon", Icons.Default.StickyNote2, 0xFF10B981.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
+    StudyStickerSpec("POSTIT_AZUL", "Post-it Azul Neon", Icons.Default.StickyNote2, 0xFF06B6D4.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
+    StudyStickerSpec("LEMBRETE_URGENTE", "Lembrete Urgente!", Icons.Default.NotificationImportant, 0xFFF97316.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
+    StudyStickerSpec("PRAZO_LIMITE", "Prazo / Deadline", Icons.Default.Alarm, 0xFFEF4444.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
+
+    // 4. Pack Tags, Washi Tapes & Carimbos
+    StudyStickerSpec("CHECK", "Carimbo: Revisado", Icons.Default.CheckCircle, 0xFF16A34A.toInt(), "stickers_rotulos", "Tags, Washi & Carimbos"),
+    StudyStickerSpec("APROVADO", "Carimbo: Dominado", Icons.Default.Verified, 0xFF059669.toInt(), "stickers_rotulos", "Tags, Washi & Carimbos"),
+    StudyStickerSpec("RESUMO", "Tag: Resumo", Icons.Default.BookmarkAdded, 0xFF0D9488.toInt(), "stickers_rotulos", "Tags, Washi & Carimbos"),
+    StudyStickerSpec("WASHI_JURIS", "Tag: Jurisprudência", Icons.Default.Gavel, 0xFF7C3AED.toInt(), "stickers_rotulos", "Tags, Washi & Carimbos"),
+    StudyStickerSpec("WASHI_LEI", "Tag: Letra de Lei", Icons.Default.Balance, 0xFF2563EB.toInt(), "stickers_rotulos", "Tags, Washi & Carimbos"),
+    StudyStickerSpec("PENDENTE", "Carimbo: Pendente", Icons.Default.HourglassBottom, 0xFFD97706.toInt(), "stickers_rotulos", "Tags, Washi & Carimbos"),
+
+    // 5. Pack Ilustrações Médicas & Exatas
+    StudyStickerSpec("MED_ANATOMIA", "Anatomia / Clínica", Icons.Default.MedicalServices, 0xFFE11D48.toInt(), "stickers_vestibulares", "Médicas & Exatas"),
+    StudyStickerSpec("BIO_DNA", "Biologia & Genética", Icons.Default.Biotech, 0xFF16A34A.toInt(), "stickers_vestibulares", "Médicas & Exatas"),
+    StudyStickerSpec("QUIM_LAB", "Química & Reação", Icons.Default.Science, 0xFF9333EA.toInt(), "stickers_vestibulares", "Médicas & Exatas"),
+    StudyStickerSpec("MAT_FORMULA", "Fórmula / Cálculo", Icons.Default.Functions, 0xFF0284C7.toInt(), "stickers_vestibulares", "Médicas & Exatas"),
+    StudyStickerSpec("FIS_TEOREMA", "Física & Vetores", Icons.Default.Bolt, 0xFFD97706.toInt(), "stickers_vestibulares", "Médicas & Exatas"),
+    StudyStickerSpec("NEURO_MAP", "Neuro / Mnemônico", Icons.Default.Psychology, 0xFFDB2777.toInt(), "stickers_vestibulares", "Médicas & Exatas"),
 )
 
 @Composable
@@ -187,15 +218,13 @@ fun DraggableStickerCard(
     var showActions by remember { mutableStateOf(false) }
     val curMove by rememberUpdatedState(onMove)
     val curDragEnd by rememberUpdatedState(onDragEnd)
-    // Arrasto local (sem depender de recomposição a cada evento) e confirmação única ao soltar
+    // Arrasto imediato e fluido para qualquer lugar da página sem restrições
     var dragOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var dragging by remember { mutableStateOf(false) }
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val dragMod = if (editable) Modifier.pointerInput(item.id) {
-        detectDragGesturesAfterLongPress(
+        detectDragGestures(
             onDragStart = {
                 dragging = true
-                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
             },
             onDrag = { change, dragAmount ->
                 change.consume()
@@ -302,33 +331,93 @@ fun StickerPickerDialog(
     onDeleteElement: (String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val isLimited = com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx)
     var tab by remember { mutableIntStateOf(0) }
+    var selectedPackId by remember { mutableStateOf("TODOS") }
+    val packs = remember {
+        listOf(
+            "TODOS" to "Todos os Packs",
+            "stickers_essenciais" to "Marcadores & Destaques",
+            "stickers_setas" to "Setas & Conectores",
+            "stickers_postits" to "Post-its Neon",
+            "stickers_rotulos" to "Tags, Washi & Carimbos",
+            "stickers_vestibulares" to "Médicas & Exatas",
+        )
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Adesivos & Elementos") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Adesivos") })
+                    FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Adesivos (${StudyStickers.size})") })
                     FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("Meus Elementos (${savedElements.size})") })
                 }
                 if (tab == 0) {
-                    StudyStickers.chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            pair.forEach { st ->
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color(st.defaultColor),
-                                    modifier = Modifier.weight(1f).clickable { onPick(st) }
-                                ) {
-                                    Row(
-                                        Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(st.icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                        Text(st.label, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        packs.forEach { (pId, pTitle) ->
+                            FilterChip(
+                                selected = selectedPackId == pId,
+                                onClick = { selectedPackId = pId },
+                                label = { Text(pTitle, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    val grouped = remember(selectedPackId) {
+                        val list = if (selectedPackId == "TODOS") StudyStickers else StudyStickers.filter { it.packId == selectedPackId }
+                        list.groupBy { it.packId to it.packTitle }
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        grouped.forEach { (meta, stickersInPack) ->
+                            val pId = meta.first
+                            val pTitle = meta.second
+                            val isLockedInTest = isLimited &&
+                                pId != "stickers_essenciais" && pId != "stickers_setas"
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(pTitle, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                if (isLockedInTest) {
+                                    Icon(Icons.Default.Lock, null, Modifier.size(13.dp), tint = Color(0xFFFF8F00))
+                                }
+                            }
+                            stickersInPack.chunked(2).forEach { pair ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    pair.forEach { st ->
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color(st.defaultColor).copy(alpha = if (isLockedInTest) 0.45f else 1f),
+                                            modifier = Modifier.weight(1f).clickable {
+                                                if (!isLockedInTest) onPick(st)
+                                            }
+                                        ) {
+                                            Row(
+                                                Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    if (isLockedInTest) Icons.Default.Lock else st.icon,
+                                                    null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    st.label,
+                                                    color = Color.White,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
                                     }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
                         }

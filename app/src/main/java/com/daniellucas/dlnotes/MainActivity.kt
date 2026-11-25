@@ -10,11 +10,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.daniellucas.dlnotes.mindmap.MindMapEditorScreen
 import com.daniellucas.dlnotes.ui.*
 
 class MainActivity : ComponentActivity() {
@@ -143,6 +147,16 @@ class MainActivity : ComponentActivity() {
             DLTheme(themeMode = settings.themeMode, themePalette = settings.themePalette) {
                 val nav = rememberNavController()
                 val ctx = androidx.compose.ui.platform.LocalContext.current
+                var pendingUpdate by remember { mutableStateOf<com.daniellucas.dlnotes.sync.AppUpdateInfo?>(null) }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    pendingUpdate = com.daniellucas.dlnotes.sync.AppUpdater.checkForUpdate(ctx)
+                }
+                pendingUpdate?.let { upd ->
+                    com.daniellucas.dlnotes.sync.UpdatePromptDialog(
+                        info = upd,
+                        onDismiss = { pendingUpdate = null }
+                    )
+                }
                 androidx.compose.runtime.LaunchedEffect(pdfUri) {
                     if (pdfUri != null) {
                         val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -157,8 +171,12 @@ class MainActivity : ComponentActivity() {
                 NavHost(nav, startDestination = if (shared != null) "editor/new?shared=1" else "list") {
                     composable("list") {
                         NoteListScreen(vm,
-                            onOpen = { nav.navigate("editor/$it") },
+                            onOpen = { id ->
+                                val isMap = vm.notes.value.firstOrNull { it.id == id }?.docType == "MINDMAP"
+                                if (isMap) nav.navigate("mindmap/$id") else nav.navigate("editor/$id")
+                            },
                             onNew = { nav.navigate("editor/new") },
+                            onNewMindMap = { tplId -> nav.navigate("mindmap/new?template=$tplId") },
                             onTrash = { nav.navigate("trash") },
                             onSettings = { nav.navigate("settings") })
                     }
@@ -166,8 +184,26 @@ class MainActivity : ComponentActivity() {
                         val id = e.arguments?.getString("id")!!
                         val initial = if (e.arguments?.getString("shared") == "1") shared else null
                         EditorScreen(vm, noteId = id.takeIf { it != "new" }, initialText = initial,
-                            onOpenNote = { targetId -> nav.navigate("editor/$targetId") },
+                            onOpenNote = { targetId ->
+                                val isMap = vm.notes.value.firstOrNull { it.id == targetId }?.docType == "MINDMAP"
+                                if (isMap) nav.navigate("mindmap/$targetId") else nav.navigate("editor/$targetId")
+                            },
+                            onOpenMindMap = { mapId -> nav.navigate("mindmap/$mapId") },
                             onBack = { if (!nav.popBackStack()) nav.navigate("list") { popUpTo(0) } })
+                    }
+                    composable("mindmap/{id}?template={template}") { e ->
+                        val id = e.arguments?.getString("id")!!
+                        val tpl = e.arguments?.getString("template")
+                        MindMapEditorScreen(
+                            vm = vm,
+                            noteId = id.takeIf { it != "new" },
+                            templateId = tpl,
+                            onOpenNote = { targetId ->
+                                val isMap = vm.notes.value.firstOrNull { it.id == targetId }?.docType == "MINDMAP"
+                                if (isMap) nav.navigate("mindmap/$targetId") else nav.navigate("editor/$targetId")
+                            },
+                            onBack = { if (!nav.popBackStack()) nav.navigate("list") { popUpTo(0) } }
+                        )
                     }
                     composable("trash") { TrashScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("settings") { SettingsScreen(vm, onBack = { nav.popBackStack() }, onTrash = { nav.navigate("trash") }) }
