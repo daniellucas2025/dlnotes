@@ -324,41 +324,12 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
             Section("Atualizações do App")
             var checkingUpdate by remember { mutableStateOf(false) }
             var foundUpdate by remember { mutableStateOf<com.daniellucas.dlnotes.sync.AppUpdateInfo?>(null) }
-            var showUpdateUrlDialog by remember { mutableStateOf(false) }
-            var updateUrlInput by remember { mutableStateOf(com.daniellucas.dlnotes.sync.AppUpdater.getManifestUrl(ctx)) }
             foundUpdate?.let { upd ->
                 com.daniellucas.dlnotes.sync.UpdatePromptDialog(info = upd, onDismiss = { foundUpdate = null })
-            }
-            if (showUpdateUrlDialog) {
-                AlertDialog(
-                    onDismissRequest = { showUpdateUrlDialog = false },
-                    title = { Text("URL de Atualização (version.json)") },
-                    text = {
-                        OutlinedTextField(
-                            value = updateUrlInput,
-                            onValueChange = { updateUrlInput = it },
-                            label = { Text("URL do version.json") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    },
-                    confirmButton = {
-                        Button(onClick = {
-                            com.daniellucas.dlnotes.sync.AppUpdater.setCustomManifestUrl(ctx, updateUrlInput)
-                            showUpdateUrlDialog = false
-                        }) { Text("Salvar") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showUpdateUrlDialog = false }) { Text("Cancelar") }
-                    }
-                )
             }
             ListItem(
                 headlineContent = { Text(if (checkingUpdate) "Verificando atualizações..." else "Verificar atualizações") },
                 supportingContent = { Text("Versão atual: ${BuildConfig.VERSION_NAME} (cód. ${BuildConfig.VERSION_CODE})") },
-                trailingContent = {
-                    TextButton(onClick = { showUpdateUrlDialog = true }) { Text("Servidor") }
-                },
                 modifier = Modifier.clickable(enabled = !checkingUpdate) {
                     checkingUpdate = true
                     scope.launch {
@@ -367,10 +338,7 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                         if (res != null) {
                             foundUpdate = res
                         } else {
-                            val msg = if (com.daniellucas.dlnotes.sync.AppUpdater.getManifestUrl(ctx).isBlank())
-                                "Configure a URL do version.json em 'Servidor' para ativar o auto-update."
-                            else "Você já está na versão mais recente!"
-                            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+                            android.widget.Toast.makeText(ctx, "Você já está na versão mais recente!", android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
                 }

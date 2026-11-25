@@ -30,17 +30,7 @@ data class AppUpdateInfo(
 )
 
 object AppUpdater {
-    private const val PREFS = "dlnotes_updater"
-    private const val KEY_MANIFEST_URL = "manifest_url"
-
-    fun getManifestUrl(ctx: Context): String {
-        val custom = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MANIFEST_URL, "") ?: ""
-        return custom.ifBlank { BuildConfig.UPDATE_MANIFEST_URL }
-    }
-
-    fun setCustomManifestUrl(ctx: Context, url: String) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MANIFEST_URL, url.trim()).apply()
-    }
+    fun getManifestUrl(@Suppress("UNUSED_PARAMETER") ctx: Context): String = BuildConfig.UPDATE_MANIFEST_URL
 
     suspend fun checkForUpdate(ctx: Context): AppUpdateInfo? = withContext(Dispatchers.IO) {
         val urlStr = getManifestUrl(ctx)
