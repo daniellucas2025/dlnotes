@@ -39,7 +39,9 @@ object AppUpdater {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 8000
+                instanceFollowRedirects = true
                 setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("User-Agent", "DLNotes-Android/${BuildConfig.VERSION_NAME}")
             }
             if (conn.responseCode !in 200..299) return@runCatching null
             val body = conn.inputStream.bufferedReader().use { it.readText() }
