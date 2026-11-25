@@ -1,8 +1,7 @@
 {
   "versionCode": 63,
   "versionName": "0.9.15",
-  "changelog": "• Nomes profissionais dos arquivos de instalação (DLNotes-v0.9.15.apk e DLNotes-v0.9.15-Teste.apk)\n• Exibição limpa da versão atual nas Configurações, sem código interno",
-  "apkFullUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.15.apk",
+  "changelog": "• Nomes profissionais dos arquivos de instalação (DLNotes-v0.9.15-Teste.apk)\n• Exibição limpa da versão atual nas Configurações, sem código interno",
   "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.15-Teste.apk",
   "mandatory": false
 }
