@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.daniellucas.dlnotes.sync.LicenseManager.syncLauncherAlias(this)
         enableEdgeToEdge()
         val pdfUri = pdfUriFrom(intent)
         val shared = if (pdfUri != null) null

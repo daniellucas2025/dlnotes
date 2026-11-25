@@ -53,6 +53,27 @@ object LicenseManager {
     fun deactivate(ctx: Context) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         unlockedState = false
+        syncLauncherAlias(ctx)
+    }
+
+    fun syncLauncherAlias(ctx: Context) {
+        if (!BuildConfig.IS_LIMITED_TEST) return
+        val pm = ctx.packageManager
+        val activated = !isLimitedMode(ctx)
+        val fullComp = android.content.ComponentName(ctx.packageName, "com.daniellucas.dlnotes.LauncherFull")
+        val testComp = android.content.ComponentName(ctx.packageName, "com.daniellucas.dlnotes.LauncherTest")
+        val targetFull = if (activated) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        val targetTest = if (activated) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        runCatching {
+            if (pm.getComponentEnabledSetting(fullComp) != targetFull) {
+                pm.setComponentEnabledSetting(fullComp, targetFull, android.content.pm.PackageManager.DONT_KILL_APP)
+            }
+            if (pm.getComponentEnabledSetting(testComp) != targetTest) {
+                pm.setComponentEnabledSetting(testComp, targetTest, android.content.pm.PackageManager.DONT_KILL_APP)
+            }
+        }
     }
 
     @SuppressLint("HardwareIds")
@@ -110,6 +131,7 @@ object LicenseManager {
             .putBoolean(KEY_ACTIVE, true)
             .apply()
         unlockedState = true
+        syncLauncherAlias(ctx)
     }
 
     private fun validateOnline(

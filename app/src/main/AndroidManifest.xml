@@ -27,10 +27,6 @@
             android:exported="true"
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- Receber texto compartilhado como nova nota -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -53,6 +49,30 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
+
+        <activity-alias
+            android:name=".LauncherFull"
+            android:enabled="${launcherFullEnabled}"
+            android:exported="true"
+            android:label="DL Notes"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherTest"
+            android:enabled="${launcherTestEnabled}"
+            android:exported="true"
+            android:label="DL Notes Teste"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- Navegador interno: abre links e arquivos .html dentro do DL Notes -->
         <activity
