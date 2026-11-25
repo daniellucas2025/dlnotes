@@ -72,11 +72,11 @@ object LicenseManager {
 
     suspend fun activate(ctx: Context, rawEmail: String, rawCode: String): LicenseResult = withContext(Dispatchers.IO) {
         val email = rawEmail.trim().lowercase()
-        val code = rawCode.trim().uppercase()
+        val code = rawCode.trim()
         if (!email.contains("@") || !email.contains(".")) {
             return@withContext LicenseResult.Error("Informe um e-mail válido.")
         }
-        if (code.length < 8) {
+        if (code.length < 4) {
             return@withContext LicenseResult.Error("Código de ativação inválido.")
         }
 
@@ -95,8 +95,8 @@ object LicenseManager {
 
         // Validação Offline individual por e-mail (HMAC-SHA256)
         val expected = computeOfflineCode(email)
-        if (code == expected) {
-            saveActivated(ctx, email, code)
+        if (code.uppercase() == expected) {
+            saveActivated(ctx, email, code.uppercase())
             LicenseResult.Success(email, "offline")
         } else {
             LicenseResult.Error("Código não corresponde a este e-mail.")
@@ -122,7 +122,7 @@ object LicenseManager {
         return runCatching {
             val encodedEmail = URLEncoder.encode(email, "UTF-8")
             val encodedCode = URLEncoder.encode(code, "UTF-8")
-            val queryUrl = "${baseUrl.trimEnd('/')}/rest/v1/licenses?email=eq.$encodedEmail&code=eq.$encodedCode&select=*"
+            val queryUrl = "${baseUrl.trimEnd('/')}/rest/v1/licenses?email=ilike.$encodedEmail&code=ilike.$encodedCode&select=*"
             val conn = (URL(queryUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10000
                 readTimeout = 10000
@@ -149,7 +149,7 @@ object LicenseManager {
                     return@runCatching LicenseResult.Error("Limite de $maxDevices dispositivo(s) atingido para este código.")
                 }
                 devices.add(myDevice)
-                val patchUrl = "${baseUrl.trimEnd('/')}/rest/v1/licenses?email=eq.$encodedEmail&code=eq.$encodedCode"
+                val patchUrl = "${baseUrl.trimEnd('/')}/rest/v1/licenses?id=eq.${row.getLong("id")}"
                 val patchConn = (URL(patchUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "PATCH"
                     doOutput = true
@@ -199,8 +199,8 @@ fun ActivateLicenseDialog(
                 )
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { code = it.uppercase(); errorMsg = null },
-                    label = { Text("Código (ex: DLN-XXXX-XXXX-XXXX)") },
+                    onValueChange = { code = it; errorMsg = null },
+                    label = { Text("Código de ativação") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

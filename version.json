@@ -1,8 +1,8 @@
 {
-  "versionCode": 56,
-  "versionName": "0.9.8",
-  "changelog": "• Chave de assinatura fixa para atualizações contínuas\n• Atualizador automático via GitHub Releases\n• Sistema de ativação por código individual vinculado ao e-mail",
-  "apkFullUrl": "https://github.com/daniellucas2025/dlnotes/releases/latest/download/DLNotes-ChatGPT-v0.9.8-full-debug.apk",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes/releases/latest/download/DLNotes-ChatGPT-v0.9.8-teste-limitado-debug.apk",
+  "versionCode": 57,
+  "versionName": "0.9.9",
+  "changelog": "• Validação online de códigos por e-mail integrada ao Supabase\n• Controle de limite de dispositivos por licença",
+  "apkFullUrl": "https://github.com/daniellucas2025/dlnotes/releases/latest/download/DLNotes-ChatGPT-v0.9.9-full-debug.apk",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes/releases/latest/download/DLNotes-ChatGPT-v0.9.9-teste-limitado-debug.apk",
   "mandatory": false
 }
