@@ -1,7 +1,7 @@
 {
-  "versionCode": 65,
-  "versionName": "0.9.17",
-  "changelog": "• Corrigida a primeira página preta e não contabilizada ao abrir PDF\n• Contagem de páginas atualiza assim que a próxima página entra na tela\n• Novo gesto estilo Samsung Notes: arraste para cima no fim da última página para preencher o círculo e adicionar página (ou arraste de volta para cancelar)",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.17-Teste.apk",
+  "versionCode": 66,
+  "versionName": "0.9.18",
+  "changelog": "• Nome do aplicativo nas Configurações do Android (Informações do app) corrigido para \"DL Notes\"\n• Ícone da tela inicial continua mudando de \"DL Notes Teste\" para \"DL Notes\" após ativação",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.18-Teste.apk",
   "mandatory": false
 }

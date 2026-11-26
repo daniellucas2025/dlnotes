@@ -13,8 +13,8 @@ android {
         applicationId = "com.daniellucas.dlnotes"
         minSdk = 29
         targetSdk = 36
-        versionCode = 65
-        versionName = "0.9.17"
+        versionCode = 66
+        versionName = "0.9.18"
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/version.json\"")
         buildConfigField("String", "LICENSE_SERVER_URL", "\"https://kleusodcbivacifzlffp.supabase.co\"")
         buildConfigField("String", "LICENSE_SERVER_KEY", "\"sb_publishable_FT0RV-Rv8R_KCAU-YgkZkA_DvEt4SVA\"")
@@ -41,7 +41,7 @@ android {
         create("limited") {
             dimension = "tier"
             applicationIdSuffix = ".teste"
-            resValue("string", "app_name", "DL Notes Teste")
+            resValue("string", "app_name", "DL Notes")
             manifestPlaceholders["launcherFullEnabled"] = false
             manifestPlaceholders["launcherTestEnabled"] = true
             buildConfigField("boolean", "IS_LIMITED_TEST", "true")
