@@ -180,8 +180,9 @@ fun EditorScreen(
     var focusCheckId by remember { mutableStateOf<String?>(null) }
     var currentVisiblePdfPage by remember { mutableIntStateOf(0) }
     val notePages = remember(noteId) { mutableStateListOf(0) }
-    var holdingBottom by remember { mutableStateOf(false) }
-    var bottomHoldSeconds by remember { mutableIntStateOf(12) }
+    var bottomPullPx by remember { mutableFloatStateOf(0f) }
+    var pullHapticFired by remember { mutableStateOf(false) }
+    val pullThresholdPx = with(androidx.compose.ui.platform.LocalDensity.current) { 110.dp.toPx() }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     var targetPdfSearchPage by remember { mutableStateOf<Int?>(null) }
     var shapeFill by remember { mutableStateOf(false) }
@@ -1091,8 +1092,20 @@ fun EditorScreen(
     ) { pad ->
         CompositionLocalProvider(LocalUriHandler provides uriHandler) {
             val listState = rememberLazyListState()
-            LaunchedEffect(listState.firstVisibleItemIndex, targetPdfSearchPage) {
-                currentVisiblePdfPage = (targetPdfSearchPage ?: (listState.firstVisibleItemIndex - 1)).coerceAtLeast(0)
+            val activePageIndex by remember {
+                derivedStateOf {
+                    val info = listState.layoutInfo
+                    val visible = info.visibleItemsInfo.filter { it.key != "add_page_footer" }
+                    if (visible.isEmpty()) return@derivedStateOf 0
+                    val vpH = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
+                    // Conta a nova página assim que ela inicia na área visível (entrou >= 18% ou >= 96px)
+                    val thresholdY = info.viewportEndOffset - (vpH * 0.18f).toInt().coerceAtLeast(96)
+                    val entered = visible.lastOrNull { it.offset <= thresholdY }
+                    (entered ?: visible.first()).index
+                }
+            }
+            LaunchedEffect(activePageIndex, targetPdfSearchPage) {
+                currentVisiblePdfPage = (targetPdfSearchPage ?: activePageIndex).coerceAtLeast(0)
             }
             val itemHeights = remember { mutableStateMapOf<Int, Int>() }
             val scrollOffsetY by remember {
@@ -1142,7 +1155,8 @@ fun EditorScreen(
             LaunchedEffect(targetPdfSearchPage, pdfScrollHorizontal) {
                 val p = targetPdfSearchPage ?: return@LaunchedEffect
                 if (!pdfScrollHorizontal && p >= 0) {
-                    runCatching { listState.animateScrollToItem(p + 1) }
+                    runCatching { listState.animateScrollToItem(p) }
+                    targetPdfSearchPage = null
                 }
             }
             fun clampPan(p: Offset, z: Float): Offset {
@@ -2116,51 +2130,63 @@ fun EditorScreen(
                         keyboard?.show()
                     }
 
-                    val bottomHoldConn = remember(hasPdf, pdfItems.size, settings.pageStyle) {
+                    val bottomHoldConn = remember(hasPdf, pdfItems.size, settings.pageStyle, pullThresholdPx) {
                         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+                            override fun onPreScroll(available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
+                                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && bottomPullPx > 0f && available.y > 0f) {
+                                    val reduce = available.y.coerceAtMost(bottomPullPx)
+                                    bottomPullPx = (bottomPullPx - reduce).coerceAtLeast(0f)
+                                    if (bottomPullPx < pullThresholdPx) pullHapticFired = false
+                                    return Offset(0f, reduce)
+                                }
+                                return Offset.Zero
+                            }
                             override fun onPostScroll(consumed: Offset, available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
                                 if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
-                                    if (!listState.canScrollForward && available.y < -1f) {
-                                        holdingBottom = true
-                                    } else if (available.y > 40f || (listState.canScrollForward && consumed.y > 12f)) {
-                                        holdingBottom = false
+                                    if (!listState.canScrollForward && available.y < -0.5f) {
+                                        bottomPullPx = (bottomPullPx + (-available.y * 0.55f)).coerceAtMost(pullThresholdPx * 1.35f)
+                                        if (bottomPullPx >= pullThresholdPx && !pullHapticFired) {
+                                            pullHapticFired = true
+                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        }
+                                        return Offset(0f, available.y)
+                                    } else if (listState.canScrollForward && consumed.y > 4f) {
+                                        bottomPullPx = 0f
+                                        pullHapticFired = false
                                     }
                                 }
                                 return Offset.Zero
                             }
+                            override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                                if (bottomPullPx > 0f) {
+                                    if (bottomPullPx >= pullThresholdPx) {
+                                        if (hasPdf) {
+                                            val firstIdx = attachments.indexOfFirst { it is NoteAttachment.PdfItem }
+                                            if (firstIdx >= 0) {
+                                                val pdf = attachments[firstIdx] as NoteAttachment.PdfItem
+                                                val base = if (pdf.pages.isNotEmpty()) pdf.pages
+                                                else (0 until getPdfPageCount(pdf.path)).map { PdfPageSpec(it, 0) }
+                                                attachments[firstIdx] = pdf.copy(pages = base + PdfPageSpec(-1, 0))
+                                            }
+                                        } else {
+                                            addBlankOrNextNotePage()
+                                        }
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        scope.launch {
+                                            kotlinx.coroutines.delay(100L)
+                                            runCatching { listState.animateScrollToItem(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
+                                        }
+                                    }
+                                    bottomPullPx = 0f
+                                    pullHapticFired = false
+                                }
+                                return super.onPreFling(available)
+                            }
                             override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
-                                holdingBottom = false
+                                bottomPullPx = 0f
+                                pullHapticFired = false
                                 return super.onPostFling(consumed, available)
                             }
-                        }
-                    }
-                    LaunchedEffect(holdingBottom) {
-                        // Arrastar para cima no fim e segurar 1.2s cria nova página (soltar antes cancela)
-                        if (!holdingBottom) {
-                            bottomHoldSeconds = 12
-                            return@LaunchedEffect
-                        }
-                        bottomHoldSeconds = 12
-                        while (holdingBottom && bottomHoldSeconds > 0) {
-                            kotlinx.coroutines.delay(100L)
-                            bottomHoldSeconds--
-                        }
-                        if (holdingBottom && bottomHoldSeconds == 0) {
-                            if (hasPdf) {
-                                val firstIdx = attachments.indexOfFirst { it is NoteAttachment.PdfItem }
-                                if (firstIdx >= 0) {
-                                    val pdf = attachments[firstIdx] as NoteAttachment.PdfItem
-                                    val base = if (pdf.pages.isNotEmpty()) pdf.pages
-                                    else (0 until getPdfPageCount(pdf.path)).map { PdfPageSpec(it, 0) }
-                                    attachments[firstIdx] = pdf.copy(pages = base + PdfPageSpec(-1, 0))
-                                }
-                            } else {
-                                addBlankOrNextNotePage()
-                            }
-                            holdingBottom = false
-                            bottomHoldSeconds = 12
-                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                            runCatching { kotlinx.coroutines.delay(120L); listState.animateScrollToItem(listState.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
                         }
                     }
                     @Composable
@@ -2262,10 +2288,15 @@ fun EditorScreen(
                     }
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp).nestedScroll(bottomHoldConn),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp)
+                            .nestedScroll(bottomHoldConn)
+                            .graphicsLayer { translationY = -bottomPullPx * 0.45f },
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        item(key = "header") {
+                        if (!hasPdf) {
+                            item(key = "header") {
                             val pagedMode = !hasPdf && settings.pageStyle == PageStyle.PAGES
                             val headerPageAspect = effectivePageAspect
                             val pageBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
@@ -2391,6 +2422,7 @@ fun EditorScreen(
                                     FreePageOverlays(pageIdx = 0, pageBoxSize = headerPageSize)
                                 }
                             }
+                        }
                         }
                         val bookmarkedSet = n.bookmarkedPages.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
 
@@ -2757,7 +2789,7 @@ fun EditorScreen(
                             item(key = "add_page_footer") {
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    color = if (holdingBottom) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(vertical = 10.dp, horizontal = 24.dp)
@@ -2775,35 +2807,20 @@ fun EditorScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center
                                     ) {
-                                        if (holdingBottom) {
-                                            CircularProgressIndicator(
-                                                progress = { (1f - bottomHoldSeconds / 12f).coerceIn(0f, 1f) },
-                                                modifier = Modifier.size(18.dp),
-                                                strokeWidth = 2.5.dp
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                "Segure ${String.format(java.util.Locale.US, "%.1f", bottomHoldSeconds / 10f)}s para adicionar página...",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                        } else {
-                                            Icon(Icons.Default.Add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                "Toque ou puxe e segure aqui para nova página",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        Icon(Icons.Default.Add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            "Toque ou arraste a página para cima para adicionar",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
                         } else {
                             lazyItemsIndexed(pdfPageEntries, key = { idx, e -> "${e.first.id}_${e.second.srcPage}_${e.second.rotation}_$idx" }) { idx, (pdf, spec, pageNum) ->
                                 PdfPageOverlayContent(idx, pdf, spec, pageNum) { measured ->
-                                    itemHeights[idx + 1] = measured.height
+                                    itemHeights[idx] = measured.height
                                 }
                             }
                         }
@@ -3079,22 +3096,41 @@ fun EditorScreen(
                         Text("Colar traços")
                     }
                 }
-                if (holdingBottom) {
+                if (bottomPullPx > 4f) {
+                    val pullProgress = (bottomPullPx / pullThresholdPx).coerceIn(0f, 1f)
+                    val readyToAdd = pullProgress >= 1f
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color = if (readyToAdd) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                         tonalElevation = 6.dp,
                         shadowElevation = 6.dp,
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp)
                     ) {
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator(
-                                progress = { (1f - bottomHoldSeconds / 12f).coerceIn(0f, 1f) },
-                                modifier = Modifier.size(20.dp), strokeWidth = 3.dp
-                            )
+                        Row(
+                            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(26.dp)) {
+                                CircularProgressIndicator(
+                                    progress = { pullProgress },
+                                    modifier = Modifier.fillMaxSize(),
+                                    strokeWidth = 3.dp,
+                                    color = if (readyToAdd) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                )
+                                Icon(
+                                    Icons.Default.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = if (readyToAdd) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Text(
-                                "Continue segurando ${String.format(java.util.Locale.US, "%.1f", bottomHoldSeconds / 10f)}s para nova página",
-                                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
+                                if (readyToAdd) "Solte para adicionar página" else "Arraste para cima para adicionar página",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (readyToAdd) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (readyToAdd) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -3139,7 +3175,7 @@ fun EditorScreen(
                     PdfSnapshotOverlay(
                         onCropDone = { l, t, r, b ->
                             snapshotMode = false
-                            val curPageIdx = (targetPdfSearchPage ?: listState.firstVisibleItemIndex.minus(1)).coerceIn(0, (pdfPageEntries.size - 1).coerceAtLeast(0))
+                            val curPageIdx = (targetPdfSearchPage ?: activePageIndex).coerceIn(0, (pdfPageEntries.size - 1).coerceAtLeast(0))
                             val entry = pdfPageEntries.getOrNull(curPageIdx)
                             if (entry != null) {
                                 scope.launch {
@@ -3184,11 +3220,7 @@ fun EditorScreen(
                     }
                 }
                 if (!presentationMode && !fullScreenMode && realTotalNotePages > 1) {
-                    val indicatorCurPage = if (hasPdf) {
-                        ((targetPdfSearchPage ?: (listState.firstVisibleItemIndex - 1)) + 1).coerceIn(1, realTotalNotePages)
-                    } else {
-                        (listState.firstVisibleItemIndex + 1).coerceIn(1, realTotalNotePages)
-                    }
+                    val indicatorCurPage = ((if (hasPdf) (targetPdfSearchPage ?: activePageIndex) else activePageIndex) + 1).coerceIn(1, realTotalNotePages)
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),

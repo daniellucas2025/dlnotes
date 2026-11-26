@@ -1,7 +1,7 @@
 {
-  "versionCode": 64,
-  "versionName": "0.9.16",
-  "changelog": "• Ao ativar a licença, o nome externo do ícone passa de \"DL Notes Teste\" para \"DL Notes\"\n• Removido o sufixo \"-teste\" da versão interna após ativação",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.16-Teste.apk",
+  "versionCode": 65,
+  "versionName": "0.9.17",
+  "changelog": "• Corrigida a primeira página preta e não contabilizada ao abrir PDF\n• Contagem de páginas atualiza assim que a próxima página entra na tela\n• Novo gesto estilo Samsung Notes: arraste para cima no fim da última página para preencher o círculo e adicionar página (ou arraste de volta para cancelar)",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.17-Teste.apk",
   "mandatory": false
 }

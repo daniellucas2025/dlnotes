@@ -13,8 +13,8 @@ android {
         applicationId = "com.daniellucas.dlnotes"
         minSdk = 29
         targetSdk = 36
-        versionCode = 64
-        versionName = "0.9.16"
+        versionCode = 65
+        versionName = "0.9.17"
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/version.json\"")
         buildConfigField("String", "LICENSE_SERVER_URL", "\"https://kleusodcbivacifzlffp.supabase.co\"")
         buildConfigField("String", "LICENSE_SERVER_KEY", "\"sb_publishable_FT0RV-Rv8R_KCAU-YgkZkA_DvEt4SVA\"")
