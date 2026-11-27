@@ -1,7 +1,7 @@
 {
-  "versionCode": 71,
-  "versionName": "0.9.23",
-  "changelog": "• Corrigido o fechamento da barra lateral ao abrir o menu de opções da pasta",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.23-Teste.apk",
+  "versionCode": 72,
+  "versionName": "0.9.24",
+  "changelog": "• Removida a opção duplicada \"Organizar páginas (miniaturas)\" dos 3 pontinhos\n• Botão de excluir página (inclusive páginas em branco) sempre visível nas miniaturas\n• Miniaturas otimizadas com cache leve e barra de rolagem rápida para PDFs grandes (400+ páginas)",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.24-Teste.apk",
   "mandatory": false
 }

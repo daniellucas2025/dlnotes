@@ -1014,15 +1014,6 @@ fun EditorScreen(
                                 onClick = { note = n.copy(isLocked = !n.isLocked); moreMenu = false })
                             DropdownMenuItem({ Text("Modelos de página") }, leadingIcon = { Icon(Icons.Default.GridOn, null) },
                                 onClick = { moreMenu = false; paperMenu = true })
-                            DropdownMenuItem(
-                                { Text("Organizar páginas (miniaturas)") },
-                                leadingIcon = { Icon(Icons.Default.GridView, null) },
-                                onClick = {
-                                    moreMenu = false
-                                    val firstPdfMenu = attachments.filterIsInstance<NoteAttachment.PdfItem>().firstOrNull()
-                                    if (firstPdfMenu != null) pageOrganizerPdf = firstPdfMenu else pdfSidebarOpen = true
-                                }
-                            )
                             DropdownMenuItem({ Text("Capa da nota") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, null) },
                                 onClick = { moreMenu = false; coverDialog = true })
                             if (hasPdf) {
@@ -1810,30 +1801,30 @@ fun EditorScreen(
                                     attachments[idxPdf] = primaryPdf.copy(pages = mut)
                                 }
                                 Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     IconButton(
                                         onClick = { mutatePdfPages { it.add(PdfPageSpec(-1, 0)) } },
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(30.dp)
                                     ) {
-                                        Icon(Icons.Default.NoteAdd, "Adicionar página em branco", Modifier.size(19.dp))
+                                        Icon(Icons.Default.NoteAdd, "Adicionar página em branco", Modifier.size(18.dp))
                                     }
                                     IconButton(
                                         onClick = { pageOrganizerPdf = primaryPdf },
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(30.dp)
                                     ) {
-                                        Icon(Icons.Default.GridView, "Organizar em grade", Modifier.size(19.dp))
+                                        Icon(Icons.Default.GridView, "Organizar em grade", Modifier.size(18.dp))
                                     }
                                     IconButton(
                                         onClick = { pdfSearchOpen = !pdfSearchOpen },
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(30.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.Search,
                                             "Pesquisar texto no PDF",
-                                            Modifier.size(19.dp),
+                                            Modifier.size(18.dp),
                                             tint = if (pdfSearchOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current
                                         )
                                     }
@@ -1847,13 +1838,48 @@ fun EditorScreen(
                                 val bmSet = remember(n.bookmarkedPages) {
                                     n.bookmarkedPages.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
                                 }
+                                val thumbListState = rememberLazyListState()
+                                val thumbCache = remember(primaryPdf.id) { android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(72) }
+                                LaunchedEffect(pdfSidebarOpen) {
+                                    if (pdfSidebarOpen && pdfPageEntries.isNotEmpty()) {
+                                        val cur = (targetPdfSearchPage ?: currentVisiblePdfPage).coerceIn(0, pdfPageEntries.lastIndex)
+                                        runCatching { thumbListState.scrollToItem(cur) }
+                                    }
+                                }
+                                if (pdfPageEntries.size > 8) {
+                                    var quickSlider by remember(pdfPageEntries.size) { mutableFloatStateOf(0f) }
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = { scope.launch { runCatching { thumbListState.scrollToItem(0) } } },
+                                            modifier = Modifier.size(24.dp)
+                                        ) { Icon(Icons.Default.KeyboardArrowUp, "Ir para a 1ª página", Modifier.size(16.dp)) }
+                                        Slider(
+                                            value = quickSlider,
+                                            onValueChange = { v ->
+                                                quickSlider = v
+                                                val target = (v * pdfPageEntries.lastIndex).roundToInt().coerceIn(0, pdfPageEntries.lastIndex)
+                                                scope.launch { runCatching { thumbListState.scrollToItem(target) } }
+                                            },
+                                            modifier = Modifier.weight(1f).height(24.dp)
+                                        )
+                                        IconButton(
+                                            onClick = { scope.launch { runCatching { thumbListState.scrollToItem(pdfPageEntries.lastIndex) } } },
+                                            modifier = Modifier.size(24.dp)
+                                        ) { Icon(Icons.Default.KeyboardArrowDown, "Ir para a última página", Modifier.size(16.dp)) }
+                                    }
+                                }
                                 var draggingThumbIdx by remember { mutableStateOf<Int?>(null) }
                                 var targetDropIdx by remember { mutableStateOf<Int?>(null) }
                                 var dragVisualY by remember { mutableFloatStateOf(0f) }
                                 var thumbItemHeightPx by remember { mutableFloatStateOf(180f) }
                                 val thumbHaptic = LocalHapticFeedback.current
                                 LazyColumn(
-                                    Modifier.fillMaxSize(),
+                                    state = thumbListState,
+                                    modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -1931,11 +1957,51 @@ fun EditorScreen(
                                                 .clickable { targetPdfSearchPage = idx }
                                         ) {
                                             Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Box(Modifier.fillMaxWidth().height(112.dp).clip(MaterialTheme.shapes.extraSmall)) {
+                                                Box(Modifier.fillMaxWidth().height(112.dp).clip(MaterialTheme.shapes.extraSmall).background(Color.White)) {
                                                     if (spec.srcPage < 0) {
                                                         PaperBackground(paper, Modifier.matchParentSize(), customSpec = n.paper)
                                                     } else {
-                                                        PdfPageTile(pdf.path, spec, pageNum, colorFilter = pdfReadingColorFilter(pdfColorFilterMode))
+                                                        val cacheKey = "${pdf.path}:${spec.srcPage}:${spec.rotation}"
+                                                        var thumbBmp by remember(cacheKey) { mutableStateOf(thumbCache.get(cacheKey)) }
+                                                        LaunchedEffect(cacheKey) {
+                                                            if (thumbBmp == null) {
+                                                                val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                    renderPdfPageThumbnail(pdf.path, spec.srcPage, 220, spec.rotation)?.asImageBitmap()
+                                                                }
+                                                                if (loaded != null) {
+                                                                    thumbCache.put(cacheKey, loaded)
+                                                                    thumbBmp = loaded
+                                                                }
+                                                            }
+                                                        }
+                                                        if (thumbBmp != null) {
+                                                            Image(
+                                                                bitmap = thumbBmp!!,
+                                                                contentDescription = "Página $pageNum",
+                                                                contentScale = ContentScale.Fit,
+                                                                colorFilter = pdfReadingColorFilter(pdfColorFilterMode),
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        }
+                                                    }
+                                                    if (pdf.id == primaryPdf.id && pdfPageEntries.size > 1) {
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                                            tonalElevation = 2.dp,
+                                                            modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(24.dp)
+                                                        ) {
+                                                            IconButton(
+                                                                onClick = {
+                                                                    mutatePdfPages { list ->
+                                                                        if (list.size > 1 && idx in list.indices) list.removeAt(idx)
+                                                                    }
+                                                                },
+                                                                modifier = Modifier.fillMaxSize()
+                                                            ) {
+                                                                Icon(Icons.Default.DeleteOutline, "Excluir página", Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
+                                                            }
+                                                        }
                                                     }
                                                     if (isBm) {
                                                         Icon(
@@ -1952,9 +2018,12 @@ fun EditorScreen(
                                                     horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
                                                     Text(
-                                                        if (spec.srcPage < 0) "Pág. $pageNum (Branco)" else "Pág. $pageNum",
+                                                        if (spec.srcPage < 0) "Pág. $pageNum • Branco" else "Pág. $pageNum",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.SemiBold
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
                                                     )
                                                     if (pdf.id == primaryPdf.id) {
                                                         Row {
@@ -2012,14 +2081,6 @@ fun EditorScreen(
                                                                     tint = if (isBm) MaterialTheme.colorScheme.primary else LocalContentColor.current
                                                                 )
                                                             }
-                                                            IconButton(
-                                                                onClick = {
-                                                                    mutatePdfPages { list ->
-                                                                        if (list.size > 1 && idx in list.indices) list.removeAt(idx)
-                                                                    }
-                                                                },
-                                                                modifier = Modifier.size(20.dp)
-                                                            ) { Icon(Icons.Default.DeleteOutline, "Excluir", Modifier.size(13.dp)) }
                                                         }
                                                     }
                                                 }
