@@ -111,8 +111,20 @@ object DriveSync {
             val payload = JSONObject().apply {
                 put("version", 1)
                 put("syncedAt", System.currentTimeMillis())
-                put("folders", JSONArray().apply { localFolders.values.forEach { put(it.toJson()) } })
-                put("notes", JSONArray().apply { localNotes.values.forEach { put(it.toJson()) } })
+                put("folders", JSONArray().apply {
+                    localFolders.values.forEach { f ->
+                        val clean = if (f.deletedAt != null && f.deletedAt < 0L) f.copy(name = "") else f
+                        put(clean.toJson())
+                    }
+                })
+                put("notes", JSONArray().apply {
+                    localNotes.values.forEach { n ->
+                        val clean = if (n.deletedAt != null && n.deletedAt < 0L) {
+                            n.copy(title = "", content = "", plain = "", strokes = "", attachments = "", mindMapData = "", coverImage = "", tags = "")
+                        } else n
+                        put(clean.toJson())
+                    }
+                })
             }.toString()
 
             if (fileId == null) createBackupFile(token, payload) else updateBackupFile(token, fileId, payload)
@@ -125,7 +137,7 @@ object DriveSync {
 
             val repo = SettingsRepo(ctx)
             repo.update(repo.flow.first().copy(lastSyncAt = System.currentTimeMillis()))
-            localNotes.size
+            localNotes.values.count { it.deletedAt == null }
         } finally {
             syncProgress.value = null
         }
@@ -175,13 +187,16 @@ object DriveSync {
     private fun syncMediaFiles(ctx: Context, token: String, notes: Collection<Note>) {
         val remoteFiles = listAppDataFiles(token) // remoteName -> fileId
         val localFiles = collectReferencedLocalFiles(ctx, notes) // remoteKey ("attachments/x" or "covers/x") -> File
+        val referencedRemoteNames = localFiles.keys.map { "media_${it.replace('/', '_')}" }.toSet()
+        val orphanedIds = remoteFiles.filterKeys { it.startsWith("media_") && it !in referencedRemoteNames }.values.toList()
         val pending = localFiles.entries.filter { (remoteKey, file) ->
             val remoteName = "media_${remoteKey.replace('/', '_')}"
             val existingId = remoteFiles[remoteName]
             (file.exists() && file.length() > 0L && existingId == null) || (!file.exists() && existingId != null)
         }
-        val total = pending.size.coerceAtLeast(1)
-        pending.forEachIndexed { idx, (remoteKey, file) ->
+        val total = (pending.size + orphanedIds.size).coerceAtLeast(1)
+        var done = 0
+        pending.forEach { (remoteKey, file) ->
             val remoteName = "media_${remoteKey.replace('/', '_')}"
             val existingId = remoteFiles[remoteName]
             if (file.exists() && file.length() > 0L && existingId == null) {
@@ -191,7 +206,14 @@ object DriveSync {
                 downloadBinaryFile(token, existingId, file)
                 mediaSyncTick.value = System.currentTimeMillis()
             }
-            syncProgress.value = (45 + ((idx + 1) * 50) / total).coerceIn(45, 95)
+            done++
+            syncProgress.value = (45 + (done * 50) / total).coerceIn(45, 95)
+        }
+        // Remove da nuvem anexos/PDFs de notas excluídas definitivamente da lixeira
+        orphanedIds.forEach { fileId ->
+            runCatching { http("https://www.googleapis.com/drive/v3/files/$fileId", "DELETE", token) }
+            done++
+            syncProgress.value = (45 + (done * 50) / total).coerceIn(45, 95)
         }
     }
 

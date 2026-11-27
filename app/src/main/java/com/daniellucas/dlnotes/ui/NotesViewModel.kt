@@ -121,8 +121,11 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         syncStatus.value = "Sincronizando…"
         syncStatus.value = runCatching {
             val count = DriveSync.syncNow(getApplication())
+            val fCount = folders.value.size
             val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
-            "Sincronizado ($count notas) às $time"
+            val nLabel = if (count == 1) "1 nota" else "$count notas"
+            val fLabel = if (fCount == 1) "1 pasta" else "$fCount pastas"
+            "Sincronizado ($nLabel • $fLabel) às $time"
         }.getOrElse { "Erro: ${it.message ?: "falha na conexão"}" }
     }
 
@@ -351,13 +354,13 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         maybeSync()
     }
     fun deleteForever(n: Note) = viewModelScope.launch {
-        db.notes().upsert(n.copy(deletedAt = -1L, updatedAt = System.currentTimeMillis()))
+        db.notes().upsert(n.copy(title = "", content = "", plain = "", strokes = "", attachments = "", mindMapData = "", coverImage = "", tags = "", deletedAt = -1L, updatedAt = System.currentTimeMillis()))
         maybeSync()
     }
     fun emptyTrash() = viewModelScope.launch {
         val now = System.currentTimeMillis()
-        trash.value.forEach { db.notes().upsert(it.copy(deletedAt = -1L, updatedAt = now)) }
-        trashedFolders.value.forEach { db.folders().upsert(it.copy(deletedAt = -1L, updatedAt = now)) }
+        trash.value.forEach { db.notes().upsert(it.copy(title = "", content = "", plain = "", strokes = "", attachments = "", mindMapData = "", coverImage = "", tags = "", deletedAt = -1L, updatedAt = now)) }
+        trashedFolders.value.forEach { db.folders().upsert(it.copy(name = "", deletedAt = -1L, updatedAt = now)) }
         maybeSync()
     }
 
