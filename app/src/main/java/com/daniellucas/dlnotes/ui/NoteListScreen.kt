@@ -379,12 +379,17 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         onClick = { recentOnly = false; vm.folderFilter.value = null; vm.favoritesOnly.value = true; closeDrawer() },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                     )
+                    val syncPct by com.daniellucas.dlnotes.sync.DriveSync.syncProgress.collectAsStateWithLifecycle()
                     NavigationDrawerItem(
                         label = { Text("Google Cloud") },
                         icon = { Icon(Icons.Default.Cloud, null, tint = Color(0xFF0EA5E9)) },
                         badge = {
                             Text(
-                                if (settings.googleEmail != null) "Sincronizado" else "Conectar",
+                                when {
+                                    syncPct != null -> "${syncPct}%"
+                                    settings.googleEmail != null -> "Sincronizado"
+                                    else -> "Conectar"
+                                },
                                 color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.labelSmall
                             )

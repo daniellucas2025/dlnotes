@@ -32,6 +32,8 @@ object DriveSync {
     const val SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
     private const val SCOPE_EMAIL = "https://www.googleapis.com/auth/userinfo.email"
     private const val BACKUP_NAME = "dlnotes_backup.json"
+    val syncProgress = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+    val mediaSyncTick = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
     sealed class AuthOutcome {
         data class Ready(val email: String?, val token: String) : AuthOutcome()
@@ -69,53 +71,64 @@ object DriveSync {
 
     /** Sincroniza notas e pastas com `appDataFolder` no Google Drive (Last-Write-Wins por updatedAt). */
     suspend fun syncNow(ctx: Context): Int = withContext(Dispatchers.IO) {
-        val auth = authorizeDrive(ctx)
-        if (auth.hasResolution() || auth.accessToken.isNullOrBlank()) {
-            error("Autorização do Google Drive expirada. Conecte novamente nas Configurações.")
-        }
-        val token = auth.accessToken!!
-        val db = NotesDb.get(ctx)
+        syncProgress.value = 5
+        try {
+            val auth = authorizeDrive(ctx)
+            if (auth.hasResolution() || auth.accessToken.isNullOrBlank()) {
+                error("Autorização do Google Drive expirada. Conecte novamente nas Configurações.")
+            }
+            syncProgress.value = 15
+            val token = auth.accessToken!!
+            val db = NotesDb.get(ctx)
 
-        val fileId = findBackupFileId(token)
-        val remote = fileId?.let { downloadJson(token, it) }
+            val fileId = findBackupFileId(token)
+            val remote = fileId?.let { downloadJson(token, it) }
+            syncProgress.value = 25
 
-        val localFolders = db.folders().all().associateBy { it.id }.toMutableMap()
-        val localNotes = db.notes().all().associateBy { it.id }.toMutableMap()
+            val localFolders = db.folders().all().associateBy { it.id }.toMutableMap()
+            val localNotes = db.notes().all().associateBy { it.id }.toMutableMap()
 
-        if (remote != null) {
-            val rf = remote.optJSONArray("folders") ?: JSONArray()
-            for (i in 0 until rf.length()) {
-                val f = rf.getJSONObject(i).toFolder()
-                val cur = localFolders[f.id]
-                if (cur == null || f.updatedAt > cur.updatedAt) {
-                    db.folders().upsert(f); localFolders[f.id] = f
+            if (remote != null) {
+                val rf = remote.optJSONArray("folders") ?: JSONArray()
+                for (i in 0 until rf.length()) {
+                    val f = rf.getJSONObject(i).toFolder()
+                    val cur = localFolders[f.id]
+                    if (cur == null || f.updatedAt > cur.updatedAt) {
+                        db.folders().upsert(f); localFolders[f.id] = f
+                    }
+                }
+                val rn = remote.optJSONArray("notes") ?: JSONArray()
+                for (i in 0 until rn.length()) {
+                    val n = rn.getJSONObject(i).toNote()
+                    val cur = localNotes[n.id]
+                    if (cur == null || n.updatedAt > cur.updatedAt) {
+                        db.notes().upsert(n); localNotes[n.id] = n
+                    }
                 }
             }
-            val rn = remote.optJSONArray("notes") ?: JSONArray()
-            for (i in 0 until rn.length()) {
-                val n = rn.getJSONObject(i).toNote()
-                val cur = localNotes[n.id]
-                if (cur == null || n.updatedAt > cur.updatedAt) {
-                    db.notes().upsert(n); localNotes[n.id] = n
-                }
-            }
+            syncProgress.value = 35
+
+            val payload = JSONObject().apply {
+                put("version", 1)
+                put("syncedAt", System.currentTimeMillis())
+                put("folders", JSONArray().apply { localFolders.values.forEach { put(it.toJson()) } })
+                put("notes", JSONArray().apply { localNotes.values.forEach { put(it.toJson()) } })
+            }.toString()
+
+            if (fileId == null) createBackupFile(token, payload) else updateBackupFile(token, fileId, payload)
+            syncProgress.value = 45
+
+            // Sincroniza arquivos binários de anexos (PDF, imagens, áudios, capas) com a appDataFolder
+            runCatching { syncMediaFiles(ctx, token, localNotes.values) }
+            mediaSyncTick.value = System.currentTimeMillis()
+            syncProgress.value = 100
+
+            val repo = SettingsRepo(ctx)
+            repo.update(repo.flow.first().copy(lastSyncAt = System.currentTimeMillis()))
+            localNotes.size
+        } finally {
+            syncProgress.value = null
         }
-
-        val payload = JSONObject().apply {
-            put("version", 1)
-            put("syncedAt", System.currentTimeMillis())
-            put("folders", JSONArray().apply { localFolders.values.forEach { put(it.toJson()) } })
-            put("notes", JSONArray().apply { localNotes.values.forEach { put(it.toJson()) } })
-        }.toString()
-
-        if (fileId == null) createBackupFile(token, payload) else updateBackupFile(token, fileId, payload)
-
-        // Sincroniza arquivos binários de anexos (PDF, imagens, áudios, capas) com a appDataFolder
-        runCatching { syncMediaFiles(ctx, token, localNotes.values) }
-
-        val repo = SettingsRepo(ctx)
-        repo.update(repo.flow.first().copy(lastSyncAt = System.currentTimeMillis()))
-        localNotes.size
     }
 
     fun schedule(ctx: Context, enabled: Boolean, wifiOnly: Boolean, intervalMinutes: Int = 15) {
@@ -162,8 +175,13 @@ object DriveSync {
     private fun syncMediaFiles(ctx: Context, token: String, notes: Collection<Note>) {
         val remoteFiles = listAppDataFiles(token) // remoteName -> fileId
         val localFiles = collectReferencedLocalFiles(ctx, notes) // remoteKey ("attachments/x" or "covers/x") -> File
-
-        for ((remoteKey, file) in localFiles) {
+        val pending = localFiles.entries.filter { (remoteKey, file) ->
+            val remoteName = "media_${remoteKey.replace('/', '_')}"
+            val existingId = remoteFiles[remoteName]
+            (file.exists() && file.length() > 0L && existingId == null) || (!file.exists() && existingId != null)
+        }
+        val total = pending.size.coerceAtLeast(1)
+        pending.forEachIndexed { idx, (remoteKey, file) ->
             val remoteName = "media_${remoteKey.replace('/', '_')}"
             val existingId = remoteFiles[remoteName]
             if (file.exists() && file.length() > 0L && existingId == null) {
@@ -171,7 +189,9 @@ object DriveSync {
             } else if (!file.exists() && existingId != null) {
                 file.parentFile?.mkdirs()
                 downloadBinaryFile(token, existingId, file)
+                mediaSyncTick.value = System.currentTimeMillis()
             }
+            syncProgress.value = (45 + ((idx + 1) * 50) / total).coerceIn(45, 95)
         }
     }
 

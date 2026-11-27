@@ -180,6 +180,7 @@ fun EditorScreen(
     var focusCheckId by remember { mutableStateOf<String?>(null) }
     var currentVisiblePdfPage by remember { mutableIntStateOf(0) }
     val notePages = remember(noteId) { mutableStateListOf(0) }
+    var initialFingerprint by remember(noteId) { mutableStateOf<String?>(null) }
     var bottomPullPx by remember { mutableFloatStateOf(0f) }
     var pullHapticFired by remember { mutableStateOf(false) }
     val pullThresholdPx = with(androidx.compose.ui.platform.LocalDensity.current) { 110.dp.toPx() }
@@ -498,6 +499,22 @@ fun EditorScreen(
             activePen = defaultPen
             penBeforeStylusHold = defaultPen
         }
+        val fpAtts = serializeAttachments(attachments.filterNot { it is NoteAttachment.PageOrderItem })
+        initialFingerprint = listOf(
+            n.title,
+            htmlToPlain(rich.toHtml()),
+            serializeStrokes(strokes),
+            fpAtts,
+            n.paper,
+            n.color.toString(),
+            n.cover.toString(),
+            n.coverImage,
+            n.folderId ?: "",
+            n.pinned.toString(),
+            n.isLocked.toString(),
+            n.bookmarkedPages,
+            notePages.joinToString(",")
+        ).joinToString("\u0001")
     }
     val n = note ?: return
     val hasPdf = attachments.any { it is NoteAttachment.PdfItem }
@@ -518,6 +535,28 @@ fun EditorScreen(
         if (idx >= 0) attachments[idx] = order else attachments.add(order)
     }
 
+    fun hasRealChanges(): Boolean {
+        if (noteId == null) return true
+        val init = initialFingerprint ?: return false
+        val fpAtts = serializeAttachments(attachments.filterNot { it is NoteAttachment.PageOrderItem })
+        val cur = listOf(
+            n.title,
+            htmlToPlain(rich.toHtml()),
+            serializeStrokes(strokes),
+            fpAtts,
+            n.paper,
+            n.color.toString(),
+            n.cover.toString(),
+            n.coverImage,
+            n.folderId ?: "",
+            n.pinned.toString(),
+            n.isLocked.toString(),
+            n.bookmarkedPages,
+            notePages.joinToString(",")
+        ).joinToString("\u0001")
+        return cur != init
+    }
+
     fun current(): Note {
         syncPageOrderAttachment()
         return n.copy(
@@ -526,7 +565,10 @@ fun EditorScreen(
             attachments = serializeAttachments(attachments)
         )
     }
-    fun saveAndBack() { vm.save(current()); onBack() }
+    fun saveAndBack() {
+        if (hasRealChanges()) vm.save(current())
+        onBack()
+    }
     BackHandler { saveAndBack() }
 
     val uriHandler = remember(settings.openLinksInApp) {
@@ -1122,16 +1164,35 @@ fun EditorScreen(
             val pdfPageEntries = remember(pdfItems.map { it.id to it.pages }, pdfItems.size) {
                 mutableStateListOf<Triple<NoteAttachment.PdfItem, PdfPageSpec, Int>>()
             }
-            LaunchedEffect(pdfItems.map { Triple(it.id, it.path, it.pages) }) {
-                val built = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    buildList {
-                        var runningPage = 1
-                        pdfItems.forEach { pdf ->
-                            val specs = if (pdf.pages.isNotEmpty()) pdf.pages
-                            else (0 until getPdfPageCount(pdf.path)).map { PdfPageSpec(it, 0) }
-                            specs.forEach { spec -> add(Triple(pdf, spec, runningPage++)) }
+            val mediaSyncTick by com.daniellucas.dlnotes.sync.DriveSync.mediaSyncTick.collectAsStateWithLifecycle()
+            LaunchedEffect(pdfItems.map { Triple(it.id, it.path, it.pages) }, mediaSyncTick) {
+                if (pdfItems.isEmpty()) {
+                    pdfPageEntries.clear()
+                    pdfOutline = emptyList()
+                    return@LaunchedEffect
+                }
+                var built: List<Triple<NoteAttachment.PdfItem, PdfPageSpec, Int>> = emptyList()
+                // Se o PDF ainda estiver sendo baixado pelo Google Drive, aguarda até o arquivo ficar pronto no disco
+                for (attempt in 0..45) {
+                    val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val allPresent = pdfItems.all { pdf ->
+                            pdf.pages.isNotEmpty() || getPdfPageCount(pdf.path) > 0
+                        }
+                        if (!allPresent && attempt < 45) null
+                        else buildList<Triple<NoteAttachment.PdfItem, PdfPageSpec, Int>> {
+                            var runningPage = 1
+                            pdfItems.forEach { pdf ->
+                                val specs = if (pdf.pages.isNotEmpty()) pdf.pages
+                                else (0 until getPdfPageCount(pdf.path)).map { PdfPageSpec(it, 0) }
+                                specs.forEach { spec -> add(Triple(pdf, spec, runningPage++)) }
+                            }
                         }
                     }
+                    if (ready != null) {
+                        built = ready
+                        break
+                    }
+                    kotlinx.coroutines.delay(700L)
                 }
                 pdfPageEntries.clear()
                 pdfPageEntries.addAll(built)
@@ -2814,6 +2875,18 @@ fun EditorScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                    }
+                                }
+                            }
+                        } else if (pdfPageEntries.isEmpty()) {
+                            item(key = "pdf_downloading") {
+                                Box(
+                                    Modifier.fillParentMaxWidth().padding(vertical = 80.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
+                                        Text("Baixando PDF da nuvem...", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }

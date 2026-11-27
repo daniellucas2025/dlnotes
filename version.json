@@ -1,7 +1,7 @@
 {
-  "versionCode": 67,
-  "versionName": "0.9.19",
-  "changelog": "• Corrigido o menu de opções ao segurar uma pasta na barra lateral (não fecha mais sozinho por micro-movimento do dedo)",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.19-Teste.apk",
+  "versionCode": 68,
+  "versionName": "0.9.20",
+  "changelog": "• Abrir uma nota sem editar não marca mais como modificada nem dispara sincronização\n• Proteção ao abrir PDF enquanto ainda está sendo baixado da nuvem (aguarda e carrega todas as páginas sem truncar)\n• Porcentagem discreta de andamento exibida durante a sincronização com o Google Drive",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.20-Teste.apk",
   "mandatory": false
 }

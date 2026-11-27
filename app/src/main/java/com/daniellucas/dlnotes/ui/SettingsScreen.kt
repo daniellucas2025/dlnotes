@@ -124,11 +124,13 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
             )
 
             Section("Sincronização")
+            val syncPct by DriveSync.syncProgress.collectAsStateWithLifecycle()
             ListItem(
                 headlineContent = { Text(if (s.googleEmail != null) "Conta Google: ${s.googleEmail}" else "Conectar conta Google") },
                 supportingContent = {
+                    val progressMsg = syncPct?.let { "Sincronizando • $it%" }
                     val last = s.lastSyncAt?.let { "Última sincronização: " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
-                    val msg = listOfNotNull(syncStatus, last).joinToString(" • ")
+                    val msg = listOfNotNull(progressMsg ?: syncStatus, last).joinToString(" • ")
                         .ifBlank { "Necessário para salvar na pasta privada do Google Drive" }
                     Text(msg)
                 },

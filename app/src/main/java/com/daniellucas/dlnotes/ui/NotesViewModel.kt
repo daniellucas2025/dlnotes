@@ -212,6 +212,28 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun save(note: Note) = viewModelScope.launch {
         val plain = htmlToPlain(note.content)
         if (note.title.isBlank() && plain.isBlank() && note.strokes.isBlank() && note.attachments.isBlank() && note.mindMapData.isBlank()) return@launch
+        val existing = db.notes().get(note.id)
+        if (existing != null &&
+            existing.title == note.title &&
+            existing.plain == plain &&
+            existing.content == note.content &&
+            existing.strokes == note.strokes &&
+            existing.attachments == note.attachments &&
+            existing.paper == note.paper &&
+            existing.color == note.color &&
+            existing.cover == note.cover &&
+            existing.coverImage == note.coverImage &&
+            existing.folderId == note.folderId &&
+            existing.pinned == note.pinned &&
+            existing.isLocked == note.isLocked &&
+            existing.bookmarkedPages == note.bookmarkedPages &&
+            existing.deletedAt == note.deletedAt &&
+            existing.docType == note.docType &&
+            existing.mindMapData == note.mindMapData &&
+            existing.workspace == note.workspace
+        ) {
+            return@launch
+        }
         db.notes().upsert(note.copy(plain = plain, tags = extractTags(plain), updatedAt = System.currentTimeMillis()))
         maybeSync()
     }
