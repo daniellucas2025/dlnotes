@@ -1,7 +1,7 @@
 {
-  "versionCode": 73,
-  "versionName": "0.9.25",
-  "changelog": "• Pool de PdfRenderer + pré-carregamento das próximas páginas (rolagem muito mais fluida em PDFs grandes)\n• Nitidez dinâmica ao dar zoom no PDF e culling horizontal no desenho\n• Indicador de página clicável (Ir para página) e exportação por página atual ou intervalo\n• Cards com data relativa e limpeza automática de anexos locais ao esvaziar a lixeira",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.25-Teste.apk",
+  "versionCode": 74,
+  "versionName": "0.9.26",
+  "changelog": "• Barra fixa e barra móvel reorganizadas sem funções repetidas\n• Exportações movidas para Mais opções (⋮), deixando Inserir (+) só para conteúdo da página\n• Fita de estudo (Revelar/Ocultar) e botão Minimizar adicionados na barra móvel\n• Laser ativo automaticamente no Modo Leitura\n• Miniaturas: removido botão duplicado de grade, página em branco inserida logo abaixo da página atual e destaque corrigido",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.26-Teste.apk",
   "mandatory": false
 }

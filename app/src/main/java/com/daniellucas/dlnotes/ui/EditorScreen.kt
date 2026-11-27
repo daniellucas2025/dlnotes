@@ -203,6 +203,7 @@ fun EditorScreen(
     var mindMapDialog by remember { mutableStateOf(false) }
     var jumpToPageDialog by remember { mutableStateOf(false) }
     var pdfExportRangeDialog by remember { mutableStateOf(false) }
+    var toolbarMinimized by remember { mutableStateOf(false) }
     var pdfColorFilterMode by remember { mutableIntStateOf(0) }
     var snapshotMode by remember { mutableStateOf(false) }
     var pomodoroOpen by remember { mutableStateOf(false) }
@@ -716,7 +717,20 @@ fun EditorScreen(
                     strokes.clear()
                     redoStack.clear()
                 }
-            }
+            },
+            hasStudyTapes = strokes.any { it.pen == PenType.TAPE },
+            allTapesRevealed = strokes.filter { it.pen == PenType.TAPE }.let { list -> list.isNotEmpty() && list.all { it.revealed } },
+            onToggleRevealTapes = {
+                val tapes = strokes.filter { it.pen == PenType.TAPE }
+                val nextRev = !tapes.all { it.revealed }
+                for (i in strokes.indices) {
+                    if (strokes[i].pen == PenType.TAPE) {
+                        strokes[i] = strokes[i].copy(revealed = nextRev)
+                    }
+                }
+            },
+            minimized = toolbarMinimized,
+            onToggleMinimize = { toolbarMinimized = !toolbarMinimized }
         )
     }
 
@@ -906,47 +920,9 @@ fun EditorScreen(
                                         attachments.add(NoteAttachment.ImageItem(path = p, pageIndex = targetPdfSearchPage ?: 0, widthFraction = 0.45f))
                                     })
                             }
-                            HorizontalDivider()
-                            DropdownMenuItem({ Text("Exportar como PDF") }, leadingIcon = { Icon(Icons.Default.FileUpload, null) },
-                                onClick = {
-                                    insertMenu = false
-                                    if (hasPdf) {
-                                        pdfExportRangeDialog = true
-                                    } else {
-                                        scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
-                                    }
-                                })
-                            DropdownMenuItem({ Text("Compartilhar Pacote (.dlnote)") }, leadingIcon = { Icon(Icons.Default.Share, null) },
-                                onClick = {
-                                    insertMenu = false
-                                    scope.launch {
-                                        val curNote = n.copy(
-                                            content = rich.toHtml(),
-                                            plain = htmlToPlain(rich.toHtml()),
-                                            attachments = serializeAttachments(attachments),
-                                            strokes = serializeStrokes(strokes)
-                                        )
-                                        val file = vm.exportDlNote(curNote)
-                                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-                                        ctx.startActivity(android.content.Intent.createChooser(
-                                            android.content.Intent(android.content.Intent.ACTION_SEND)
-                                                .setType("application/octet-stream")
-                                                .putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                                                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                                            "Compartilhar Caderno Completo"
-                                        ))
-                                    }
-                                })
-                            DropdownMenuItem({ Text("Exportar Markdown (.md)") }, leadingIcon = { Icon(Icons.Default.Description, null) },
-                                onClick = {
-                                    insertMenu = false
-                                    scope.launch { exportAndShareMarkdown(ctx, n.title, htmlToPlain(rich.toHtml()), attachments) }
-                                })
-                            DropdownMenuItem({ Text("Exportar Imagem (PNG)") }, leadingIcon = { Icon(Icons.Default.Image, null) },
-                                onClick = {
-                                    insertMenu = false
-                                    scope.launch { exportAndSharePng(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
-                                })
+
+
+
                         }
                     }
                     val firstPdf = attachments.filterIsInstance<NoteAttachment.PdfItem>().firstOrNull()
@@ -962,24 +938,6 @@ fun EditorScreen(
                             Icon(Icons.Default.Search, "Pesquisar no PDF")
                         }
                     }
-                    val hasStudyTapeStrokes = strokes.any { it.pen == PenType.TAPE }
-                    if (hasStudyTapeStrokes) {
-                        val allRevealed = strokes.filter { it.pen == PenType.TAPE }.all { it.revealed }
-                        IconButton({
-                            val nextRev = !allRevealed
-                            for (i in strokes.indices) {
-                                if (strokes[i].pen == PenType.TAPE) {
-                                    strokes[i] = strokes[i].copy(revealed = nextRev)
-                                }
-                            }
-                        }) {
-                            Icon(
-                                if (allRevealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                if (allRevealed) "Ocultar fitas de estudo" else "Revelar fitas de estudo",
-                                tint = if (allRevealed) MaterialTheme.colorScheme.primary else LocalContentColor.current
-                            )
-                        }
-                    }
                     IconButton({ pdfSidebarOpen = !pdfSidebarOpen }) {
                         Icon(
                             Icons.Default.ViewSidebar,
@@ -990,16 +948,19 @@ fun EditorScreen(
                     IconButton({
                         if (mode == EditorMode.READ) {
                             mode = lastEditMode
+                            if (activePen == PenType.LASER) activePen = penBeforeStylusHold
                             if (lastEditMode == EditorMode.TEXT) {
                                 focusBodyOnText = true
                                 keyboard?.show()
                             }
                         } else {
                             lastEditMode = mode
+                            if (activePen != PenType.LASER && activePen != PenType.ERASER) penBeforeStylusHold = activePen
                             rich.setHtml(autoLinkHtml(rich.toHtml()))
                             if (settings.autoSave) vm.save(current())
                             keyboard?.hide()
                             focusManager.clearFocus()
+                            activePen = PenType.LASER
                             mode = EditorMode.READ
                         }
                     }) {
@@ -1096,7 +1057,45 @@ fun EditorScreen(
                             )
                             DropdownMenuItem({ Text("Mover para pasta") }, leadingIcon = { Icon(Icons.Default.Folder, null) },
                                 onClick = { moreMenu = false; folderMenu = true })
-                            DropdownMenuItem({ Text("Compartilhar / Imprimir / Exportar") }, leadingIcon = { Icon(Icons.Default.Share, null) },
+                            HorizontalDivider()
+                            DropdownMenuItem({ Text("Exportar como PDF") }, leadingIcon = { Icon(Icons.Default.FileUpload, null) },
+                                onClick = {
+                                    moreMenu = false
+                                    if (hasPdf) pdfExportRangeDialog = true
+                                    else scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
+                                })
+                            DropdownMenuItem({ Text("Compartilhar Pacote (.dlnote)") }, leadingIcon = { Icon(Icons.Default.Share, null) },
+                                onClick = {
+                                    moreMenu = false
+                                    scope.launch {
+                                        val curNote = n.copy(
+                                            content = rich.toHtml(),
+                                            plain = htmlToPlain(rich.toHtml()),
+                                            attachments = serializeAttachments(attachments),
+                                            strokes = serializeStrokes(strokes)
+                                        )
+                                        val file = vm.exportDlNote(curNote)
+                                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                                        ctx.startActivity(Intent.createChooser(
+                                            Intent(Intent.ACTION_SEND)
+                                                .setType("application/octet-stream")
+                                                .putExtra(Intent.EXTRA_STREAM, uri)
+                                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                            "Compartilhar Caderno Completo"
+                                        ))
+                                    }
+                                })
+                            DropdownMenuItem({ Text("Exportar Markdown (.md)") }, leadingIcon = { Icon(Icons.Default.Description, null) },
+                                onClick = {
+                                    moreMenu = false
+                                    scope.launch { exportAndShareMarkdown(ctx, n.title, htmlToPlain(rich.toHtml()), attachments) }
+                                })
+                            DropdownMenuItem({ Text("Exportar Imagem (PNG)") }, leadingIcon = { Icon(Icons.Default.Image, null) },
+                                onClick = {
+                                    moreMenu = false
+                                    scope.launch { exportAndSharePng(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
+                                })
+                            DropdownMenuItem({ Text("Compartilhar / Imprimir") }, leadingIcon = { Icon(Icons.Default.Print, null) },
                                 onClick = { moreMenu = false; shareDialog = true })
                             if (noteId != null) {
                                 val linkedMaps = allNotes.filter {
@@ -1812,16 +1811,18 @@ fun EditorScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     IconButton(
-                                        onClick = { mutatePdfPages { it.add(PdfPageSpec(-1, 0)) } },
+                                        onClick = {
+                                            var insertedIdx = 0
+                                            mutatePdfPages { list ->
+                                                val insertAt = (currentVisiblePdfPage + 1).coerceIn(0, list.size)
+                                                list.add(insertAt, PdfPageSpec(-1, 0))
+                                                insertedIdx = insertAt
+                                            }
+                                            targetPdfSearchPage = insertedIdx
+                                        },
                                         modifier = Modifier.size(30.dp)
                                     ) {
-                                        Icon(Icons.Default.NoteAdd, "Adicionar página em branco", Modifier.size(18.dp))
-                                    }
-                                    IconButton(
-                                        onClick = { pageOrganizerPdf = primaryPdf },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(Icons.Default.GridView, "Organizar em grade", Modifier.size(18.dp))
+                                        Icon(Icons.Default.NoteAdd, "Adicionar página em branco abaixo", Modifier.size(18.dp))
                                     }
                                     IconButton(
                                         onClick = { pdfSearchOpen = !pdfSearchOpen },
@@ -1909,13 +1910,14 @@ fun EditorScreen(
                                                 HorizontalDivider(thickness = 3.dp, color = MaterialTheme.colorScheme.primary)
                                                 Spacer(Modifier.height(4.dp))
                                             }
+                                        val isCurrentThumb = idx == currentVisiblePdfPage
                                         Surface(
                                             shape = MaterialTheme.shapes.small,
-                                            tonalElevation = if (isDragging) 6.dp else 1.dp,
+                                            tonalElevation = if (isDragging) 6.dp else if (isCurrentThumb) 3.dp else 1.dp,
                                             shadowElevation = if (isDragging) 8.dp else 0.dp,
                                             border = androidx.compose.foundation.BorderStroke(
-                                                if (isDragging) 2.dp else 1.dp,
-                                                if (isDragging || targetPdfSearchPage == idx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                                if (isDragging || isCurrentThumb) 2.dp else 1.dp,
+                                                if (isDragging || isCurrentThumb) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                                             ),
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -2975,7 +2977,7 @@ fun EditorScreen(
                 // Camada de desenho S Pen fora do graphicsLayer para alinhamento 1:1 com a ponta da S Pen em qualquer zoom
                 InkCanvas(
                     strokes = strokes,
-                    enabled = mode == EditorMode.PEN,
+                    enabled = mode == EditorMode.PEN || (mode == EditorMode.READ && activePen == PenType.LASER),
                     penOnly = effectivePenOnly,
                     pen = activePen, shape = activeShape, shapeFill = shapeFill, lineStyle = activeLineStyle, straightHighlighter = straightHighlighter,
                     color = penColor, width = penWidth, alpha = penAlpha,

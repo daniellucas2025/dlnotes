@@ -1213,6 +1213,11 @@ fun PenToolbar(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onClear: () -> Unit,
+    hasStudyTapes: Boolean = false,
+    allTapesRevealed: Boolean = false,
+    onToggleRevealTapes: () -> Unit = {},
+    minimized: Boolean = false,
+    onToggleMinimize: () -> Unit = {},
 ) {
     var showToolPopup by remember { mutableStateOf(false) }
     var colorPage by remember { mutableIntStateOf(1) } // 0 = atalhos/recentes, 1..3 = paletas
@@ -1818,6 +1823,16 @@ fun PenToolbar(
                 modifier = Modifier.size(17.dp)
             )
         }
+        if (hasStudyTapes) {
+            IconButton(onToggleRevealTapes, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    if (allTapesRevealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    if (allTapesRevealed) "Ocultar fitas de estudo" else "Revelar fitas de estudo",
+                    tint = if (allTapesRevealed) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
         // Botão rápido para alternar entre Flutuante, Lateral Esquerda, Direita, Topo e Embaixo
         IconButton(
             onClick = {
@@ -1831,6 +1846,14 @@ fun PenToolbar(
                 if (dock == "FLOAT") Icons.Default.Dock else Icons.Default.OpenWith,
                 "Alternar posição da barra (Embaixo / Lateral / Topo / Flutuante)",
                 Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        IconButton(onClick = onToggleMinimize, modifier = Modifier.size(30.dp)) {
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                "Minimizar barra",
+                Modifier.size(17.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -1854,7 +1877,28 @@ fun PenToolbar(
         }
     }
 
-    if (dock == "FLOAT") {
+    if (minimized) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+            tonalElevation = 6.dp,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .navigationBarsPadding()
+                .padding(8.dp)
+                .clip(CircleShape)
+                .clickable { onToggleMinimize() }
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PenIllustration(pen, Color(color))
+                Icon(Icons.Default.KeyboardArrowUp, "Expandir barra", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    } else if (dock == "FLOAT") {
         Column(Modifier.widthIn(max = 320.dp)) {
             Surface(
                 shape = CircleShape,
