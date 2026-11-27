@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -144,6 +145,29 @@ fun autoLinkHtml(html: String): String {
     return sb.toString()
 }
 
+private fun parseNamedBookmarks(raw: String): Map<Int, String> {
+    if (raw.isBlank()) return emptyMap()
+    val sep = if (raw.contains('|')) '|' else ','
+    return raw.split(sep).mapNotNull { token ->
+        val t = token.trim()
+        if (t.isEmpty()) return@mapNotNull null
+        val colon = t.indexOf(':')
+        if (colon > 0) {
+            val idx = t.substring(0, colon).trim().toIntOrNull() ?: return@mapNotNull null
+            idx to t.substring(colon + 1).trim()
+        } else {
+            val idx = t.toIntOrNull() ?: return@mapNotNull null
+            idx to ""
+        }
+    }.toMap()
+}
+
+private fun serializeNamedBookmarks(map: Map<Int, String>): String =
+    map.entries.sortedBy { it.key }.joinToString("|") { (idx, label) ->
+        val clean = label.replace("|", " ").replace(":", "-").trim()
+        if (clean.isEmpty()) idx.toString() else "$idx:$clean"
+    }
+
 private enum class EditorMode { TEXT, PEN, READ }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -204,6 +228,15 @@ fun EditorScreen(
     var jumpToPageDialog by remember { mutableStateOf(false) }
     var pdfExportRangeDialog by remember { mutableStateOf(false) }
     var toolbarMinimized by remember { mutableStateOf(false) }
+    var exportMenu by remember { mutableStateOf(false) }
+    var readLaserActive by remember { mutableStateOf(true) }
+    var readLaserMenu by remember { mutableStateOf(false) }
+    var stabilizerEnabled by remember { mutableStateOf(false) }
+    var zoomBoxEnabled by remember { mutableStateOf(false) }
+    var flashcardsDialog by remember { mutableStateOf(false) }
+    var handwritingSearchOpen by remember { mutableStateOf(false) }
+    var handwritingText by remember { mutableStateOf<String?>(null) }
+    var handwritingScanning by remember { mutableStateOf(false) }
     var pdfColorFilterMode by remember { mutableIntStateOf(0) }
     var snapshotMode by remember { mutableStateOf(false) }
     var pomodoroOpen by remember { mutableStateOf(false) }
@@ -238,6 +271,16 @@ fun EditorScreen(
     }
     var editingTextBoxId by remember { mutableStateOf<String?>(null) }
     var readOnlyPanMode by remember { mutableStateOf(false) }
+    var handPanBannerVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(readOnlyPanMode) {
+        if (readOnlyPanMode) {
+            handPanBannerVisible = true
+            kotlinx.coroutines.delay(1500)
+            handPanBannerVisible = false
+        } else {
+            handPanBannerVisible = false
+        }
+    }
     var titleHeaderExpanded by remember { mutableStateOf(false) }
     var focusTitleOnText by remember { mutableStateOf(false) }
     var focusBodyOnText by remember { mutableStateOf(false) }
@@ -246,10 +289,31 @@ fun EditorScreen(
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var zoomLocked by remember { mutableStateOf(false) }
+    var zoomHudVisible by remember { mutableStateOf(false) }
+    var zoomHudTick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(zoomHudVisible, zoomHudTick) {
+        if (zoomHudVisible) {
+            kotlinx.coroutines.delay(2200)
+            zoomHudVisible = false
+        }
+    }
+    var pageIndicatorVisible by remember { mutableStateOf(false) }
+    var pageIndicatorTick by remember { mutableLongStateOf(0L) }
+    var editingBookmarkPage by remember { mutableStateOf<Int?>(null) }
+    var tagsDialogOpen by remember { mutableStateOf(false) }
+    var moreSubmenu by remember { mutableStateOf<String?>(null) }
+    var createLockPassDialog by remember { mutableStateOf(false) }
+    var verifyUnlockPassDialog by remember { mutableStateOf(false) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var rootBoxBounds by remember { mutableStateOf(Rect.Zero) }
     var editorAreaBounds by remember { mutableStateOf(Rect.Zero) }
-    var floatBarOffset by remember { mutableStateOf(Offset(24f, 180f)) }
+    val isLandscapeOrient = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    var floatBarOffsetPortrait by remember { mutableStateOf(Offset(24f, 180f)) }
+    var floatBarOffsetLandscape by remember { mutableStateOf(Offset(24f, 120f)) }
+    var floatBarOffset by remember { mutableStateOf(if (isLandscapeOrient) floatBarOffsetLandscape else floatBarOffsetPortrait) }
+    LaunchedEffect(isLandscapeOrient) {
+        floatBarOffset = if (isLandscapeOrient) floatBarOffsetLandscape else floatBarOffsetPortrait
+    }
 
     fun resolveDockFromRootDrop(rootPoint: Offset) {
         val rb = if (rootBoxBounds.width > 0f && rootBoxBounds.height > 0f) rootBoxBounds else return
@@ -490,6 +554,19 @@ fun EditorScreen(
             notePages.clear()
             notePages.addAll((0 until tplCount).toList())
         }
+        if (noteId != null) {
+            val viewPrefs = ctx.getSharedPreferences("dlnotes_note_view_state", android.content.Context.MODE_PRIVATE)
+            val savedZ = viewPrefs.getFloat("zoom_$noteId", 1f).coerceIn(0.6f, 5f)
+            val savedPx = viewPrefs.getFloat("panX_$noteId", 0f)
+            val savedPy = viewPrefs.getFloat("panY_$noteId", 0f)
+            val savedPg = viewPrefs.getInt("page_$noteId", 0).coerceAtLeast(0)
+            zoom = savedZ
+            pan = Offset(savedPx, savedPy)
+            if (savedPg > 0) {
+                currentVisiblePdfPage = savedPg
+                targetPdfSearchPage = savedPg
+            }
+        }
         if (n.strokes.isBlank()) {
             val defaultPen = when (settings.penTipStyle) {
                 "Ponta fina" -> PenType.FOUNTAIN
@@ -516,6 +593,7 @@ fun EditorScreen(
             n.pinned.toString(),
             n.isLocked.toString(),
             n.bookmarkedPages,
+            n.tags,
             notePages.joinToString(",")
         ).joinToString("\u0001")
     }
@@ -555,6 +633,7 @@ fun EditorScreen(
             n.pinned.toString(),
             n.isLocked.toString(),
             n.bookmarkedPages,
+            n.tags,
             notePages.joinToString(",")
         ).joinToString("\u0001")
         return cur != init
@@ -568,7 +647,19 @@ fun EditorScreen(
             attachments = serializeAttachments(attachments)
         )
     }
+    fun persistViewState() {
+        val id = noteId ?: return
+        val pageToSave = if (hasPdf) currentVisiblePdfPage else 0
+        ctx.getSharedPreferences("dlnotes_note_view_state", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putFloat("zoom_$id", zoom)
+            .putFloat("panX_$id", pan.x)
+            .putFloat("panY_$id", pan.y)
+            .putInt("page_$id", pageToSave)
+            .apply()
+    }
     fun saveAndBack() {
+        persistViewState()
         if (hasRealChanges()) vm.save(current())
         onBack()
     }
@@ -587,6 +678,7 @@ fun EditorScreen(
     val paper = runCatching { PaperTemplate.valueOf(n.paper) }.getOrDefault(PaperTemplate.BLANK)
     val builtInPlanner = remember(n.paper) { com.daniellucas.dlnotes.data.BuiltInPdfPlanners.findBySpec(n.paper) }
     val effectivePageAspect = when {
+        paper == PaperTemplate.INFINITE_CANVAS -> 0.40f
         builtInPlanner != null -> if (builtInPlanner.isLandscape) (841.89f / 595.28f) else (595.28f / 841.89f)
         settings.pageLandscape -> (1f / settings.pageSize.aspectRatio)
         else -> settings.pageSize.aspectRatio
@@ -640,11 +732,12 @@ fun EditorScreen(
             fitToText = curConfig.fitToText,
             fitSize = curConfig.fitSize,
             readOnlyPanMode = zoomLocked,
+            handPanMode = readOnlyPanMode,
             colorShortcuts = colorShortcuts,
             recentColors = recentColors,
             favorites = favoritePens, hasSelection = selectedStrokeIndices.isNotEmpty(),
             canUndo = strokes.isNotEmpty(), canRedo = redoStack.isNotEmpty(),
-            onPen = { activePen = it; if (it != PenType.ERASER) penBeforeStylusHold = it; if (it != PenType.LASSO) selectedStrokeIndices = emptySet(); persistPenState() },
+            onPen = { readOnlyPanMode = false; activePen = it; if (it != PenType.ERASER) penBeforeStylusHold = it; if (it != PenType.LASSO) selectedStrokeIndices = emptySet(); persistPenState() },
             onShape = { activeShape = it },
             onShapeFill = { shapeFill = it },
             onLineStyle = { activeLineStyle = it },
@@ -660,6 +753,7 @@ fun EditorScreen(
                 persistPenState()
             },
             onToggleReadOnlyPan = { zoomLocked = !zoomLocked },
+            onToggleHandPan = { readOnlyPanMode = !readOnlyPanMode },
             onColor = { c ->
                 toolConfigs[activePen] = curConfig.copy(color = c)
                 recentColors.remove(c)
@@ -730,7 +824,11 @@ fun EditorScreen(
                 }
             },
             minimized = toolbarMinimized,
-            onToggleMinimize = { toolbarMinimized = !toolbarMinimized }
+            onToggleMinimize = { toolbarMinimized = !toolbarMinimized },
+            stabilizerEnabled = stabilizerEnabled,
+            onToggleStabilizer = { stabilizerEnabled = !stabilizerEnabled },
+            zoomBoxEnabled = zoomBoxEnabled,
+            onToggleZoomBox = { zoomBoxEnabled = !zoomBoxEnabled }
         )
     }
 
@@ -788,12 +886,58 @@ fun EditorScreen(
     }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize().imePadding().onGloballyPositioned { rootBoxBounds = it.boundsInRoot() },
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .onGloballyPositioned { rootBoxBounds = it.boundsInRoot() }
+            .onPreviewKeyEvent { ev ->
+                if (ev.nativeKeyEvent.action != android.view.KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                val ctrl = ev.nativeKeyEvent.isCtrlPressed
+                val shift = ev.nativeKeyEvent.isShiftPressed
+                when {
+                    ctrl && ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_Z && !shift -> {
+                        if (mode == EditorMode.PEN && strokes.isNotEmpty()) {
+                            selectedStrokeIndices = emptySet()
+                            redoStack.add(strokes.removeAt(strokes.lastIndex))
+                            true
+                        } else false
+                    }
+                    (ctrl && ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_Y) ||
+                        (ctrl && shift && ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_Z) -> {
+                        if (mode == EditorMode.PEN && redoStack.isNotEmpty()) {
+                            selectedStrokeIndices = emptySet()
+                            strokes.add(redoStack.removeAt(redoStack.lastIndex))
+                            true
+                        } else false
+                    }
+                    ctrl && ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_F && hasPdf -> {
+                        pdfSearchOpen = !pdfSearchOpen
+                        true
+                    }
+                    ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE -> {
+                        if (pdfSearchOpen) { pdfSearchOpen = false; true }
+                        else if (pdfSidebarOpen) { pdfSidebarOpen = false; true }
+                        else false
+                    }
+                    else -> false
+                }
+            },
         containerColor = if (bg != Color.Unspecified) bg else MaterialTheme.colorScheme.background,
         topBar = {
             if (!fullScreenMode && !presentationMode) {
+            val isTabletTopBar = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+            val backBtnSize = if (isTabletTopBar) 42.dp else 34.dp
+            val backIconSize = if (isTabletTopBar) 22.dp else 20.dp
+            val actionBtnSize = if (isTabletTopBar) 42.dp else 30.dp
+            val actionIconSize = if (isTabletTopBar) 22.dp else 19.dp
             TopAppBar(
-                navigationIcon = { IconButton(::saveAndBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
+                navigationIcon = {
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides backBtnSize) {
+                        TipIconButton("Voltar", ::saveAndBack, modifier = Modifier.size(backBtnSize)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", modifier = Modifier.size(backIconSize))
+                        }
+                    }
+                },
                 title = {
                     val titleStyle = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Row(
@@ -802,7 +946,7 @@ fun EditorScreen(
                             .fillMaxWidth()
                             .clip(MaterialTheme.shapes.small)
                             .clickable { titleHeaderExpanded = !titleHeaderExpanded }
-                            .padding(vertical = 4.dp, horizontal = 4.dp)
+                            .padding(vertical = 4.dp, horizontal = 2.dp)
                     ) {
                         Text(
                             text = n.title.ifBlank { "Sem título" },
@@ -812,6 +956,10 @@ fun EditorScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (hasRealChanges()) {
+                            Spacer(Modifier.width(5.dp))
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                        }
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             if (titleHeaderExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -822,8 +970,9 @@ fun EditorScreen(
                     }
                 },
                 actions = {
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides actionBtnSize) {
                     Box {
-                        IconButton({ insertMenu = true }) { Icon(Icons.Default.AttachFile, "Inserir") }
+                        TipIconButton("Inserir na página", { insertMenu = true }, modifier = Modifier.size(actionBtnSize)) { Icon(Icons.Default.AttachFile, "Inserir", modifier = Modifier.size(actionIconSize)) }
                         DropdownMenu(insertMenu, { insertMenu = false }) {
                             DropdownMenuItem({ Text("Inserir PDF") }, leadingIcon = { Icon(Icons.Default.PictureAsPdf, null) },
                                 onClick = { insertMenu = false; pdfPicker.launch(arrayOf("application/pdf")) })
@@ -927,25 +1076,26 @@ fun EditorScreen(
                     }
                     val firstPdf = attachments.filterIsInstance<NoteAttachment.PdfItem>().firstOrNull()
                     if (firstPdf != null) {
-                        IconButton({
+                        TipIconButton("Pesquisar no PDF", {
                             pdfSearchOpen = !pdfSearchOpen
                             if (!pdfSearchOpen) {
                                 pdfSearchQuery = ""
                                 pdfSearchMatches = emptyList()
                                 targetPdfSearchPage = null
                             }
-                        }) {
-                            Icon(Icons.Default.Search, "Pesquisar no PDF")
+                        }, modifier = Modifier.size(actionBtnSize)) {
+                            Icon(Icons.Default.Search, "Pesquisar no PDF", modifier = Modifier.size(actionIconSize))
                         }
                     }
-                    IconButton({ pdfSidebarOpen = !pdfSidebarOpen }) {
+                    TipIconButton(if (firstPdf != null) "Miniaturas, páginas e sumário" else "Miniaturas e páginas", { pdfSidebarOpen = !pdfSidebarOpen }, modifier = Modifier.size(actionBtnSize)) {
                         Icon(
                             Icons.Default.ViewSidebar,
                             if (firstPdf != null) "Miniaturas, páginas e sumário" else "Miniaturas e páginas",
+                            modifier = Modifier.size(actionIconSize),
                             tint = if (pdfSidebarOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current
                         )
                     }
-                    IconButton({
+                    TipIconButton(if (mode == EditorMode.READ) "Sair do modo leitura" else "Modo leitura", {
                         if (mode == EditorMode.READ) {
                             mode = lastEditMode
                             if (activePen == PenType.LASER) activePen = penBeforeStylusHold
@@ -961,112 +1111,112 @@ fun EditorScreen(
                             keyboard?.hide()
                             focusManager.clearFocus()
                             activePen = PenType.LASER
+                            readLaserActive = true
                             mode = EditorMode.READ
                         }
-                    }) {
+                    }, modifier = Modifier.size(actionBtnSize)) {
                         Icon(
                             Icons.AutoMirrored.Filled.MenuBook,
                             if (mode == EditorMode.READ) "Sair do modo leitura" else "Modo leitura",
+                            modifier = Modifier.size(actionIconSize),
                             tint = if (mode == EditorMode.READ) MaterialTheme.colorScheme.primary else LocalContentColor.current
                         )
                     }
-                    Box {
-                        IconButton({ moreMenu = true }) { Icon(Icons.Default.MoreVert, "Mais opções") }
-                        DropdownMenu(moreMenu, { moreMenu = false }) {
-                            DropdownMenuItem({ Text(if (n.pinned) "Remover dos favoritos" else "Favorita") },
-                                leadingIcon = { Icon(if (n.pinned) Icons.Default.PushPin else Icons.Outlined.PushPin, null) },
-                                onClick = { note = n.copy(pinned = !n.pinned); moreMenu = false })
-                            DropdownMenuItem({ Text(if (n.isLocked) "Desbloquear nota" else "Bloquear nota") },
-                                leadingIcon = { Icon(if (n.isLocked) Icons.Default.LockOpen else Icons.Default.Lock, null) },
-                                onClick = { note = n.copy(isLocked = !n.isLocked); moreMenu = false })
-                            DropdownMenuItem({ Text("Modelos de página") }, leadingIcon = { Icon(Icons.Default.GridOn, null) },
-                                onClick = { moreMenu = false; paperMenu = true })
-                            DropdownMenuItem({ Text("Capa da nota") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, null) },
-                                onClick = { moreMenu = false; coverDialog = true })
-                            if (hasPdf) {
+                    if (mode == EditorMode.READ) {
+                        val laserColorInt = (toolConfigs[PenType.LASER]?.color ?: 0xFFEF4444.toInt())
+                        val laserWidth = (toolConfigs[PenType.LASER]?.width ?: 10f)
+                        Box {
+                            TipIconButton("Laser (toque para configurar)", {
+                                readLaserMenu = true
+                            }, modifier = Modifier.size(actionBtnSize)) {
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(if (readLaserActive) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                                        .padding(4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    PenIllustration(PenType.LASER, Color(laserColorInt))
+                                }
+                            }
+                            DropdownMenu(readLaserMenu, { readLaserMenu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text(if (pdfScrollHorizontal) "Passar páginas: Vertical" else "Passar páginas: Horizontal (livro)") },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, null) },
+                                    text = { Text(if (readLaserActive) "Desativar Laser (rolar com 1 dedo)" else "Ativar Laser") },
+                                    leadingIcon = { Icon(if (readLaserActive) Icons.Default.VisibilityOff else Icons.Default.Visibility, null) },
                                     onClick = {
-                                        moreMenu = false
-                                        val next = !pdfScrollHorizontal
-                                        pdfScrollHorizontal = next
-                                        val idxPdf = attachments.indexOfFirst { it is NoteAttachment.PdfItem }
-                                        if (idxPdf >= 0) {
-                                            val curPdf = attachments[idxPdf] as NoteAttachment.PdfItem
-                                            attachments[idxPdf] = curPdf.copy(scrollHorizontal = next)
-                                        }
+                                        readLaserActive = !readLaserActive
+                                        if (readLaserActive) activePen = PenType.LASER
+                                        readLaserMenu = false
                                     }
                                 )
+                                HorizontalDivider()
                                 DropdownMenuItem(
-                                    text = { Text(if (twoPageSpread) "Página única" else "2 páginas lado a lado") },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, null) },
-                                    onClick = {
-                                        moreMenu = false
-                                        val next = !twoPageSpread
-                                        twoPageSpread = next
-                                        val idxPdf = attachments.indexOfFirst { it is NoteAttachment.PdfItem }
-                                        if (idxPdf >= 0) {
-                                            val curPdf = attachments[idxPdf] as NoteAttachment.PdfItem
-                                            attachments[idxPdf] = curPdf.copy(twoPageSpread = next)
+                                    text = {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Cor:", style = MaterialTheme.typography.labelMedium)
+                                            listOf(0xFFEF4444.toInt(), 0xFFF97316.toInt(), 0xFF10B981.toInt(), 0xFF3B82F6.toInt(), 0xFFA855F7.toInt()).forEach { cInt ->
+                                                Box(
+                                                    Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(cInt))
+                                                        .border(if (laserColorInt == cInt) 2.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                                        .clickable {
+                                                            val cur = toolConfigs[PenType.LASER] ?: PenToolConfig(cInt, laserWidth, 1f)
+                                                            toolConfigs[PenType.LASER] = cur.copy(color = cInt)
+                                                            activePen = PenType.LASER
+                                                            readLaserActive = true
+                                                            persistPenState()
+                                                        }
+                                                )
+                                            }
                                         }
-                                    }
+                                    },
+                                    onClick = {}
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Filtro PDF: ${pdfColorFilterLabel(pdfColorFilterMode)}") },
-                                    leadingIcon = { Icon(Icons.Default.Visibility, null) },
-                                    onClick = {
-                                        moreMenu = false
-                                        val next = (pdfColorFilterMode + 1) % 4
-                                        pdfColorFilterMode = next
-                                        val idxPdf = attachments.indexOfFirst { it is NoteAttachment.PdfItem }
-                                        if (idxPdf >= 0) {
-                                            val curPdf = attachments[idxPdf] as NoteAttachment.PdfItem
-                                            attachments[idxPdf] = curPdf.copy(colorFilterMode = next)
+                                    text = {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Espessura:", style = MaterialTheme.typography.labelMedium)
+                                            listOf("Fina" to 6f, "Média" to 10f, "Grossa" to 16f).forEach { (lbl, wVal) ->
+                                                FilterChip(
+                                                    selected = kotlin.math.abs(laserWidth - wVal) < 2f,
+                                                    onClick = {
+                                                        val cur = toolConfigs[PenType.LASER] ?: PenToolConfig(laserColorInt, wVal, 1f)
+                                                        toolConfigs[PenType.LASER] = cur.copy(width = wVal)
+                                                        activePen = PenType.LASER
+                                                        readLaserActive = true
+                                                        persistPenState()
+                                                    },
+                                                    label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                                                )
+                                            }
                                         }
-                                    }
+                                    },
+                                    onClick = {}
                                 )
                             }
+                        }
+                    }
+                    Box {
+                        TipIconButton("Exportar e compartilhar", { exportMenu = true }, modifier = Modifier.size(actionBtnSize)) {
+                            Icon(Icons.Default.IosShare, "Exportar e compartilhar", modifier = Modifier.size(actionIconSize))
+                        }
+                        DropdownMenu(exportMenu, { exportMenu = false }) {
                             DropdownMenuItem(
-                                text = { Text(if (splitSecondNoteId != null) "Fechar tela dividida" else "Tela dividida (2ª nota)") },
-                                leadingIcon = { Icon(Icons.Default.ViewColumn, null) },
+                                { Text("Exportar como PDF") },
+                                leadingIcon = { Icon(Icons.Default.PictureAsPdf, null) },
                                 onClick = {
-                                    moreMenu = false
-                                    if (splitSecondNoteId != null) splitSecondNoteId = null else splitNotePickerOpen = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (pomodoroOpen) "Ocultar Pomodoro" else "Cronômetro Pomodoro") },
-                                leadingIcon = { Icon(Icons.Default.Timer, null) },
-                                onClick = { moreMenu = false; pomodoroOpen = !pomodoroOpen }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Modo Apresentação (Laser)") },
-                                leadingIcon = { Icon(Icons.Default.Slideshow, null) },
-                                onClick = {
-                                    moreMenu = false
-                                    presentationMode = true
-                                    mode = EditorMode.PEN
-                                    activePen = PenType.LASER
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (fullScreenMode) "Sair da tela cheia" else "Tela cheia") },
-                                leadingIcon = { Icon(if (fullScreenMode) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, null) },
-                                onClick = { moreMenu = false; fullScreenMode = !fullScreenMode }
-                            )
-                            DropdownMenuItem({ Text("Mover para pasta") }, leadingIcon = { Icon(Icons.Default.Folder, null) },
-                                onClick = { moreMenu = false; folderMenu = true })
-                            HorizontalDivider()
-                            DropdownMenuItem({ Text("Exportar como PDF") }, leadingIcon = { Icon(Icons.Default.FileUpload, null) },
-                                onClick = {
-                                    moreMenu = false
+                                    exportMenu = false
                                     if (hasPdf) pdfExportRangeDialog = true
                                     else scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
-                                })
-                            DropdownMenuItem({ Text("Compartilhar Pacote (.dlnote)") }, leadingIcon = { Icon(Icons.Default.Share, null) },
+                                }
+                            )
+                            DropdownMenuItem(
+                                { Text("Compartilhar Pacote (.dlnote)") },
+                                leadingIcon = { Icon(Icons.Default.FolderZip, null) },
                                 onClick = {
-                                    moreMenu = false
+                                    exportMenu = false
                                     scope.launch {
                                         val curNote = n.copy(
                                             content = rich.toHtml(),
@@ -1084,40 +1234,293 @@ fun EditorScreen(
                                             "Compartilhar Caderno Completo"
                                         ))
                                     }
-                                })
-                            DropdownMenuItem({ Text("Exportar Markdown (.md)") }, leadingIcon = { Icon(Icons.Default.Description, null) },
-                                onClick = {
-                                    moreMenu = false
-                                    scope.launch { exportAndShareMarkdown(ctx, n.title, htmlToPlain(rich.toHtml()), attachments) }
-                                })
-                            DropdownMenuItem({ Text("Exportar Imagem (PNG)") }, leadingIcon = { Icon(Icons.Default.Image, null) },
-                                onClick = {
-                                    moreMenu = false
-                                    scope.launch { exportAndSharePng(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
-                                })
-                            DropdownMenuItem({ Text("Compartilhar / Imprimir") }, leadingIcon = { Icon(Icons.Default.Print, null) },
-                                onClick = { moreMenu = false; shareDialog = true })
-                            if (noteId != null) {
-                                val linkedMaps = allNotes.filter {
-                                    it.docType == "MINDMAP" && it.deletedAt == null && it.mindMapData.contains(noteId)
                                 }
-                                if (linkedMaps.isNotEmpty()) {
-                                    HorizontalDivider()
-                                    linkedMaps.take(3).forEach { m ->
+                            )
+                            DropdownMenuItem(
+                                { Text("Exportar Markdown (.md)") },
+                                leadingIcon = { Icon(Icons.Default.Description, null) },
+                                onClick = {
+                                    exportMenu = false
+                                    scope.launch { exportAndShareMarkdown(ctx, n.title, htmlToPlain(rich.toHtml()), attachments) }
+                                }
+                            )
+                            DropdownMenuItem(
+                                { Text("Exportar Imagem (PNG)") },
+                                leadingIcon = { Icon(Icons.Default.Image, null) },
+                                onClick = {
+                                    exportMenu = false
+                                    scope.launch { exportAndSharePng(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
+                                }
+                            )
+                            DropdownMenuItem(
+                                { Text("Imprimir") },
+                                leadingIcon = { Icon(Icons.Default.Print, null) },
+                                onClick = {
+                                    exportMenu = false
+                                    scope.launch { printNoteAsPdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
+                                }
+                            )
+                        }
+                    }
+                    Box {
+                        TipIconButton("Mais opções", { moreSubmenu = null; moreMenu = true }, modifier = Modifier.size(actionBtnSize)) { Icon(Icons.Default.MoreVert, "Mais opções", modifier = Modifier.size(actionIconSize)) }
+                        DropdownMenu(moreMenu, { moreMenu = false; moreSubmenu = null }) {
+                            val linkedMaps = if (noteId != null) allNotes.filter {
+                                it.docType == "MINDMAP" && it.deletedAt == null && it.mindMapData.contains(noteId)
+                            } else emptyList()
+                            when (moreSubmenu) {
+                                null -> {
+                                    DropdownMenuItem(
+                                        text = { Text("Página e Visualização") },
+                                        leadingIcon = { Icon(Icons.Default.GridOn, null) },
+                                        trailingIcon = { Icon(Icons.Default.ChevronRight, null) },
+                                        onClick = { moreSubmenu = "page" }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Estudo e Revisão") },
+                                        leadingIcon = { Icon(Icons.Default.Style, null) },
+                                        trailingIcon = { Icon(Icons.Default.ChevronRight, null) },
+                                        onClick = { moreSubmenu = "study" }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Apresentação e Multitarefa") },
+                                        leadingIcon = { Icon(Icons.Default.ViewColumn, null) },
+                                        trailingIcon = { Icon(Icons.Default.ChevronRight, null) },
+                                        onClick = { moreSubmenu = "present" }
+                                    )
+                                    if (linkedMaps.isNotEmpty()) {
                                         DropdownMenuItem(
-                                            text = { Text("Mapa vinculado: ${m.title.ifBlank { "Mapa Mental" }}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            text = { Text("Mapas vinculados (${linkedMaps.size})") },
                                             leadingIcon = { Icon(Icons.Default.AccountTree, null) },
-                                            onClick = { moreMenu = false; onOpenMindMap(m.id) },
+                                            trailingIcon = { Icon(Icons.Default.ChevronRight, null) },
+                                            onClick = { moreSubmenu = "maps" }
+                                        )
+                                    }
+                                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TipIconButton(
+                                            if (fullScreenMode) "Sair da tela cheia" else "Tela cheia",
+                                            { moreMenu = false; moreSubmenu = null; fullScreenMode = !fullScreenMode }
+                                        ) {
+                                            Icon(
+                                                if (fullScreenMode) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                                if (fullScreenMode) "Sair da tela cheia" else "Tela cheia"
+                                            )
+                                        }
+                                        TipIconButton(
+                                            "Mover para pasta",
+                                            { moreMenu = false; moreSubmenu = null; folderMenu = true }
+                                        ) {
+                                            Icon(Icons.Default.DriveFileMove, "Mover para pasta")
+                                        }
+                                        TipIconButton(
+                                            if (n.isLocked) "Desbloquear nota" else "Bloquear nota",
+                                            {
+                                                moreMenu = false; moreSubmenu = null
+                                                if (n.isLocked) {
+                                                    if (hasNoteLockPassword(ctx)) verifyUnlockPassDialog = true
+                                                    else note = n.copy(isLocked = false)
+                                                } else {
+                                                    if (hasNoteLockPassword(ctx)) note = n.copy(isLocked = true)
+                                                    else createLockPassDialog = true
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                if (n.isLocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                                                if (n.isLocked) "Desbloquear nota" else "Bloquear nota",
+                                                tint = if (n.isLocked) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                                            )
+                                        }
+                                        if (noteId != null) {
+                                            TipIconButton(
+                                                "Mover para a lixeira",
+                                                { moreMenu = false; moreSubmenu = null; vm.moveToTrash(n); onBack() }
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Delete,
+                                                    "Mover para a lixeira",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                "page" -> {
+                                    DropdownMenuItem(
+                                        text = { Text("Voltar", fontWeight = FontWeight.SemiBold) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) },
+                                        onClick = { moreSubmenu = null }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem({ Text("Modelos de página") }, leadingIcon = { Icon(Icons.Default.GridOn, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; paperMenu = true })
+                                    DropdownMenuItem({ Text("Capa da nota") }, leadingIcon = { Icon(Icons.Default.PhotoLibrary, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; coverDialog = true })
+                                    if (hasPdf) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (pdfScrollHorizontal) "Passar páginas: Vertical" else "Passar páginas: Horizontal (livro)") },
+                                            leadingIcon = { Icon(Icons.Default.SwapHoriz, null) },
+                                            onClick = {
+                                                moreMenu = false; moreSubmenu = null
+                                                val next = !pdfScrollHorizontal
+                                                pdfScrollHorizontal = next
+                                                val idxPdf = attachments.indexOfFirst { it is NoteAttachment.PdfItem }
+                                                if (idxPdf >= 0) {
+                                                    val curPdf = attachments[idxPdf] as NoteAttachment.PdfItem
+                                                    attachments[idxPdf] = curPdf.copy(scrollHorizontal = next)
+                                                }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (twoPageSpread) "Página única" else "2 páginas lado a lado") },
+                                            leadingIcon = { Icon(Icons.Default.AutoStories, null) },
+                                            onClick = {
+                                                moreMenu = false; moreSubmenu = null
+                                                val next = !twoPageSpread
+                                                twoPageSpread = next
+                                                val idxPdf = attachments.indexOfFirst { it is NoteAttachment.PdfItem }
+                                                if (idxPdf >= 0) {
+                                                    val curPdf = attachments[idxPdf] as NoteAttachment.PdfItem
+                                                    attachments[idxPdf] = curPdf.copy(twoPageSpread = next)
+                                                }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Filtro PDF: ${pdfColorFilterLabel(pdfColorFilterMode)}") },
+                                            leadingIcon = { Icon(Icons.Default.InvertColors, null) },
+                                            onClick = {
+                                                moreMenu = false; moreSubmenu = null
+                                                val next = (pdfColorFilterMode + 1) % 4
+                                                pdfColorFilterMode = next
+                                                val idxPdf = attachments.indexOfFirst { it is NoteAttachment.PdfItem }
+                                                if (idxPdf >= 0) {
+                                                    val curPdf = attachments[idxPdf] as NoteAttachment.PdfItem
+                                                    attachments[idxPdf] = curPdf.copy(colorFilterMode = next)
+                                                }
+                                            }
                                         )
                                     }
                                 }
-                                HorizontalDivider()
-                                DropdownMenuItem({ Text("Mover para a lixeira") }, leadingIcon = { Icon(Icons.Default.Delete, null) },
-                                    onClick = { moreMenu = false; vm.moveToTrash(n); onBack() })
+                                "study" -> {
+                                    DropdownMenuItem(
+                                        text = { Text("Voltar", fontWeight = FontWeight.SemiBold) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) },
+                                        onClick = { moreSubmenu = null }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Revisão Ativa (Flashcards)") },
+                                        leadingIcon = { Icon(Icons.Default.Style, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; flashcardsDialog = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Buscar na escrita à mão (OCR)") },
+                                        leadingIcon = { Icon(Icons.Default.TextFields, null) },
+                                        onClick = {
+                                            moreMenu = false; moreSubmenu = null
+                                            handwritingSearchOpen = true
+                                            handwritingScanning = true
+                                            scope.launch {
+                                                val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                                                    if (strokes.isEmpty()) null
+                                                    else {
+                                                        val b = android.graphics.Bitmap.createBitmap(1080, 1528, android.graphics.Bitmap.Config.ARGB_8888)
+                                                        val c = android.graphics.Canvas(b)
+                                                        c.drawColor(android.graphics.Color.WHITE)
+                                                        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                                            color = android.graphics.Color.BLACK
+                                                            strokeWidth = 6f
+                                                            style = android.graphics.Paint.Style.STROKE
+                                                        }
+                                                        strokes.forEach { st ->
+                                                            for (i in 1 until st.points.size) {
+                                                                val a = st.points[i - 1]; val pt = st.points[i]
+                                                                if (a.y in 0f..1528f && pt.y in 0f..1528f) c.drawLine(a.x, a.y, pt.x, pt.y, p)
+                                                            }
+                                                        }
+                                                        b
+                                                    }
+                                                }
+                                                if (bmp == null) {
+                                                    handwritingText = ""
+                                                    handwritingScanning = false
+                                                } else {
+                                                    val img = com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0)
+                                                    com.google.mlkit.vision.text.TextRecognition.getClient(
+                                                        com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+                                                    ).process(img)
+                                                        .addOnSuccessListener { res ->
+                                                            handwritingText = res.text
+                                                            handwritingScanning = false
+                                                        }
+                                                        .addOnFailureListener {
+                                                            handwritingText = ""
+                                                            handwritingScanning = false
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (pomodoroOpen) "Ocultar Pomodoro" else "Cronômetro Pomodoro") },
+                                        leadingIcon = { Icon(Icons.Default.Timer, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; pomodoroOpen = !pomodoroOpen }
+                                    )
+                                }
+                                "present" -> {
+                                    DropdownMenuItem(
+                                        text = { Text("Voltar", fontWeight = FontWeight.SemiBold) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) },
+                                        onClick = { moreSubmenu = null }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(if (splitSecondNoteId != null) "Fechar tela dividida" else "Tela dividida (2ª nota)") },
+                                        leadingIcon = { Icon(Icons.Default.ViewColumn, null) },
+                                        onClick = {
+                                            moreMenu = false; moreSubmenu = null
+                                            if (splitSecondNoteId != null) splitSecondNoteId = null else splitNotePickerOpen = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Modo Apresentação (Laser)") },
+                                        leadingIcon = { Icon(Icons.Default.Slideshow, null) },
+                                        onClick = {
+                                            moreMenu = false; moreSubmenu = null
+                                            presentationMode = true
+                                            mode = EditorMode.PEN
+                                            activePen = PenType.LASER
+                                        }
+                                    )
+                                }
+                                "maps" -> {
+                                    DropdownMenuItem(
+                                        text = { Text("Voltar", fontWeight = FontWeight.SemiBold) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) },
+                                        onClick = { moreSubmenu = null }
+                                    )
+                                    HorizontalDivider()
+                                    linkedMaps.take(5).forEach { m ->
+                                        DropdownMenuItem(
+                                            text = { Text(m.title.ifBlank { "Mapa Mental" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            leadingIcon = { Icon(Icons.Default.AccountTree, null) },
+                                            onClick = { moreMenu = false; moreSubmenu = null; onOpenMindMap(m.id) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
+                    }
                 },
+                expandedHeight = 46.dp,
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
             }
@@ -1130,6 +1533,24 @@ fun EditorScreen(
     ) { pad ->
         CompositionLocalProvider(LocalUriHandler provides uriHandler) {
             val listState = rememberLazyListState()
+            LaunchedEffect(listState.isScrollInProgress) {
+                if (listState.isScrollInProgress) {
+                    zoomHudVisible = true
+                    zoomHudTick = System.currentTimeMillis()
+                }
+            }
+            LaunchedEffect(listState.isScrollInProgress, listState.firstVisibleItemIndex) {
+                if (listState.isScrollInProgress) {
+                    pageIndicatorVisible = true
+                    pageIndicatorTick = System.currentTimeMillis()
+                }
+            }
+            LaunchedEffect(pageIndicatorVisible, pageIndicatorTick, listState.isScrollInProgress) {
+                if (pageIndicatorVisible && !listState.isScrollInProgress) {
+                    kotlinx.coroutines.delay(2200)
+                    pageIndicatorVisible = false
+                }
+            }
             val activePageIndex by remember {
                 derivedStateOf {
                     val info = listState.layoutInfo
@@ -1241,6 +1662,8 @@ fun EditorScreen(
                             val event = awaitPointerEvent()
                             val pressed = event.changes.count { it.pressed }
                             if (pressed >= 2) {
+                                zoomHudVisible = true
+                                zoomHudTick = System.currentTimeMillis()
                                 val pd = event.calculatePan()
                                 if (!zoomLocked) {
                                     val zf = event.calculateZoom()
@@ -1265,6 +1688,12 @@ fun EditorScreen(
                 }
             Column(Modifier.padding(pad).fillMaxSize()) {
                 if (pdfSearchOpen && hasPdf && !fullScreenMode) {
+                    BackHandler(enabled = pdfSearchOpen) {
+                        pdfSearchOpen = false
+                        pdfSearchQuery = ""
+                        pdfSearchMatches = emptyList()
+                        targetPdfSearchPage = null
+                    }
                     val pdfSearchFocus = remember { FocusRequester() }
                     LaunchedEffect(pdfSearchOpen) {
                         if (pdfSearchOpen) {
@@ -1308,7 +1737,7 @@ fun EditorScreen(
                                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                 } else {
                                     Text(
-                                        if (pdfSearchMatches.isEmpty()) "0" else "${pdfSearchIndex + 1}/${pdfSearchMatches.size}",
+                                        if (pdfSearchMatches.isEmpty()) "0 resultados" else "Resultado ${pdfSearchIndex + 1} de ${pdfSearchMatches.size}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1434,6 +1863,16 @@ fun EditorScreen(
                                         tint = if (n.pinned) Color(0xFFFACC15) else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
+                                }
+                                TextButton(
+                                    onClick = { tagsDialogOpen = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Icon(Icons.Default.Label, null, Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    val tagCount = n.tags.split(' ', ',').count { it.trim().startsWith("#") }
+                                    Text(if (tagCount > 0) "Tags ($tagCount)" else "Tags", style = MaterialTheme.typography.labelSmall)
                                 }
                                 Text(" | ", color = MaterialTheme.colorScheme.outlineVariant, style = MaterialTheme.typography.labelMedium)
                                 Row(
@@ -1607,13 +2046,24 @@ fun EditorScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    IconButton(
-                                        onClick = { addBlankOrNextNotePage() },
+                                    TipIconButton(
+                                        "Nova página abaixo",
+                                        onClick = {
+                                            val insertAt = (activePageIndex + 1).coerceIn(0, notePages.size)
+                                            val tpl = notePages.getOrElse(activePageIndex) { 0 }
+                                            notePages.add(insertAt, tpl)
+                                            syncPageOrderAttachment()
+                                            scope.launch {
+                                                kotlinx.coroutines.delay(60L)
+                                                runCatching { listState.animateScrollToItem(insertAt) }
+                                            }
+                                        },
                                         modifier = Modifier.size(30.dp)
                                     ) {
                                         Icon(Icons.Default.NoteAdd, "Nova página", Modifier.size(18.dp))
                                     }
-                                    IconButton(
+                                    TipIconButton(
+                                        "Modelos de página",
                                         onClick = { paperMenu = true },
                                         modifier = Modifier.size(30.dp)
                                     ) {
@@ -1637,7 +2087,7 @@ fun EditorScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     lazyItemsIndexed(notePages, key = { idx, tplPg -> "note_thumb_${idx}_${tplPg}" }) { pIdx, tplPageIdx ->
-                                        val isCurrent = listState.firstVisibleItemIndex == pIdx
+                                        val isCurrent = activePageIndex == pIdx
                                         val isBm = pIdx in bmNoteSet
                                         val isDragging = draggingNoteThumbIdx == pIdx
                                         val isDropTarget = targetNoteDropIdx == pIdx && draggingNoteThumbIdx != null && targetNoteDropIdx != draggingNoteThumbIdx
@@ -2144,9 +2594,8 @@ fun EditorScreen(
                                 }
                             } else {
                                 // Lista consolidada de Marcações, Notas adesivas, Adesivos e Links do PDF
-                                val bmPages = remember(n.bookmarkedPages) {
-                                    n.bookmarkedPages.split(',').mapNotNull { it.trim().toIntOrNull() }.sorted()
-                                }
+                                val bmMap = remember(n.bookmarkedPages) { parseNamedBookmarks(n.bookmarkedPages) }
+                                val bmPages = remember(bmMap) { bmMap.keys.sorted() }
                                 val tbItems = attachments.filterIsInstance<NoteAttachment.TextBoxItem>()
                                 val stItems = attachments.filterIsInstance<NoteAttachment.StickerItem>()
                                 val lkItems = attachments.filterIsInstance<NoteAttachment.LinkItem>()
@@ -2165,8 +2614,9 @@ fun EditorScreen(
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         if (bmPages.isNotEmpty()) {
-                                            item { Text("Páginas favoritadas", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+                                            item { Text("Marcadores de página", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
                                             lazyItemsIndexed(bmPages) { _, pIdx ->
+                                                val bmName = bmMap[pIdx].orEmpty()
                                                 Surface(
                                                     shape = MaterialTheme.shapes.small,
                                                     tonalElevation = 1.dp,
@@ -2174,7 +2624,19 @@ fun EditorScreen(
                                                 ) {
                                                     Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                         Icon(Icons.Default.Bookmark, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                                                        Text("Página ${pIdx + 1}", style = MaterialTheme.typography.bodySmall)
+                                                        Text(
+                                                            if (bmName.isNotBlank()) "Pág. ${pIdx + 1} • $bmName" else "Página ${pIdx + 1}",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        IconButton(
+                                                            onClick = { editingBookmarkPage = pIdx },
+                                                            modifier = Modifier.size(22.dp)
+                                                        ) {
+                                                            Icon(Icons.Default.Edit, "Nomear marcador", Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2977,7 +3439,7 @@ fun EditorScreen(
                 // Camada de desenho S Pen fora do graphicsLayer para alinhamento 1:1 com a ponta da S Pen em qualquer zoom
                 InkCanvas(
                     strokes = strokes,
-                    enabled = mode == EditorMode.PEN || (mode == EditorMode.READ && activePen == PenType.LASER),
+                    enabled = (mode == EditorMode.PEN && !readOnlyPanMode) || (mode == EditorMode.READ && readLaserActive && activePen == PenType.LASER),
                     penOnly = effectivePenOnly,
                     pen = activePen, shape = activeShape, shapeFill = shapeFill, lineStyle = activeLineStyle, straightHighlighter = straightHighlighter,
                     color = penColor, width = penWidth, alpha = penAlpha,
@@ -2994,6 +3456,10 @@ fun EditorScreen(
                         if (recorder != null && recordingStartMs > 0L) System.currentTimeMillis() - recordingStartMs else -1L
                     },
                     scribbleToErase = settings.scribbleToErase,
+                    stabilizerEnabled = stabilizerEnabled,
+                    onTapAudioStroke = if (attachments.any { it is NoteAttachment.AudioItem }) {
+                        { ms -> AudioBookmarkBus.seekRequestMs.value = ms }
+                    } else null,
                     onEraseInBounds = { minX, minY, maxX, maxY ->
                         val r = Rect(minX, minY, maxX, maxY)
                         val kept = strokes.filterNot { s -> s.points.any { p -> r.contains(Offset(p.x, p.y)) } }
@@ -3021,8 +3487,8 @@ fun EditorScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
-                // HUD de zoom estilo Samsung Notes: minimapa + barra (- | % | + | cadeado)
-                if (zoom > 1.02f || zoom < 0.98f || zoomLocked) {
+                // HUD de zoom estilo Samsung Notes: oculto por padrão; aparece só ao usar pinça de 2 dedos
+                if (zoomHudVisible) {
                     Column(
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -3053,22 +3519,22 @@ fun EditorScreen(
                             tonalElevation = 6.dp
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
-                                IconButton({ setZoomAtCenter(((zoom * 10f).roundToInt() - 1) / 10f) }, Modifier.size(30.dp), enabled = !zoomLocked && zoom > 0.61f) {
+                                IconButton({ setZoomAtCenter(((zoom * 10f).roundToInt() - 1) / 10f); zoomHudTick = System.currentTimeMillis() }, Modifier.size(30.dp), enabled = !zoomLocked && zoom > 0.61f) {
                                     Icon(Icons.Default.Remove, "Diminuir zoom", Modifier.size(18.dp))
                                 }
                                 Text(
                                     "${(zoom * 100).roundToInt()}%",
                                     style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.clickable(enabled = !zoomLocked) { zoom = 1f; pan = Offset.Zero }.padding(horizontal = 4.dp)
+                                    modifier = Modifier.clickable(enabled = !zoomLocked) { zoom = 1f; pan = Offset.Zero; zoomHudTick = System.currentTimeMillis() }.padding(horizontal = 4.dp)
                                 )
-                                IconButton({ setZoomAtCenter(((zoom * 10f).roundToInt() + 1) / 10f) }, Modifier.size(30.dp), enabled = !zoomLocked && zoom < 4.99f) {
+                                IconButton({ setZoomAtCenter(((zoom * 10f).roundToInt() + 1) / 10f); zoomHudTick = System.currentTimeMillis() }, Modifier.size(30.dp), enabled = !zoomLocked && zoom < 4.99f) {
                                     Icon(Icons.Default.Add, "Aumentar zoom", Modifier.size(18.dp))
                                 }
                                 Text(" | ", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                IconButton({ zoom = 1f; pan = Offset.Zero }, Modifier.size(30.dp), enabled = !zoomLocked) {
+                                IconButton({ zoom = 1f; pan = Offset.Zero; zoomHudTick = System.currentTimeMillis() }, Modifier.size(30.dp), enabled = !zoomLocked) {
                                     Icon(Icons.Default.ZoomOutMap, "Ajustar à tela", Modifier.size(18.dp))
                                 }
-                                IconButton({ zoomLocked = !zoomLocked }, Modifier.size(30.dp)) {
+                                IconButton({ zoomLocked = !zoomLocked; zoomHudTick = System.currentTimeMillis() }, Modifier.size(30.dp)) {
                                     Icon(
                                         if (zoomLocked) Icons.Default.Lock else Icons.Default.LockOpen,
                                         if (zoomLocked) "Destravar zoom" else "Travar zoom",
@@ -3367,7 +3833,14 @@ fun EditorScreen(
                         }
                     }
                 }
-                if (!presentationMode && !fullScreenMode && realTotalNotePages > 1) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = pageIndicatorVisible && !presentationMode && !fullScreenMode && realTotalNotePages > 1,
+                    enter = androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 12.dp, bottom = 12.dp)
+                ) {
                     val indicatorCurPage = ((if (hasPdf) (targetPdfSearchPage ?: activePageIndex) else activePageIndex) + 1).coerceIn(1, realTotalNotePages)
                     Surface(
                         shape = CircleShape,
@@ -3375,8 +3848,6 @@ fun EditorScreen(
                         tonalElevation = 4.dp,
                         shadowElevation = 3.dp,
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 12.dp, bottom = 12.dp)
                             .clip(CircleShape)
                             .clickable { jumpToPageDialog = true }
                     ) {
@@ -3385,11 +3856,46 @@ fun EditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            val readPct = ((indicatorCurPage * 100f) / realTotalNotePages.coerceAtLeast(1)).roundToInt().coerceIn(0, 100)
                             Icon(Icons.Default.ViewSidebar, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 "Pág. $indicatorCurPage / $realTotalNotePages",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "• $readPct%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = handPanBannerVisible && !presentationMode,
+                    enter = androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.90f),
+                        tonalElevation = 4.dp,
+                        shadowElevation = 4.dp
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.PanTool, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.inverseOnSurface)
+                            Text(
+                                "Modo Mão: 1 dedo rola",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
@@ -3429,6 +3935,170 @@ fun EditorScreen(
                         },
                         onDismiss = { pdfExportRangeDialog = false }
                     )
+                }
+                if (flashcardsDialog) {
+                    val cards = buildList {
+                        attachments.filterIsInstance<NoteAttachment.TextBoxItem>().forEach { tb ->
+                            if (tb.text.isNotBlank()) {
+                                add(FlashcardItem(tb.pageIndex, tb.title.ifBlank { "Nota na página ${tb.pageIndex + 1}" }, tb.text))
+                            }
+                        }
+                        attachments.filterIsInstance<NoteAttachment.StudyTapeItem>().forEach { st ->
+                            add(FlashcardItem(st.pageIndex, "Fita de estudo (${if (st.revealed) "Revelada" else "Oculta"})", "Toque na página ${st.pageIndex + 1} para conferir o trecho coberto."))
+                        }
+                    }
+                    FlashcardsReviewDialog(
+                        cards = cards,
+                        onJumpToPage = { pIdx ->
+                            flashcardsDialog = false
+                            if (hasPdf) targetPdfSearchPage = pIdx
+                            else scope.launch { runCatching { listState.animateScrollToItem(pIdx) } }
+                        },
+                        onDismiss = { flashcardsDialog = false }
+                    )
+                }
+                if (createLockPassDialog) {
+                    CreateNotePasswordDialog(
+                        onCreated = {
+                            note = n.copy(isLocked = true)
+                            createLockPassDialog = false
+                        },
+                        onDismiss = { createLockPassDialog = false }
+                    )
+                }
+                if (verifyUnlockPassDialog) {
+                    VerifyNotePasswordDialog(
+                        title = "Desbloquear nota",
+                        confirmLabel = "Desbloquear",
+                        onVerified = {
+                            note = n.copy(isLocked = false)
+                            verifyUnlockPassDialog = false
+                        },
+                        onDismiss = { verifyUnlockPassDialog = false }
+                    )
+                }
+                editingBookmarkPage?.let { pIdx ->
+                    val bmMap = parseNamedBookmarks(n.bookmarkedPages).toMutableMap()
+                    var bmLabel by remember(pIdx) { mutableStateOf(bmMap[pIdx] ?: "") }
+                    AlertDialog(
+                        onDismissRequest = { editingBookmarkPage = null },
+                        title = { Text("Nomear marcador (Pág. ${pIdx + 1})") },
+                        text = {
+                            OutlinedTextField(
+                                value = bmLabel,
+                                onValueChange = { bmLabel = it },
+                                label = { Text("Ex.: Art. 37 CF, Prazos...") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                bmMap[pIdx] = bmLabel.trim()
+                                note = n.copy(bookmarkedPages = serializeNamedBookmarks(bmMap))
+                                editingBookmarkPage = null
+                            }) { Text("Salvar") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { editingBookmarkPage = null }) { Text("Cancelar") }
+                        }
+                    )
+                }
+                if (tagsDialogOpen) {
+                    val curTags = remember(n.tags) {
+                        n.tags.split(' ', ',').map { it.trim() }.filter { it.startsWith("#") && it.length > 1 }.toMutableStateList()
+                    }
+                    var newTag by remember { mutableStateOf("") }
+                    val presets = listOf("#Revisar", "#Prova", "#Importante", "#Resumo", "#Dúvida")
+                    AlertDialog(
+                        onDismissRequest = { tagsDialogOpen = false },
+                        title = { Text("Etiquetas (Tags)") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = newTag,
+                                        onValueChange = { newTag = it },
+                                        label = { Text("Nova tag (ex: #Direito)") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    FilledTonalButton(onClick = {
+                                        val clean = newTag.trim().replace(" ", "_")
+                                        if (clean.isNotBlank()) {
+                                            val formatted = if (clean.startsWith("#")) clean else "#$clean"
+                                            if (formatted !in curTags) curTags.add(formatted)
+                                            newTag = ""
+                                        }
+                                    }) { Text("+") }
+                                }
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    presets.forEach { pt ->
+                                        val sel = pt in curTags
+                                        FilterChip(
+                                            selected = sel,
+                                            onClick = { if (sel) curTags.remove(pt) else curTags.add(pt) },
+                                            label = { Text(pt, style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                                if (curTags.isNotEmpty()) {
+                                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        curTags.forEach { tg ->
+                                            InputChip(
+                                                selected = true,
+                                                onClick = { curTags.remove(tg) },
+                                                label = { Text(tg, style = MaterialTheme.typography.labelSmall) },
+                                                trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(14.dp)) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                note = n.copy(tags = curTags.joinToString(" "))
+                                tagsDialogOpen = false
+                            }) { Text("Aplicar") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { tagsDialogOpen = false }) { Text("Cancelar") }
+                        }
+                    )
+                }
+                if (handwritingSearchOpen) {
+                    HandwritingOcrDialog(
+                        recognizedText = handwritingText,
+                        scanning = handwritingScanning,
+                        onDismiss = { handwritingSearchOpen = false }
+                    )
+                }
+                if (zoomBoxEnabled && mode == EditorMode.PEN && !fullScreenMode) {
+                    Surface(
+                        tonalElevation = 8.dp,
+                        shadowElevation = 8.dp,
+                        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(145.dp)
+                            .padding(horizontal = 8.dp)
+                    ) {
+                        Column(Modifier.fillMaxSize().padding(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Zoom Box (Área ampliada 2x)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { zoom = (zoom + 0.5f).coerceAtMost(3.5f) }) { Text("+ Zoom") }
+                                TextButton(onClick = { zoomBoxEnabled = false; zoom = 1f; pan = Offset.Zero }) { Text("Fechar") }
+                            }
+                            Text(
+                                "Use a S Pen normalmente na página acima com o zoom ampliado (${String.format(java.util.Locale.US, "%.1fx", zoom)}). Toque em + Zoom para aproximar mais.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
                 if (pdfSidebarOpen && !fullScreenMode) {
                     // Tocar fora da barra lateral de miniaturas fecha ela e mostra o conteúdo em tamanho normal
@@ -3696,1531 +4366,4 @@ fun EditorScreen(
             editingTextBoxId = null
         }
     }
-}
-
-@Composable
-private fun ManageAttachmentsDialog(
-    attachments: List<NoteAttachment>,
-    onRemove: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var pendingDelete by remember { mutableStateOf<NoteAttachment?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Gerenciar anexos") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                val visibleAttachments = attachments.filterNot { it is NoteAttachment.PageOrderItem }
-                if (visibleAttachments.isEmpty()) {
-                    Text("Nenhum anexo nesta nota.")
-                } else {
-                    visibleAttachments.forEach { a ->
-                        val (icon, label) = when (a) {
-                            is NoteAttachment.PdfItem -> Icons.Default.PictureAsPdf to a.name
-                            is NoteAttachment.ImageItem -> Icons.Default.Image to "Imagem"
-                            is NoteAttachment.AudioItem -> Icons.Default.AudioFile to a.name
-                            is NoteAttachment.CheckItem -> Icons.Default.CheckBox to a.text.ifBlank { "Item de lista" }
-                            is NoteAttachment.TextBoxItem -> Icons.Default.StickyNote2 to a.text.ifBlank { "Nota na página ${a.pageIndex + 1}" }
-                            is NoteAttachment.StickerItem -> Icons.Default.Star to "Adesivo: ${a.kind}"
-                            is NoteAttachment.LinkItem -> Icons.Default.Link to "Link: ${a.label}"
-                            is NoteAttachment.StudyTapeItem -> Icons.Default.VisibilityOff to "Fita de estudo"
-                            is NoteAttachment.PageOrderItem -> Icons.Default.AutoStories to "Ordem de páginas"
-                        }
-                        ListItem(
-                            headlineContent = { Text(label, maxLines = 1) },
-                            leadingContent = { Icon(icon, null) },
-                            trailingContent = {
-                                IconButton({ pendingDelete = a }) {
-                                    Icon(Icons.Default.Delete, "Remover", tint = MaterialTheme.colorScheme.error)
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onDismiss) { Text("Fechar") } }
-    )
-    pendingDelete?.let { a ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text("Remover anexo?") },
-            text = { Text("Deseja remover este anexo da nota?") },
-            confirmButton = { TextButton({ onRemove(a.id); pendingDelete = null }) { Text("Remover") } },
-            dismissButton = { TextButton({ pendingDelete = null }) { Text("Cancelar") } }
-        )
-    }
-}
-
-private val TextColors = listOf(Color.Unspecified, Color(0xFF111827), Color(0xFF1D4ED8), Color(0xFFDC2626), Color(0xFF15803D), Color(0xFF7E22CE))
-private val HighlightColors = listOf(Color.Unspecified, Color(0x80FFEB3B), Color(0x80A7F3D0), Color(0x80BFDBFE), Color(0x80FBCFE8))
-
-/** Barra de formatação completa para texto digitado (estilo Samsung Notes - Imagens 2 e 6, encaixável em baixo/topo/lados ao segurar e arrastar). */
-@Composable
-private fun FormatToolbar(
-    rich: RichTextState,
-    noteColor: Int,
-    dock: String = "BOTTOM",
-    onDockChange: (String) -> Unit = {},
-    onFloatDrag: (Offset) -> Unit = {},
-    onDragEndAtRoot: (Offset) -> Unit = {},
-    colorShortcuts: List<Int> = emptyList(),
-    recentColors: List<Int> = emptyList(),
-    onSaveColorShortcut: (Int) -> Unit = {},
-    onNoteColor: (Int) -> Unit,
-    onSwitchToPen: () -> Unit = {},
-    onAddCheck: () -> Unit = {},
-) {
-    var palette by remember { mutableStateOf<String?>(null) } // "note" | "text" | "highlight" | "style" | "size"
-    var colorPage by remember { mutableIntStateOf(1) }
-    var fullPickerMode by remember { mutableStateOf<String?>(null) } // "text" | "highlight"
-    var linkDialog by remember { mutableStateOf(false) }
-    var isDraggingBar by remember { mutableStateOf(false) }
-    var dragDelta by remember { mutableStateOf(Offset.Zero) }
-    var barRootPos by remember { mutableStateOf(Offset.Zero) }
-    var pointerRoot by remember { mutableStateOf(Offset.Zero) }
-    val haptic = LocalHapticFeedback.current
-    val isVertical = dock == "LEFT" || dock == "RIGHT"
-    val s = rich.currentSpanStyle
-    val p = rich.currentParagraphStyle
-    val currentFontSize = (s.fontSize.value.takeIf { !it.isNaN() && it > 0f } ?: 15f).toInt()
-    val fontSizes = listOf(8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32, 36, 42, 48)
-
-    // Fecha automaticamente qualquer janela aberta na barra de teclado ao tocar fora ou começar a escrever
-    val dismissSignal = SPenController.dismissPopupsTrigger.intValue
-    LaunchedEffect(dismissSignal) {
-        if (dismissSignal > 0) palette = null
-    }
-    LaunchedEffect(palette) {
-        if (palette == null) SPenController.activePopupBounds = null
-    }
-
-    val barDragModifier = Modifier
-        .onGloballyPositioned { barRootPos = it.positionInRoot() }
-        .pointerInput(dock) {
-            detectDragGesturesAfterLongPress(
-                onDragStart = { localOffset ->
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    isDraggingBar = true
-                    dragDelta = Offset.Zero
-                    pointerRoot = barRootPos + localOffset
-                },
-                onDrag = { change, amount ->
-                    change.consume()
-                    dragDelta += amount
-                    pointerRoot += amount
-                    if (dock == "FLOAT") onFloatDrag(amount)
-                },
-                onDragEnd = {
-                    isDraggingBar = false
-                    if (hypot(dragDelta.x, dragDelta.y) > 40f) {
-                        onDragEndAtRoot(pointerRoot)
-                    }
-                    dragDelta = Offset.Zero
-                },
-                onDragCancel = {
-                    isDraggingBar = false
-                    dragDelta = Offset.Zero
-                }
-            )
-        }
-
-    @Composable
-    fun FormatPalettePopup(modifier: Modifier = Modifier) {
-        if (palette == null) return
-        Box(modifier = Modifier.onGloballyPositioned { SPenController.activePopupBounds = it.boundsInRoot() }) {
-        when (palette) {
-            "note" -> ColorRow(NoteColors, NoteColors.getOrElse(noteColor) { Color.Unspecified }) { i -> onNoteColor(i) }
-            "text", "highlight" -> {
-                val isHighlight = palette == "highlight"
-                val activeColor = if (isHighlight) s.background else s.color
-                fun applyColor(c: Color) {
-                    if (isHighlight) {
-                        val hc = if (c == Color.Unspecified) Color.Unspecified else c.copy(alpha = 0.45f)
-                        rich.toggleSpanStyle(SpanStyle(background = hc))
-                    } else {
-                        rich.toggleSpanStyle(SpanStyle(color = c))
-                    }
-                }
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    tonalElevation = 6.dp,
-                    shadowElevation = 6.dp,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                Modifier.size(30.dp).clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .border(if (activeColor == Color.Unspecified) 2.5.dp else 1.dp,
-                                        if (activeColor == Color.Unspecified) MaterialTheme.colorScheme.primary else Color.Gray, CircleShape)
-                                    .clickable { applyColor(Color.Unspecified) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.FormatColorReset, "Sem cor / padrão", Modifier.size(16.dp))
-                            }
-
-                            if (colorPage == 0) {
-                                val slots = (colorShortcuts + List(7) { 0 }).take(7)
-                                slots.forEach { sc ->
-                                    if (sc != 0) {
-                                        val sel = activeColor != Color.Unspecified && (activeColor.toArgb() and 0xFFFFFF) == (sc and 0xFFFFFF)
-                                        Box(
-                                            Modifier.size(30.dp).clip(CircleShape).background(Color(sc))
-                                                .border(if (sel) 2.5.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else Color.Gray, CircleShape)
-                                                .clickable { applyColor(Color(sc)) },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (sel) Icon(Icons.Default.Check, null, tint = if (sc == 0xFFFFFFFF.toInt() || sc == 0xFFFACC15.toInt()) Color.Black else Color.White, modifier = Modifier.size(16.dp))
-                                        }
-                                    } else {
-                                        val curInt = if (activeColor != Color.Unspecified) activeColor.toArgb() else 0xFF2563EB.toInt()
-                                        Box(
-                                            Modifier.size(30.dp).clip(CircleShape)
-                                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
-                                                .clickable { onSaveColorShortcut(curInt) },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Icons.Default.Add, "Salvar cor atual nos atalhos", Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                            } else {
-                                val pageColors = ColorPages.getOrElse(colorPage - 1) { ColorPages[0] }
-                                pageColors.forEach { c ->
-                                    val sel = activeColor != Color.Unspecified && (activeColor.toArgb() and 0xFFFFFF) == (c and 0xFFFFFF)
-                                    Box(
-                                        Modifier.size(30.dp).clip(CircleShape).background(Color(c))
-                                            .border(if (sel) 2.5.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else Color.Gray, CircleShape)
-                                            .clickable { applyColor(Color(c)) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (sel) {
-                                            val checkTint = if (c == 0xFFFFFFFF.toInt() || c == 0xFFFACC15.toInt() || c == 0xFFFDE047.toInt()) Color.Black else Color.White
-                                            Icon(Icons.Default.Check, null, tint = checkTint, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
-                            Box(
-                                Modifier.size(30.dp).clip(CircleShape)
-                                    .background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))
-                                    .border(1.5.dp, Color.White, CircleShape)
-                                    .clickable { fullPickerMode = palette },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val centerCol = if (activeColor != Color.Unspecified) activeColor else MaterialTheme.colorScheme.primary
-                                Box(Modifier.size(12.dp).clip(CircleShape).background(centerCol).border(1.dp, Color.White, CircleShape))
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            IconButton({ colorPage = 0 }, modifier = Modifier.size(26.dp)) {
-                                Icon(Icons.Default.Schedule, "Atalhos de cores", Modifier.size(16.dp),
-                                    tint = if (colorPage == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            (1..ColorPages.size).forEach { pIdx ->
-                                Box(
-                                    Modifier.padding(horizontal = 5.dp).size(if (colorPage == pIdx) 9.dp else 7.dp)
-                                        .clip(CircleShape)
-                                        .background(if (colorPage == pIdx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
-                                        .clickable { colorPage = pIdx }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            "style" -> Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Título" to 24.sp, "Subtítulo" to 19.sp, "Cabeçalho" to 17.sp, "Corpo" to 15.sp).forEach { (lbl, sp) ->
-                    FilterChip(s.fontSize == sp, { rich.toggleSpanStyle(SpanStyle(fontSize = sp)); palette = null }, { Text(lbl) })
-                }
-            }
-            "size" -> Surface(
-                shape = MaterialTheme.shapes.medium,
-                tonalElevation = 6.dp,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Tamanho:", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(end = 4.dp))
-                    fontSizes.forEach { sz ->
-                        val sel = currentFontSize == sz
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.clip(MaterialTheme.shapes.small).clickable {
-                                rich.toggleSpanStyle(SpanStyle(fontSize = sz.sp))
-                            }
-                        ) {
-                            Text(
-                                "$sz",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                                color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        }
-    }
-
-    @Composable
-    fun FormatItems() {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(if (isDraggingBar) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .then(barDragModifier),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Default.DragIndicator, "Segure e arraste para mover a barra", Modifier.size(17.dp),
-                tint = if (isDraggingBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        IconButton(
-            onClick = onSwitchToPen,
-            modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Icon(Icons.Default.Gesture, "Modo S Pen / Desenho", Modifier.size(17.dp))
-        }
-        IconButton(onAddCheck, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.CheckBox, "Caixa de seleção", Modifier.size(18.dp)) }
-
-        Box(
-            Modifier.clip(MaterialTheme.shapes.small)
-                .background(if (palette == "text") MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable { palette = if (palette == "text") null else "text" }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("A", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Box(
-                    Modifier.size(18.dp, 3.dp).clip(CircleShape)
-                        .background(if (s.color != Color.Unspecified) s.color else MaterialTheme.colorScheme.primary)
-                )
-            }
-        }
-
-        Box(
-            Modifier.clip(MaterialTheme.shapes.small)
-                .background(if (palette == "highlight") MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable { palette = if (palette == "highlight") null else "highlight" }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Default.FormatColorFill, "Cor de fundo do texto", Modifier.size(20.dp))
-                Box(
-                    Modifier.size(18.dp, 3.dp).clip(CircleShape)
-                        .background(if (s.background != Color.Unspecified) s.background else Color(0xFFFACC15))
-                )
-            }
-        }
-
-        TextButton({ palette = if (palette == "style") null else "style" }) { Text("Aa ▾") }
-
-        Surface(
-            shape = MaterialTheme.shapes.small,
-            color = if (palette == "size") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { palette = if (palette == "size") null else "size" }
-        ) {
-            Text(
-                "$currentFontSize ▾",
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-            )
-        }
-
-        ToggleIcon(Icons.Default.FormatBold, "Negrito", s.fontWeight == FontWeight.Bold) { rich.toggleSpanStyle(SpanStyle(fontWeight = FontWeight.Bold)) }
-        ToggleIcon(Icons.Default.FormatItalic, "Itálico", s.fontStyle == FontStyle.Italic) { rich.toggleSpanStyle(SpanStyle(fontStyle = FontStyle.Italic)) }
-        ToggleIcon(Icons.Default.FormatUnderlined, "Sublinhado", s.textDecoration?.contains(TextDecoration.Underline) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.Underline)) }
-        ToggleIcon(Icons.Default.StrikethroughS, "Tachado", s.textDecoration?.contains(TextDecoration.LineThrough) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) }
-        ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignLeft, "Alinhar à esquerda", p.textAlign == TextAlign.Start) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Start)) }
-        ToggleIcon(Icons.Default.FormatAlignCenter, "Centralizar", p.textAlign == TextAlign.Center) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Center)) }
-        ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignRight, "Alinhar à direita", p.textAlign == TextAlign.End) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.End)) }
-        ToggleIcon(Icons.AutoMirrored.Filled.FormatListBulleted, "Marcadores", rich.isUnorderedList) { rich.toggleUnorderedList() }
-        ToggleIcon(Icons.Default.FormatListNumbered, "Numeração", rich.isOrderedList) { rich.toggleOrderedList() }
-        IconButton({ linkDialog = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.AddLink, "Inserir link", Modifier.size(18.dp)) }
-        ToggleIcon(Icons.Default.Palette, "Cor da nota", palette == "note") { palette = if (palette == "note") null else "note" }
-        IconButton(
-            onClick = {
-                val order = listOf("BOTTOM", "RIGHT", "LEFT", "TOP", "FLOAT")
-                val next = order[(order.indexOf(dock).coerceAtLeast(0) + 1) % order.size]
-                onDockChange(next)
-            },
-            modifier = Modifier.size(30.dp)
-        ) {
-            Icon(
-                if (dock == "FLOAT") Icons.Default.Dock else Icons.Default.OpenWith,
-                "Alternar posição da barra (Embaixo / Lateral / Topo / Flutuante)",
-                Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-
-    if (dock == "FLOAT") {
-        Column(Modifier.widthIn(max = 320.dp)) {
-            Surface(
-                shape = CircleShape,
-                tonalElevation = if (isDraggingBar) 12.dp else 8.dp,
-                shadowElevation = if (isDraggingBar) 14.dp else 8.dp,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                modifier = barDragModifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), CircleShape)
-            ) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    FormatItems()
-                }
-            }
-            FormatPalettePopup(Modifier.widthIn(max = 310.dp))
-        }
-    } else if (isVertical) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.navigationBarsPadding().padding(vertical = 6.dp)
-        ) {
-            if (dock == "RIGHT") FormatPalettePopup(Modifier.widthIn(max = 290.dp))
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                tonalElevation = if (isDraggingBar) 12.dp else 6.dp,
-                shadowElevation = if (isDraggingBar) 12.dp else 6.dp,
-                modifier = barDragModifier
-            ) {
-                Column(
-                    Modifier.width(46.dp).heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    FormatItems()
-                }
-            }
-            if (dock == "LEFT") FormatPalettePopup(Modifier.widthIn(max = 290.dp))
-        }
-    } else {
-        Column(Modifier.fillMaxWidth().let { if (dock == "BOTTOM") it.navigationBarsPadding() else it }) {
-            if (dock == "BOTTOM") FormatPalettePopup(Modifier.fillMaxWidth())
-            Surface(
-                tonalElevation = if (isDraggingBar) 10.dp else 4.dp,
-                shadowElevation = if (isDraggingBar) 8.dp else 0.dp,
-                modifier = barDragModifier
-            ) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    FormatItems()
-                }
-            }
-            if (dock == "TOP") FormatPalettePopup(Modifier.fillMaxWidth())
-        }
-    }
-
-    fullPickerMode?.let { modeKey ->
-        val isHi = modeKey == "highlight"
-        val cur = if (isHi) s.background else s.color
-        val initInt = if (cur != Color.Unspecified) cur.toArgb() else 0xFF2563EB.toInt()
-        FullColorPickerDialog(
-            initialColor = initInt,
-            recentColors = recentColors,
-            onConfirm = { picked ->
-                val col = Color(picked)
-                if (isHi) rich.toggleSpanStyle(SpanStyle(background = col.copy(alpha = 0.45f)))
-                else rich.toggleSpanStyle(SpanStyle(color = col))
-                onSaveColorShortcut(picked)
-                fullPickerMode = null
-            },
-            onDismiss = { fullPickerMode = null }
-        )
-    }
-
-    if (linkDialog) {
-        var txt by remember { mutableStateOf("") }
-        var url by remember { mutableStateOf("https://") }
-        AlertDialog(onDismissRequest = { linkDialog = false },
-            title = { Text("Inserir link") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(txt, { txt = it }, singleLine = true, label = { Text("Texto (opcional)") })
-                    OutlinedTextField(url, { url = it }, singleLine = true, label = { Text("URL") })
-                }
-            },
-            confirmButton = {
-                TextButton({
-                    val clean = url.trim().let { if (it.startsWith("http", true)) it else "https://$it" }
-                    if (clean.length > 8) rich.addLink(txt.ifBlank { clean }, clean)
-                    linkDialog = false
-                }) { Text("Inserir") }
-            },
-            dismissButton = { TextButton({ linkDialog = false }) { Text("Cancelar") } })
-    }
-}
-
-@Composable
-private fun ColorRow(colors: List<Color>, selected: Color, onPick: (Int) -> Unit) {
-    Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        colors.forEachIndexed { i, c ->
-            val bg = if (c == Color.Unspecified) MaterialTheme.colorScheme.surfaceVariant else c
-            Box(Modifier.size(26.dp).clip(CircleShape).background(bg)
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
-                .clickable { onPick(i) }) {
-                if (selected == c) Icon(Icons.Default.Check, null, Modifier.padding(4.dp), tint = Color.Black)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToggleIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, on: Boolean, onClick: () -> Unit) {
-    IconToggleButton(checked = on, onCheckedChange = { onClick() }) { Icon(icon, desc) }
-}
-
-/** Fundo de papel adaptável ao Modo Claro e Escuro + suporte a modelo customizado por Imagem (PNG/JPG), PDF ou Planners nativos em PDF. */
-@Composable
-fun PaperBackground(t: PaperTemplate, modifier: Modifier, customSpec: String = "", pageIndex: Int = 0, previewMode: Boolean = false) {
-    if (customSpec.startsWith("custom_img:") || customSpec.startsWith("custom_pdf:") || customSpec.startsWith("asset_pdf:")) {
-        val ctx = LocalContext.current
-        val isAssetPdf = customSpec.startsWith("asset_pdf:")
-        val isPdf = customSpec.startsWith("custom_pdf:") || isAssetPdf
-        var bmp by remember(customSpec, pageIndex, previewMode) { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(customSpec, pageIndex, previewMode) {
-            bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching {
-                    val path = if (isAssetPdf) {
-                        com.daniellucas.dlnotes.data.BuiltInPdfPlanners.resolveFile(ctx, customSpec).absolutePath
-                    } else {
-                        customSpec.substringAfter(":")
-                    }
-                    if (isPdf) {
-                        val total = getPdfPageCount(path).coerceAtLeast(1)
-                        val targetIdx = pageIndex.coerceAtLeast(0) % total
-                        val renderW = if (previewMode) 280 else 1080
-                        cachedPdfPageBitmap(path, targetIdx, renderW, 0)
-                    } else android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap()
-                }.getOrNull()
-            }
-        }
-        val img = bmp
-        if (img != null) {
-            Image(
-                bitmap = img,
-                contentDescription = "Modelo personalizado",
-                modifier = modifier,
-                contentScale = if (isAssetPdf) ContentScale.FillBounds else ContentScale.FillWidth,
-                alpha = if (isAssetPdf) 1f else 0.92f
-            )
-            return
-        }
-    }
-    if (t == PaperTemplate.BLANK) return
-    val onBg = MaterialTheme.colorScheme.onBackground
-    val isDarkBg = (onBg.red + onBg.green + onBg.blue) / 3f > 0.5f
-    val line = if (isDarkBg) Color.White.copy(alpha = 0.16f) else Color(0xFF475569).copy(alpha = 0.24f)
-    val accent = MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkBg) 0.42f else 0.35f)
-    Canvas(modifier) {
-        val step = 28.dp.toPx()
-        val w = size.width
-        val h = size.height
-        val isFullPage = w > 180.dp.toPx()
-        val textColor = if (isDarkBg) Color.White.copy(alpha = 0.65f) else Color(0xFF1E293B).copy(alpha = 0.72f)
-        fun drawLabel(txt: String, x: Float, y: Float, sizeDp: Float = 9.5f, bold: Boolean = true, alignCenter: Boolean = false) {
-            if (!isFullPage) return
-            drawContext.canvas.nativeCanvas.apply {
-                val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                    color = textColor.toArgb()
-                    textSize = sizeDp.dp.toPx()
-                    isFakeBoldText = bold
-                    textAlign = if (alignCenter) android.graphics.Paint.Align.CENTER else android.graphics.Paint.Align.LEFT
-                }
-                drawText(txt, x, y, p)
-            }
-        }
-        when (t) {
-            PaperTemplate.LINED -> {
-                val marginX = (w * 0.11f).coerceIn(8.dp.toPx(), 34.dp.toPx())
-                drawLine(accent.copy(alpha = 0.35f), Offset(marginX, 0f), Offset(marginX, h), 1.2.dp.toPx())
-                val lineStep = if (isFullPage) step else h / 9f
-                var y = lineStep * 2f
-                while (y < h) { drawLine(line, Offset(0f, y), Offset(w, y), 1.dp.toPx()); y += lineStep }
-            }
-            PaperTemplate.GRID -> {
-                val gStep = if (isFullPage) step else w / 6f
-                var y = 0f; while (y < h) { drawLine(line, Offset(0f, y), Offset(w, y), 1f); y += gStep }
-                var x = 0f; while (x < w) { drawLine(line, Offset(x, 0f), Offset(x, h), 1f); x += gStep }
-            }
-            PaperTemplate.DOTTED -> {
-                val dStep = if (isFullPage) step else w / 6f
-                val r = if (isFullPage) 1.6.dp.toPx() else 1.1.dp.toPx()
-                var y = dStep; while (y < h) { var x = dStep; while (x < w) { drawCircle(line, r, Offset(x, y)); x += dStep }; y += dStep }
-            }
-            PaperTemplate.CHECKLIST -> {
-                val padX = w * 0.06f
-                val boxSz = (w * 0.045f).coerceIn(5.dp.toPx(), 13.dp.toPx())
-                val rStep = if (isFullPage) step * 1.25f else h / 8f
-                var y = rStep * 1.8f
-                drawLabel("LISTA DE TAREFAS & CHECKLIST", padX, rStep * 1.1f, 10f)
-                while (y < h - rStep * 0.5f) {
-                    drawRect(accent, Offset(padX, y - boxSz * 0.85f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
-                    drawLine(line, Offset(padX + boxSz + padX * 0.6f, y), Offset(w - padX, y), 1.dp.toPx())
-                    y += rStep
-                }
-            }
-            PaperTemplate.TWO_COLUMN_LIST -> {
-                val padX = w * 0.04f
-                val midX = w * 0.5f
-                val boxSz = (w * 0.04f).coerceIn(4.dp.toPx(), 11.dp.toPx())
-                val topY = h * 0.12f
-                val hdrH = (h * 0.045f).coerceIn(8.dp.toPx(), 22.dp.toPx())
-                drawRect(accent.copy(alpha = 0.20f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(w - padX * 2, hdrH))
-                drawLabel("PRIORIDADES / URGENTE", padX + 6.dp.toPx(), topY - hdrH * 0.28f)
-                drawLabel("IMPORTANTES / ROTINA", midX + 6.dp.toPx(), topY - hdrH * 0.28f)
-                drawLine(accent, Offset(midX, topY - hdrH), Offset(midX, h - padX), 1.3.dp.toPx())
-                val rStep = if (isFullPage) step * 1.25f else (h - topY) / 7f
-                var y = topY + rStep * 0.8f
-                while (y < h - padX) {
-                    drawRect(accent, Offset(padX, y - boxSz * 0.85f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx()))
-                    drawLine(line, Offset(padX + boxSz + 4.dp.toPx(), y), Offset(midX - padX, y), 1.dp.toPx())
-                    drawRect(accent, Offset(midX + padX, y - boxSz * 0.85f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx()))
-                    drawLine(line, Offset(midX + padX + boxSz + 4.dp.toPx(), y), Offset(w - padX, y), 1.dp.toPx())
-                    y += rStep
-                }
-            }
-            PaperTemplate.DAILY_PLANNER -> {
-                val padX = w * 0.04f
-                val topBoxY = h * 0.04f
-                val topBoxH = h * 0.13f
-                // Cabeçalho de Prioridades do Dia
-                drawRect(accent.copy(alpha = 0.16f), Offset(padX, topBoxY), androidx.compose.ui.geometry.Size(w - padX * 2, topBoxH))
-                drawRect(accent, Offset(padX, topBoxY), androidx.compose.ui.geometry.Size(w - padX * 2, topBoxH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
-                drawLabel("PRIORIDADES & FOCO DO DIA", padX + 8.dp.toPx(), topBoxY + 15.dp.toPx())
-                // Divisão Horários (Esquerda 38%) vs Tarefas do Dia (Direita 62%)
-                val splitX = w * 0.38f
-                val bodyTop = topBoxY + topBoxH + h * 0.03f
-                drawLabel("HORÁRIO (06h - 22h)", padX + 4.dp.toPx(), bodyTop + 10.dp.toPx())
-                drawLabel("BLOCOS DE TAREFAS & NOTAS", splitX + 8.dp.toPx(), bodyTop + 10.dp.toPx())
-                drawLine(accent, Offset(splitX, bodyTop), Offset(splitX, h - padX), 1.4.dp.toPx())
-                val rStep = if (isFullPage) step * 1.15f else (h - bodyTop) / 7f
-                var y = bodyTop + rStep
-                var hour = 7
-                while (y < h - padX) {
-                    drawLine(line, Offset(padX, y), Offset(splitX - 4.dp.toPx(), y), 1.dp.toPx())
-                    if (isFullPage && hour <= 22) {
-                        drawLabel(String.format("%02d:00", hour), padX + 4.dp.toPx(), y - 5.dp.toPx(), 8.5f, bold = false)
-                        hour++
-                    }
-                    val cR = (w * 0.015f).coerceIn(2.dp.toPx(), 4.dp.toPx())
-                    drawCircle(accent.copy(alpha = 0.6f), cR, Offset(splitX + padX * 0.8f, y - cR), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
-                    drawLine(line, Offset(splitX + padX * 1.5f, y), Offset(w - padX, y), 1.dp.toPx())
-                    y += rStep
-                }
-            }
-            PaperTemplate.WEEKLY_PLANNER -> {
-                val padX = w * 0.04f
-                val topY = h * 0.06f
-                val cols = 2
-                val rows = 4
-                val gap = w * 0.025f
-                val cellW = (w - padX * 2 - gap) / cols
-                val cellH = (h - topY - padX - gap * (rows - 1)) / rows
-                val hdrH = (cellH * 0.22f).coerceIn(6.dp.toPx(), 20.dp.toPx())
-                val days = listOf("SEGUNDA-FEIRA", "TERÇA-FEIRA", "QUARTA-FEIRA", "QUINTA-FEIRA", "SEXTA-FEIRA", "SÁBADO", "DOMINGO", "METAS DA SEMANA")
-                var dIdx = 0
-                for (r in 0 until rows) {
-                    for (c in 0 until cols) {
-                        val cx = padX + c * (cellW + gap)
-                        val cy = topY + r * (cellH + gap)
-                        drawRect(accent.copy(alpha = 0.22f), Offset(cx, cy), androidx.compose.ui.geometry.Size(cellW, hdrH))
-                        drawRect(line, Offset(cx, cy), androidx.compose.ui.geometry.Size(cellW, cellH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
-                        drawLabel(days.getOrElse(dIdx++) { "" }, cx + 6.dp.toPx(), cy + hdrH * 0.72f, 8.5f)
-                        val lStep = (cellH - hdrH) / 4f
-                        for (l in 1..3) {
-                            val ly = cy + hdrH + l * lStep
-                            drawLine(line.copy(alpha = 0.16f), Offset(cx + 4.dp.toPx(), ly), Offset(cx + cellW - 4.dp.toPx(), ly), 0.8.dp.toPx())
-                        }
-                    }
-                }
-            }
-            PaperTemplate.MONTHLY_PLANNER -> {
-                val padX = w * 0.04f
-                val topY = h * 0.10f
-                val hdrH = (h * 0.04f).coerceIn(6.dp.toPx(), 20.dp.toPx())
-                val cols = 7
-                val rows = 5
-                val gridW = w - padX * 2
-                val gridH = h - topY - padX * 1.5f
-                val cw = gridW / cols
-                val ch = gridH / rows
-                drawRect(accent.copy(alpha = 0.22f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(gridW, hdrH))
-                val weekDays = listOf("SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM")
-                for (c in 0 until cols) {
-                    drawLabel(weekDays[c], padX + c * cw + cw * 0.5f, topY - hdrH * 0.25f, 8.5f, alignCenter = true)
-                }
-                for (r in 0..rows) {
-                    val ry = topY + r * ch
-                    drawLine(line, Offset(padX, ry), Offset(padX + gridW, ry), 1.dp.toPx())
-                }
-                for (c in 0..cols) {
-                    val cx = padX + c * cw
-                    drawLine(line, Offset(cx, topY - hdrH), Offset(cx, topY + gridH), 1.dp.toPx())
-                }
-            }
-            PaperTemplate.STUDY_PLANNER -> {
-                // Cronograma de Estudos: Matéria (34%), Teoria (20%), Questões (20%), Revisões D1, D7, D30 (26%)
-                val padX = w * 0.04f
-                val topY = h * 0.10f
-                val hdrH = (h * 0.045f).coerceIn(7.dp.toPx(), 22.dp.toPx())
-                val fullW = w - padX * 2
-                drawRect(accent.copy(alpha = 0.24f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(fullW, hdrH))
-                val c1 = padX + fullW * 0.34f
-                val c2 = c1 + fullW * 0.20f
-                val c3 = c2 + fullW * 0.20f
-                drawLabel("MATÉRIA / ASSUNTO", padX + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                drawLabel("TEORIA", c1 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                drawLabel("QUESTÕES", c2 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                drawLabel("REVISÃO D1/D7/D30", c3 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                val rStep = if (isFullPage) 28.dp.toPx() else (h - topY - padX) / 7f
-                var y = topY
-                val revW = (padX + fullW - c3) / 3f
-                val cR = (revW * 0.22f).coerceIn(1.8.dp.toPx(), 4.5.dp.toPx())
-                while (y + rStep <= h - padX) {
-                    drawLine(line, Offset(padX, y + rStep), Offset(padX + fullW, y + rStep), 1.dp.toPx())
-                    for (i in 0 until 3) {
-                        val rx = c3 + i * revW + revW * 0.5f
-                        drawCircle(accent.copy(alpha = 0.55f), cR, Offset(rx, y + rStep * 0.5f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.1.dp.toPx()))
-                    }
-                    y += rStep
-                }
-                drawLine(accent, Offset(c1, topY - hdrH), Offset(c1, y), 1.2.dp.toPx())
-                drawLine(accent, Offset(c2, topY - hdrH), Offset(c2, y), 1.2.dp.toPx())
-                drawLine(accent, Offset(c3, topY - hdrH), Offset(c3, y), 1.2.dp.toPx())
-            }
-            PaperTemplate.FINANCIAL_PLANNER -> {
-                val padX = w * 0.04f
-                val topY = h * 0.10f
-                val hdrH = (h * 0.045f).coerceIn(7.dp.toPx(), 22.dp.toPx())
-                val midX = w * 0.5f
-                val botY = h * 0.80f
-                val fullW = w - padX * 2
-                // Top header
-                drawRect(accent.copy(alpha = 0.22f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(fullW, hdrH))
-                drawLabel("ENTRADAS & RECEITAS (+)", padX + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                drawLabel("SAÍDAS & DESPESAS (-)", midX + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                // Coluna Receitas (esquerda) vs Despesas (direita)
-                drawLine(accent, Offset(midX, topY - hdrH), Offset(midX, botY), 1.4.dp.toPx())
-                val rStep = if (isFullPage) 26.dp.toPx() else (botY - topY) / 6f
-                var y = topY + rStep
-                while (y < botY) {
-                    drawLine(line, Offset(padX, y), Offset(padX + fullW, y), 1.dp.toPx())
-                    y += rStep
-                }
-                // Rodapé de Balanço e Saldo Final
-                val footH = h - botY - padX * 1.2f
-                drawRect(accent.copy(alpha = 0.16f), Offset(padX, botY + 4.dp.toPx()), androidx.compose.ui.geometry.Size(fullW, footH))
-                drawRect(accent, Offset(padX, botY + 4.dp.toPx()), androidx.compose.ui.geometry.Size(fullW, footH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
-                drawLabel("BALANÇO MENSAL & SALDO LÍQUIDO (R$):", padX + 8.dp.toPx(), botY + 20.dp.toPx(), 9.5f)
-            }
-            PaperTemplate.KANBAN_BOARD -> {
-                val padX = w * 0.04f
-                val topY = h * 0.07f
-                val cols = 3
-                val gap = w * 0.02f
-                val colW = (w - padX * 2 - gap * 2) / cols
-                val colH = h - topY - padX * 1.5f
-                val hdrH = (colH * 0.07f).coerceIn(8.dp.toPx(), 24.dp.toPx())
-                val titles = listOf("A FAZER", "FAZENDO", "FEITO")
-                for (c in 0 until cols) {
-                    val cx = padX + c * (colW + gap)
-                    drawRect(accent.copy(alpha = 0.08f), Offset(cx, topY), androidx.compose.ui.geometry.Size(colW, colH))
-                    drawRect(accent.copy(alpha = 0.24f), Offset(cx, topY), androidx.compose.ui.geometry.Size(colW, hdrH))
-                    drawRect(line, Offset(cx, topY), androidx.compose.ui.geometry.Size(colW, colH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
-                    drawLabel(titles[c], cx + colW * 0.5f, topY + hdrH * 0.7f, 8.5f, alignCenter = true)
-                    val cardH = (colH - hdrH) / 5.5f
-                    var cardY = topY + hdrH + cardH * 0.2f
-                    val padC = colW * 0.08f
-                    while (cardY + cardH < topY + colH) {
-                        drawRect(line.copy(alpha = 0.45f), Offset(cx + padC, cardY), androidx.compose.ui.geometry.Size(colW - padC * 2, cardH * 0.8f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-                        cardY += cardH
-                    }
-                }
-            }
-            PaperTemplate.EISENHOWER_MATRIX -> {
-                val padX = w * 0.04f
-                val topY = h * 0.07f
-                val matW = w - padX * 2
-                val matH = h - topY - padX * 1.5f
-                val midX = padX + matW * 0.5f
-                val midY = topY + matH * 0.5f
-                val hdrH = (matH * 0.06f).coerceIn(6.dp.toPx(), 22.dp.toPx())
-                // Cabeçalhos dos 4 quadrantes
-                drawRect(accent.copy(alpha = 0.24f), Offset(padX, topY), androidx.compose.ui.geometry.Size(matW * 0.5f, hdrH))
-                drawRect(accent.copy(alpha = 0.16f), Offset(midX, topY), androidx.compose.ui.geometry.Size(matW * 0.5f, hdrH))
-                drawRect(accent.copy(alpha = 0.16f), Offset(padX, midY), androidx.compose.ui.geometry.Size(matW * 0.5f, hdrH))
-                drawRect(accent.copy(alpha = 0.09f), Offset(midX, midY), androidx.compose.ui.geometry.Size(matW * 0.5f, hdrH))
-                drawLabel("1. URGENTE & IMPORTANTE (FAÇA)", padX + 6.dp.toPx(), topY + hdrH * 0.72f, 8.2f)
-                drawLabel("2. NÃO URGENTE & IMP. (AGENDE)", midX + 6.dp.toPx(), topY + hdrH * 0.72f, 8.2f)
-                drawLabel("3. URGENTE & NÃO IMP. (DELEGUE)", padX + 6.dp.toPx(), midY + hdrH * 0.72f, 8.2f)
-                drawLabel("4. NÃO URGENTE / NÃO IMP. (ELIMINE)", midX + 6.dp.toPx(), midY + hdrH * 0.72f, 8.2f)
-                // Borda externa e cruz central
-                drawRect(accent, Offset(padX, topY), androidx.compose.ui.geometry.Size(matW, matH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx()))
-                drawLine(accent, Offset(midX, topY), Offset(midX, topY + matH), 1.6.dp.toPx())
-                drawLine(accent, Offset(padX, midY), Offset(padX + matW, midY), 1.6.dp.toPx())
-            }
-            PaperTemplate.VOCABULARY_LIST -> {
-                val padX = w * 0.04f
-                val topY = h * 0.10f
-                val hdrH = (h * 0.045f).coerceIn(7.dp.toPx(), 22.dp.toPx())
-                val listW = w - padX * 2
-                val c1 = padX + listW * 0.28f
-                val c2 = c1 + listW * 0.42f
-                drawRect(accent.copy(alpha = 0.22f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(listW, hdrH))
-                drawLabel("TERMO / CONCEITO", padX + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                drawLabel("DEFINIÇÃO / SIGNIFICADO", c1 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                drawLabel("APLICAÇÃO / EXEMPLO", c2 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                drawLine(accent, Offset(c1, topY - hdrH), Offset(c1, h - padX), 1.2.dp.toPx())
-                drawLine(accent, Offset(c2, topY - hdrH), Offset(c2, h - padX), 1.2.dp.toPx())
-                val rStep = if (isFullPage) 28.dp.toPx() else (h - topY - padX) / 7f
-                var y = topY + rStep
-                while (y < h - padX) {
-                    drawLine(line, Offset(padX, y), Offset(padX + listW, y), 1.dp.toPx())
-                    y += rStep
-                }
-            }
-            PaperTemplate.CORNELL -> {
-                val headerY = h * 0.11f
-                val footerY = h * 0.80f
-                val cueX = w * 0.30f
-                // Cabeçalho de Tópico / Matéria / Data
-                drawRect(accent.copy(alpha = 0.14f), Offset(0f, 0f), androidx.compose.ui.geometry.Size(w, headerY))
-                drawLine(accent, Offset(0f, headerY), Offset(w, headerY), 1.8.dp.toPx())
-                drawLabel("MÉTODO CORNELL • TEMA / DISCIPLINA:", 14.dp.toPx(), headerY * 0.62f, 9.5f)
-                // Coluna de palavras-chave à esquerda
-                drawLine(accent, Offset(cueX, headerY), Offset(cueX, footerY), 1.6.dp.toPx())
-                drawLabel("TÓPICOS / CUE", 10.dp.toPx(), headerY + 16.dp.toPx(), 8.5f)
-                drawLabel("ANOTAÇÕES & DESENVOLVIMENTO", cueX + 10.dp.toPx(), headerY + 16.dp.toPx(), 8.5f)
-                // Linha divisória de Resumo no rodapé
-                drawLine(accent, Offset(0f, footerY), Offset(w, footerY), 1.8.dp.toPx())
-                drawRect(accent.copy(alpha = 0.10f), Offset(0f, footerY), androidx.compose.ui.geometry.Size(w, h - footerY))
-                drawLabel("SÍNTESE & RESUMO FINAL", 14.dp.toPx(), footerY + 16.dp.toPx(), 8.5f)
-                val rStep = if (isFullPage) step * 0.95f else (footerY - headerY) / 6f
-                var y = headerY + rStep * 1.2f
-                while (y < footerY) {
-                    drawLine(line, Offset(cueX + 6.dp.toPx(), y), Offset(w - 8.dp.toPx(), y), 1.dp.toPx())
-                    y += rStep
-                }
-            }
-            PaperTemplate.LAW_NOTEBOOK -> {
-                // Caderno de Legislação & Artigos: Cabeçalho Lei/Artigo + 3 colunas (Artigo | Doutrina | Banca)
-                val padX = w * 0.04f
-                val topY = h * 0.10f
-                val hdrH = (h * 0.045f).coerceIn(7.dp.toPx(), 22.dp.toPx())
-                val fullW = w - padX * 2
-                drawRect(accent.copy(alpha = 0.22f), Offset(padX, topY - hdrH), androidx.compose.ui.geometry.Size(fullW, hdrH))
-                val c1 = padX + fullW * 0.34f
-                val c2 = c1 + fullW * 0.38f
-                drawLabel("DISPOSITIVO / ARTIGO", padX + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                drawLabel("DOUTRINA & INTERPRETAÇÃO", c1 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                drawLabel("ALERTA DE BANCA", c2 + 6.dp.toPx(), topY - hdrH * 0.28f, 8.5f)
-                drawLine(accent, Offset(c1, topY - hdrH), Offset(c1, h - padX), 1.4.dp.toPx())
-                drawLine(accent, Offset(c2, topY - hdrH), Offset(c2, h - padX), 1.4.dp.toPx())
-                val rStep = if (isFullPage) 28.dp.toPx() else (h - topY - padX) / 7f
-                var y = topY + rStep
-                while (y < h - padX) {
-                    drawLine(line, Offset(padX, y), Offset(padX + fullW, y), 1.dp.toPx())
-                    y += rStep
-                }
-            }
-            PaperTemplate.ERROR_NOTEBOOK -> {
-                // Caderno de Erros & Simulado: Cards de erro (Questão/Banca | Meu Erro vs Fundamentação)
-                val padX = w * 0.04f
-                val topY = h * 0.06f
-                val boxW = w - padX * 2
-                val gap = h * 0.025f
-                val cardH = (h - topY - padX - gap * 2) / 3f
-                val hdrH = (cardH * 0.22f).coerceIn(6.dp.toPx(), 20.dp.toPx())
-                for (i in 0 until 3) {
-                    val cy = topY + i * (cardH + gap)
-                    drawRect(accent.copy(alpha = 0.20f), Offset(padX, cy), androidx.compose.ui.geometry.Size(boxW, hdrH))
-                    drawRect(line, Offset(padX, cy), androidx.compose.ui.geometry.Size(boxW, cardH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx()))
-                    val midX = padX + boxW * 0.48f
-                    drawLabel("QUESTÃO #${i + 1} • DIAGNÓSTICO DO ERRO", padX + 6.dp.toPx(), cy + hdrH * 0.72f, 8.2f)
-                    drawLabel("FUNDAMENTAÇÃO CORRETA / GABARITO", midX + 6.dp.toPx(), cy + hdrH * 0.72f, 8.2f)
-                    drawLine(accent.copy(alpha = 0.65f), Offset(midX, cy + hdrH), Offset(midX, cy + cardH), 1.2.dp.toPx())
-                    val lStep = (cardH - hdrH) / 4f
-                    for (l in 1..3) {
-                        val ly = cy + hdrH + l * lStep
-                        drawLine(line.copy(alpha = 0.16f), Offset(padX + 4.dp.toPx(), ly), Offset(padX + boxW - 4.dp.toPx(), ly), 0.8.dp.toPx())
-                    }
-                }
-            }
-            PaperTemplate.CASE_LAW -> {
-                // Fichamento de Súmulas & Informativos
-                val padX = w * 0.04f
-                val boxY = h * 0.05f
-                val boxH = h * 0.18f
-                val fullW = w - padX * 2
-                val hdrH = (boxH * 0.28f).coerceIn(6.dp.toPx(), 20.dp.toPx())
-                drawRect(accent.copy(alpha = 0.16f), Offset(padX, boxY), androidx.compose.ui.geometry.Size(fullW, boxH))
-                drawRect(accent, Offset(padX, boxY), androidx.compose.ui.geometry.Size(fullW, boxH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
-                drawLine(accent.copy(alpha = 0.5f), Offset(padX, boxY + hdrH), Offset(padX + fullW, boxY + hdrH), 1.dp.toPx())
-                drawLabel("SÚMULA / INFORMATIVO STF-STJ • TESE FIXADA", padX + 8.dp.toPx(), boxY + hdrH * 0.72f, 8.8f)
-                val bodyTop = boxY + boxH + h * 0.03f
-                val footerY = h * 0.78f
-                drawLabel("FUNDAMENTOS & ANÁLISE DO PRECEDENTE", padX + 4.dp.toPx(), bodyTop, 8.5f)
-                val rStep = if (isFullPage) step * 0.95f else (footerY - bodyTop) / 5f
-                var y = bodyTop + rStep
-                while (y < footerY) {
-                    drawLine(line, Offset(padX, y), Offset(padX + fullW, y), 1.dp.toPx())
-                    y += rStep
-                }
-                val footH = h - footerY - padX * 1.2f
-                drawRect(accent.copy(alpha = 0.12f), Offset(padX, footerY), androidx.compose.ui.geometry.Size(fullW, footH))
-                drawRect(line, Offset(padX, footerY), androidx.compose.ui.geometry.Size(fullW, footH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
-                drawLabel("JULGADOS CORRELATOS / DISTINÇÃO (DISTINGUISHING)", padX + 8.dp.toPx(), footerY + 16.dp.toPx(), 8.5f)
-            }
-            PaperTemplate.SYLLABUS_CYCLE -> {
-                // Ciclo de Estudos & Metas de Edital
-                val padX = w * 0.04f
-                val fullW = w - padX * 2
-                val topY = h * 0.05f
-                val cycleH = h * 0.14f
-                val bGap = w * 0.02f
-                val bW = (fullW - bGap * 3) / 4f
-                for (b in 0 until 4) {
-                    val bx = padX + b * (bW + bGap)
-                    drawRect(accent.copy(alpha = 0.15f), Offset(bx, topY), androidx.compose.ui.geometry.Size(bW, cycleH))
-                    drawRect(accent, Offset(bx, topY), androidx.compose.ui.geometry.Size(bW, cycleH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
-                    drawLabel("CICLO ${b + 1}", bx + bW * 0.5f, topY + 15.dp.toPx(), 8.2f, alignCenter = true)
-                }
-                val tblY = topY + cycleH + h * 0.03f
-                val hdrH = (h * 0.045f).coerceIn(6.dp.toPx(), 20.dp.toPx())
-                drawRect(accent.copy(alpha = 0.22f), Offset(padX, tblY), androidx.compose.ui.geometry.Size(fullW, hdrH))
-                val c1 = padX + fullW * 0.52f
-                val c2 = c1 + fullW * 0.24f
-                drawLabel("TÓPICO DO EDITAL VERTICALIZADO", padX + 6.dp.toPx(), tblY + hdrH * 0.72f, 8.5f)
-                drawLabel("CUMPRIDO", c1 + 6.dp.toPx(), tblY + hdrH * 0.72f, 8.5f)
-                drawLabel("% ACERTO", c2 + 6.dp.toPx(), tblY + hdrH * 0.72f, 8.5f)
-                val rStep = if (isFullPage) 24.dp.toPx() else (h - tblY - hdrH - padX) / 6f
-                var y = tblY + hdrH
-                val boxSz = (rStep * 0.45f).coerceIn(3.dp.toPx(), 11.dp.toPx())
-                while (y + rStep <= h - padX) {
-                    drawLine(line, Offset(padX, y + rStep), Offset(padX + fullW, y + rStep), 1.dp.toPx())
-                    drawRect(accent, Offset(c1 + (c2 - c1 - boxSz) * 0.5f, y + (rStep - boxSz) * 0.5f), androidx.compose.ui.geometry.Size(boxSz, boxSz), style = androidx.compose.ui.graphics.drawscope.Stroke(1.1.dp.toPx()))
-                    y += rStep
-                }
-                drawLine(line, Offset(c1, tblY), Offset(c1, y), 1.dp.toPx())
-                drawLine(line, Offset(c2, tblY), Offset(c2, y), 1.dp.toPx())
-            }
-            PaperTemplate.ESSAY_SHEET -> {
-                // Caderno de Redação & Peças Práticas
-                val padX = w * 0.04f
-                val leftM = w * 0.14f
-                val rightM = w - padX
-                val topY = h * 0.06f
-                val botY = h * 0.80f
-                drawLabel("FOLHA DE REDAÇÃO OFICIAL & PEÇA PRÁTICA (1 A 30 LINHAS)", padX + 4.dp.toPx(), topY - 6.dp.toPx(), 8.8f)
-                drawRect(line, Offset(padX, topY), androidx.compose.ui.geometry.Size(rightM - padX, botY - topY), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
-                drawLine(accent, Offset(leftM, topY), Offset(leftM, botY), 1.4.dp.toPx())
-                val rStep = if (isFullPage) step * 0.9f else (botY - topY) / 9f
-                var y = topY + rStep
-                var lineNum = 1
-                while (y < botY) {
-                    drawLine(line, Offset(padX, y), Offset(rightM, y), 1.dp.toPx())
-                    if (isFullPage && lineNum <= 30) {
-                        drawLabel(String.format("%02d", lineNum++), padX + (leftM - padX) * 0.5f, y - 4.dp.toPx(), 8f, bold = false, alignCenter = true)
-                    } else {
-                        drawCircle(accent.copy(alpha = 0.45f), 1.6.dp.toPx(), Offset(padX + (leftM - padX) * 0.5f, y - rStep * 0.45f))
-                    }
-                    y += rStep
-                }
-                val footH = h - botY - padX * 1.5f
-                drawRect(accent.copy(alpha = 0.14f), Offset(padX, botY + 6.dp.toPx()), androidx.compose.ui.geometry.Size(rightM - padX, footH))
-                drawRect(accent, Offset(padX, botY + 6.dp.toPx()), androidx.compose.ui.geometry.Size(rightM - padX, footH), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
-                drawLabel("ESPELHO DE CORREÇÃO • COMPETÊNCIAS & NOTA FINAL:", padX + 8.dp.toPx(), botY + 22.dp.toPx(), 8.8f)
-            }
-            else -> {}
-        }
-    }
-}
-
-private sealed class UnifiedTemplateChoice(
-    val spec: String,
-    val title: String,
-    val subtitle: String,
-    val category: String,
-    val pageCount: Int,
-    val isLandscape: Boolean,
-    val proceduralTemplate: PaperTemplate? = null,
-) {
-    class PdfPlannerChoice(p: com.daniellucas.dlnotes.data.BuiltInPdfPlanner) : UnifiedTemplateChoice(
-        spec = p.paperSpec,
-        title = p.title,
-        subtitle = p.subtitle,
-        category = p.category,
-        pageCount = p.pageCount,
-        isLandscape = p.isLandscape,
-        proceduralTemplate = null
-    )
-
-    class ProceduralChoice(tpl: PaperTemplate) : UnifiedTemplateChoice(
-        spec = tpl.name,
-        title = tpl.label,
-        subtitle = tpl.category,
-        category = "Básicos",
-        pageCount = 1,
-        isLandscape = false,
-        proceduralTemplate = tpl
-    )
-}
-
-@Composable
-fun TemplatesPickerDialog(
-    selected: PaperTemplate,
-    currentSpec: String = "",
-    onPick: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var cat by remember { mutableStateOf("Todos") }
-    var searchQuery by remember { mutableStateOf("") }
-    var tempSpec by remember(selected, currentSpec) {
-        mutableStateOf(
-            if (currentSpec.startsWith("custom_") || currentSpec.startsWith("asset_pdf:")) currentSpec
-            else selected.name
-        )
-    }
-    val imgTemplateLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    copyImageUriToAttachments(ctx, uri)
-                }
-                onPick("custom_img:$path")
-            }
-        }
-    }
-    val pdfTemplateLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val (path, _) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    copyUriToAttachments(ctx, uri, "pdf")
-                }
-                onPick("custom_pdf:$path")
-            }
-        }
-    }
-    val categories = com.daniellucas.dlnotes.data.BuiltInPdfPlanners.categories
-    val allChoices = remember {
-        val pdfChoices = com.daniellucas.dlnotes.data.BuiltInPdfPlanners.all.map { UnifiedTemplateChoice.PdfPlannerChoice(it) }
-        val basicChoices = PaperTemplate.entries.map { UnifiedTemplateChoice.ProceduralChoice(it) }
-        pdfChoices + basicChoices
-    }
-    val filtered = remember(cat, searchQuery) {
-        val q = searchQuery.trim()
-        allChoices.filter { item ->
-            val matchCat = cat == "Todos" || item.category == cat
-            val matchSearch = q.isEmpty() ||
-                item.title.contains(q, ignoreCase = true) ||
-                item.subtitle.contains(q, ignoreCase = true) ||
-                item.category.contains(q, ignoreCase = true)
-            matchCat && matchSearch
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(26.dp),
-        title = {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Planners & Modelos de Página", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("${filtered.size} modelos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Botões para importar modelo personalizado por Imagem (PNG/JPG/JPEG) ou PDF
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = { imgTemplateLauncher.launch(arrayOf("image/*")) },
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Image, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Importar Imagem", style = MaterialTheme.typography.labelMedium)
-                    }
-                    FilledTonalButton(
-                        onClick = { pdfTemplateLauncher.launch(arrayOf("application/pdf")) },
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.PictureAsPdf, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Importar PDF", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar planner, matéria ou cor (ex: Dark, Matcha, Creme)...", style = MaterialTheme.typography.bodySmall) },
-                    leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Default.Close, "Limpar", Modifier.size(16.dp))
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    categories.forEach { c ->
-                        val isSel = cat == c
-                        FilterChip(
-                            selected = isSel,
-                            onClick = { cat = c },
-                            label = { Text(c, style = MaterialTheme.typography.labelMedium) },
-                            shape = CircleShape
-                        )
-                    }
-                }
-
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxWidth().height(380.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    itemsIndexed(filtered, key = { _, it -> it.spec }) { idx, item ->
-                        val isSel = tempSpec == item.spec
-                        val isLockedTest = com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && (
-                            (item.proceduralTemplate != null && item.proceduralTemplate !in setOf(PaperTemplate.BLANK, PaperTemplate.LINED, PaperTemplate.DAILY_PLANNER, PaperTemplate.WEEKLY_PLANNER)) ||
-                            (item.proceduralTemplate == null && idx >= 4)
-                        )
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    if (isLockedTest) {
-                                        android.widget.Toast.makeText(ctx, "Disponível na versão completa", android.widget.Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        tempSpec = item.spec
-                                    }
-                                }
-                                .padding(3.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(0.74f),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                    shadowElevation = 2.dp,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .border(
-                                            if (isSel) 2.5.dp else 1.dp,
-                                            if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                            RoundedCornerShape(10.dp)
-                                        )
-                                ) {
-                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        if (item.proceduralTemplate != null) {
-                                            PaperBackground(item.proceduralTemplate, Modifier.fillMaxSize())
-                                        } else {
-                                            PaperBackground(
-                                                PaperTemplate.BLANK,
-                                                modifier = if (item.isLandscape) Modifier.fillMaxWidth().aspectRatio(1.414f) else Modifier.fillMaxSize(),
-                                                customSpec = item.spec,
-                                                pageIndex = 0,
-                                                previewMode = true
-                                            )
-                                        }
-                                    }
-                                }
-                                if (item.pageCount > 1) {
-                                    Surface(
-                                        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 0.dp),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.align(Alignment.TopEnd)
-                                    ) {
-                                        Text(
-                                            text = "${item.pageCount} pág.",
-                                            fontSize = 8.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                } else if (isLockedTest) {
-                                    Surface(
-                                        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 0.dp),
-                                        color = Color(0xFFFF8F00),
-                                        modifier = Modifier.align(Alignment.TopEnd)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Lock,
-                                            contentDescription = "Bloqueado na versão de teste",
-                                            tint = Color.White,
-                                            modifier = Modifier.padding(3.dp).size(11.dp)
-                                        )
-                                    }
-                                } else if (item.isLandscape) {
-                                    Surface(
-                                        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 8.dp, bottomStart = 8.dp, bottomEnd = 0.dp),
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.align(Alignment.TopEnd)
-                                    ) {
-                                        Text(
-                                            text = "Paisagem",
-                                            fontSize = 7.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSecondary,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                item.title,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onPick(tempSpec) },
-                shape = CircleShape
-            ) { Text("Aplicar") }
-        }
-    )
-}
-
-@Composable
-private fun ShareNoteDialog(
-    title: String,
-    plain: String,
-    onShareText: () -> Unit,
-    onSavePng: () -> Unit,
-    onPrint: () -> Unit,
-    onExportPdf: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(26.dp),
-        title = {
-            Text("Compartilhar", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                // Pré-visualização central da nota estilo Tela 8 da referência
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 3.dp,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .width(170.dp)
-                        .height(210.dp)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                ) {
-                    Column(Modifier.fillMaxSize().padding(14.dp)) {
-                        Text(
-                            title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        HorizontalDivider()
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            plain.ifBlank { "Documento / Anotações S Pen" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 7
-                        )
-                    }
-                }
-
-                // 4 ações circulares inspiradas na Tela 8 (Compartilhar texto, Salvar imagem, Imprimir, Exportar PDF)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    @Composable
-                    fun ShareCircleBtn(
-                        icon: androidx.compose.ui.graphics.vector.ImageVector,
-                        bgColor: Color,
-                        label: String,
-                        onClick: () -> Unit
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(68.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(onClick = onClick)
-                                .padding(vertical = 4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(bgColor),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp))
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 2
-                            )
-                        }
-                    }
-
-                    ShareCircleBtn(Icons.Default.Share, Color(0xFF2563EB), "Texto / Link", onShareText)
-                    ShareCircleBtn(Icons.Default.Image, Color(0xFF16A34A), "Imagem PNG", onSavePng)
-                    ShareCircleBtn(Icons.Default.Print, Color(0xFF1E3A8A), "Imprimir", onPrint)
-                    ShareCircleBtn(Icons.Default.PictureAsPdf, Color(0xFFE11D48), "Exportar PDF", onExportPdf)
-                }
-            }
-        },
-        confirmButton = {
-            FilledTonalButton(
-                onClick = onDismiss,
-                shape = CircleShape,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Cancelar")
-            }
-        }
-    )
-}
-
-@Composable
-private fun StickyTextBoxCard(
-    item: NoteAttachment.TextBoxItem,
-    editable: Boolean,
-    onClick: () -> Unit,
-    onToggleCollapse: () -> Unit = {},
-    onDelete: () -> Unit = {},
-    onMove: (Float, Float) -> Unit,
-) {
-    val bg = Color(item.bgColor)
-    val fg = Color(item.textColor)
-    val curMove by rememberUpdatedState(onMove)
-    val dragMod = if (editable) Modifier.pointerInput(item.id) {
-        detectDragGestures { change, dragAmount ->
-            change.consume()
-            curMove(dragAmount.x, dragAmount.y)
-        }
-    } else Modifier
-
-    if (item.collapsed) {
-        Surface(
-            shape = CircleShape,
-            color = if (bg.alpha > 0.2f) bg else MaterialTheme.colorScheme.secondaryContainer,
-            shadowElevation = 4.dp,
-            modifier = dragMod.clickable { onToggleCollapse() }
-        ) {
-            Row(
-                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(Icons.Default.StickyNote2, null, tint = fg, modifier = Modifier.size(15.dp))
-                Text(
-                    text = item.title.ifBlank { item.text.ifBlank { "Nota" } },
-                    color = fg,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 120.dp)
-                )
-                Icon(Icons.Default.KeyboardArrowDown, "Expandir nota", tint = fg, modifier = Modifier.size(16.dp))
-            }
-        }
-        return
-    }
-
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = bg,
-        shadowElevation = if (bg.alpha > 0.2f) 4.dp else 0.dp,
-        modifier = Modifier
-            .widthIn(min = 120.dp, max = 240.dp)
-            .then(dragMod)
-            .clickable(enabled = editable) { onClick() }
-    ) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(Icons.Default.DragIndicator, null, tint = fg.copy(alpha = 0.55f), modifier = Modifier.size(13.dp))
-                Text(
-                    text = item.title.ifBlank { "Resumo" },
-                    color = fg.copy(alpha = 0.78f),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = onToggleCollapse, modifier = Modifier.size(20.dp)) {
-                    Icon(Icons.Default.KeyboardArrowUp, "Recolher nota", tint = fg.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
-                }
-                if (editable) {
-                    IconButton(onClick = onDelete, modifier = Modifier.size(20.dp)) {
-                        Icon(Icons.Default.Close, "Excluir nota", tint = fg.copy(alpha = 0.75f), modifier = Modifier.size(14.dp))
-                    }
-                }
-            }
-            Text(
-                text = item.text.ifBlank { "Toque para escrever…" },
-                color = fg,
-                fontSize = item.fontSizeSp.sp,
-                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun TextBoxEditDialog(
-    item: NoteAttachment.TextBoxItem,
-    onSave: (NoteAttachment.TextBoxItem) -> Unit,
-    onDelete: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var title by remember(item.id) { mutableStateOf(item.title) }
-    var text by remember(item.id) { mutableStateOf(item.text) }
-    var collapsed by remember(item.id) { mutableStateOf(item.collapsed) }
-    var bgColor by remember(item.id) { mutableIntStateOf(item.bgColor) }
-    var textColor by remember(item.id) { mutableIntStateOf(item.textColor) }
-    val bgChoices = listOf(
-        0xFFFFF59D.toInt() to 0xFF1E1E1E.toInt(), // Amarelo
-        0xFFBAE6FD.toInt() to 0xFF0F172A.toInt(), // Azul
-        0xFFFBCFE8.toInt() to 0xFF1F2937.toInt(), // Rosa
-        0xFFBBF7D0.toInt() to 0xFF14532D.toInt(), // Verde
-        0xFFFFFFFF.toInt() to 0xFF111827.toInt(), // Branco
-        0x00000000 to 0xFF111827.toInt(),         // Transparente
-    )
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Nota adesiva / Resumo") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Título / rótulo (opcional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    placeholder = { Text("Digite seu resumo ou anotação…") },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    bgChoices.forEach { (bg, fg) ->
-                        val sel = bgColor == bg
-                        Box(
-                            Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(if (bg == 0) Color.Transparent else Color(bg))
-                                .border(if (sel) 2.5.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else Color.Gray, CircleShape)
-                                .clickable { bgColor = bg; textColor = fg },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (bg == 0) Text("T", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Recolher ao salvar (mostrar só selo)", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = collapsed, onCheckedChange = { collapsed = it })
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(item.copy(title = title.trim(), text = text, collapsed = collapsed, bgColor = bgColor, textColor = textColor)) }) {
-                Text("Salvar")
-            }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onDelete) { Text("Excluir", color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = onDismiss) { Text("Cancelar") }
-            }
-        }
-    )
 }

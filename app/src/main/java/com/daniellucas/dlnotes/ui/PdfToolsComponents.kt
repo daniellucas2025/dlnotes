@@ -39,6 +39,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TipIconButton(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = modifier, content = content)
+    }
+}
+
 private data class OrganizerPageEntry(
     val uid: String = UUID.randomUUID().toString(),
     val spec: PdfPageSpec,
@@ -330,3 +348,126 @@ fun PdfExportRangeDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
 }
+
+data class FlashcardItem(val pageIndex: Int, val prompt: String, val answer: String)
+
+@Composable
+fun FlashcardsReviewDialog(
+    cards: List<FlashcardItem>,
+    onJumpToPage: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var idx by remember { mutableIntStateOf(0) }
+    var revealed by remember { mutableStateOf(false) }
+    val cur = cards.getOrNull(idx)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (cards.isEmpty()) "Revisão Ativa" else "Flashcard ${idx + 1} de ${cards.size}",
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            if (cur == null) {
+                Text("Adicione caixas de texto ou fitas de estudo nas páginas para revisar aqui como flashcards.")
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Página ${cur.pageIndex + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(cur.prompt, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            if (revealed) {
+                                HorizontalDivider()
+                                Text(cur.answer, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        OutlinedButton(onClick = { revealed = !revealed }) {
+                            Text(if (revealed) "Ocultar resposta" else "Revelar resposta")
+                        }
+                        TextButton(onClick = { onJumpToPage(cur.pageIndex) }) {
+                            Text("Ver página")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (cur != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (idx > 0) {
+                        TextButton(onClick = { idx--; revealed = false }) { Text("Anterior") }
+                    }
+                    Button(onClick = {
+                        if (idx < cards.lastIndex) {
+                            idx++
+                            revealed = false
+                        } else {
+                            onDismiss()
+                        }
+                    }) {
+                        Text(if (idx < cards.lastIndex) "Próximo" else "Concluir")
+                    }
+                }
+            } else {
+                Button(onClick = onDismiss) { Text("Fechar") }
+            }
+        },
+        dismissButton = { if (cur != null) TextButton(onClick = onDismiss) { Text("Sair") } }
+    )
+}
+
+@Composable
+fun HandwritingOcrDialog(
+    recognizedText: String?,
+    scanning: Boolean,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val matchingLines = remember(recognizedText, query) {
+        val text = recognizedText.orEmpty()
+        if (query.isBlank()) text.lines().filter { it.isNotBlank() }
+        else text.lines().filter { it.contains(query, ignoreCase = true) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Buscar na escrita à mão (OCR)", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (scanning) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                        Text("Reconhecendo texto manuscrito offline...", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Pesquisar palavra manuscrita") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (matchingLines.isEmpty()) {
+                        Text("Nenhum texto manuscrito encontrado.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        LazyVerticalGrid(columns = GridCells.Fixed(1), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            itemsIndexed(matchingLines) { _, line ->
+                                Surface(tonalElevation = 1.dp, shape = MaterialTheme.shapes.small) {
+                                    Text(line, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } }
+    )
+}
+

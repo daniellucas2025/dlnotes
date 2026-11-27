@@ -930,26 +930,28 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                 }
 
                 var pendingUnlockNoteId by remember { mutableStateOf<String?>(null) }
-                val unlockLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-                    if (res.resultCode == Activity.RESULT_OK) {
-                        pendingUnlockNoteId?.let(onOpen)
-                    }
-                    pendingUnlockNoteId = null
-                }
                 fun openNoteSafely(n: Note) {
                     if (!n.isLocked) {
                         onOpen(n.id)
                         return
                     }
-                    val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                    @Suppress("DEPRECATION")
-                    val intent = km?.takeIf { it.isDeviceSecure }?.createConfirmDeviceCredentialIntent("DL Notes", "Desbloquear nota protegida")
-                    if (intent != null) {
+                    if (hasNoteLockPassword(ctx)) {
                         pendingUnlockNoteId = n.id
-                        unlockLauncher.launch(intent)
                     } else {
                         onOpen(n.id)
                     }
+                }
+                if (pendingUnlockNoteId != null) {
+                    VerifyNotePasswordDialog(
+                        title = "Nota bloqueada",
+                        confirmLabel = "Abrir",
+                        onVerified = {
+                            val id = pendingUnlockNoteId
+                            pendingUnlockNoteId = null
+                            if (id != null) onOpen(id)
+                        },
+                        onDismiss = { pendingUnlockNoteId = null }
+                    )
                 }
 
                 @Composable
@@ -1045,12 +1047,42 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     // Sidebar retrátil tanto no celular quanto no tablet
     ModalNavigationDrawer(drawerState = drawerState, gesturesEnabled = draggingFolder == null && sidebarMenuFolder == null, drawerContent = { SidebarContent() }) { MainScaffold() }
 
+    var pendingLockToggleNote by remember { mutableStateOf<Note?>(null) }
+    var showCreatePassForNote by remember { mutableStateOf<Note?>(null) }
+    pendingLockToggleNote?.let { target ->
+        VerifyNotePasswordDialog(
+            title = "Desbloquear nota",
+            confirmLabel = "Desbloquear",
+            onVerified = {
+                vm.toggleLock(target)
+                pendingLockToggleNote = null
+            },
+            onDismiss = { pendingLockToggleNote = null }
+        )
+    }
+    showCreatePassForNote?.let { target ->
+        CreateNotePasswordDialog(
+            onCreated = {
+                if (!target.isLocked) vm.toggleLock(target)
+                showCreatePassForNote = null
+            },
+            onDismiss = { showCreatePassForNote = null }
+        )
+    }
+
     menuNote?.let { n ->
         ModalBottomSheet(onDismissRequest = { menuNote = null }) {
             ListItem({ Text(if (n.pinned) "Desafixar" else "Fixar no topo") }, leadingContent = { Icon(Icons.Default.PushPin, null) },
                 modifier = Modifier.clickable { vm.togglePin(n); menuNote = null })
             ListItem({ Text(if (n.isLocked) "Desbloquear nota" else "Bloquear nota") }, leadingContent = { Icon(if (n.isLocked) Icons.Default.LockOpen else Icons.Default.Lock, null) },
-                modifier = Modifier.clickable { vm.toggleLock(n); menuNote = null })
+                modifier = Modifier.clickable {
+                    menuNote = null
+                    if (n.isLocked) {
+                        if (hasNoteLockPassword(ctx)) pendingLockToggleNote = n else vm.toggleLock(n)
+                    } else {
+                        if (hasNoteLockPassword(ctx)) vm.toggleLock(n) else showCreatePassForNote = n
+                    }
+                })
             ListItem({ Text("Capa da nota") }, leadingContent = { Icon(Icons.AutoMirrored.Filled.MenuBook, null) },
                 modifier = Modifier.clickable { coverNoteTarget = n; menuNote = null })
             ListItem({ Text("Mover para pasta") }, leadingContent = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null) },
@@ -1634,9 +1666,9 @@ private fun SamsungFolderCard(
     }
 }
 
-private data class CoverTriPalette(val name: String, val base: Color, val accent1: Color, val accent2: Color)
+internal data class CoverTriPalette(val name: String, val base: Color, val accent1: Color, val accent2: Color)
 
-private val CoverTriPalettes = listOf(
+internal val CoverTriPalettes = listOf(
     CoverTriPalette("Safira", Color(0xFF94A3B8), Color(0xFF1E3A8A), Color(0xFF334155)),
     CoverTriPalette("Sálvia", Color(0xFFA8A29E), Color(0xFF5F7A6E), Color(0xFF2F3E38)),
     CoverTriPalette("Terracota", Color(0xFF9CA3AF), Color(0xFFC25E4C), Color(0xFF3B2F4A)),
@@ -1649,13 +1681,13 @@ private val CoverTriPalettes = listOf(
     CoverTriPalette("Esmeralda", Color(0xFFA7F3D0), Color(0xFF047857), Color(0xFF064E3B)),
 )
 
-private val CoverStickers = listOf(
+internal val CoverStickers = listOf(
     "", "📝", "💼", "🏛️", "📖", "🛒", "📅", "✈️", "🗓️", "🏋️", "💰", "⚖️"
 )
 
-private data class CoverTemplateSpec(val paletteIdx: Int, val tabIdx: Int, val layoutIdx: Int, val stickerIdx: Int)
+internal data class CoverTemplateSpec(val paletteIdx: Int, val tabIdx: Int, val layoutIdx: Int, val stickerIdx: Int)
 
-private fun parseCoverTemplate(spec: String): CoverTemplateSpec? {
+internal fun parseCoverTemplate(spec: String): CoverTemplateSpec? {
     if (!spec.startsWith("tpl:")) return null
     val parts = spec.removePrefix("tpl:").split(",")
     if (parts.size < 4) return null
@@ -1669,7 +1701,7 @@ private fun parseCoverTemplate(spec: String): CoverTemplateSpec? {
     }.getOrNull()
 }
 
-private fun parseCustomCover(spec: String): Triple<Color, Color, Color>? {
+internal fun parseCustomCover(spec: String): Triple<Color, Color, Color>? {
     if (!spec.startsWith("custom:")) return null
     val parts = spec.removePrefix("custom:").split(",")
     if (parts.size < 3) return null
@@ -1679,7 +1711,7 @@ private fun parseCustomCover(spec: String): Triple<Color, Color, Color>? {
 }
 
 @Composable
-private fun CoverDesignCanvas(
+internal fun CoverDesignCanvas(
     palette: CoverTriPalette,
     tabIdx: Int,
     layoutIdx: Int,
@@ -1985,207 +2017,6 @@ fun CoverPickerDialog(
             }
         }
     )
-}
-
-private fun formatRelativeDate(ts: Long): String {
-    val cal = java.util.Calendar.getInstance()
-    val todayYear = cal.get(java.util.Calendar.YEAR)
-    val todayDay = cal.get(java.util.Calendar.DAY_OF_YEAR)
-    cal.timeInMillis = ts
-    val y = cal.get(java.util.Calendar.YEAR)
-    val d = cal.get(java.util.Calendar.DAY_OF_YEAR)
-    val timeStr = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ts))
-    return when {
-        y == todayYear && d == todayDay -> "Hoje, $timeStr"
-        y == todayYear && d == todayDay - 1 -> "Ontem, $timeStr"
-        System.currentTimeMillis() - ts in 0L..(7L * 24L * 3600L * 1000L) -> {
-            val days = ((System.currentTimeMillis() - ts) / (24L * 3600L * 1000L)).coerceAtLeast(1)
-            "Há $days dias"
-        }
-        else -> DateFormat.getDateInstance(DateFormat.SHORT).format(Date(ts))
-    }
-}
-
-@Composable
-fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
-    val attachments = remember(n.attachments) { deserializeAttachments(n.attachments) }
-    val firstPdf = remember(attachments) { attachments.filterIsInstance<NoteAttachment.PdfItem>().firstOrNull() }
-    val firstImg = remember(attachments) { attachments.filterIsInstance<NoteAttachment.ImageItem>().firstOrNull() }
-
-    // 1. Capa personalizada (template "tpl:...", gradiente "custom:..." ou imagem da galeria)
-    if (n.cover == -1 && n.coverImage.isNotBlank() && !simple) {
-        val tpl = remember(n.coverImage) { parseCoverTemplate(n.coverImage) }
-        val custom = remember(n.coverImage) { parseCustomCover(n.coverImage) }
-        var imgBmp by remember(n.coverImage) { mutableStateOf<ImageBitmap?>(null) }
-        if (tpl == null && custom == null) {
-            LaunchedEffect(n.coverImage) {
-                imgBmp = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(n.coverImage)?.asImageBitmap() }.getOrNull() }
-            }
-        }
-        Card(modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().height(145.dp)) {
-                    when {
-                        tpl != null -> {
-                            val pal = CoverTriPalettes.getOrElse(tpl.paletteIdx) { CoverTriPalettes[0] }
-                            val st = CoverStickers.getOrElse(tpl.stickerIdx) { "" }
-                            CoverDesignCanvas(pal, tpl.tabIdx, tpl.layoutIdx, st, Modifier.fillMaxSize())
-                        }
-                        custom != null -> {
-                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(custom.first, custom.second))))
-                            Box(Modifier.fillMaxHeight().width(12.dp).background(custom.third))
-                        }
-                        imgBmp != null -> {
-                            Image(imgBmp!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        }
-                    }
-                }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(n.title.ifBlank { "Sem título" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        if (n.pinned) Icon(Icons.Default.PushPin, "Fixada", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
-                    Text(formatRelativeDate(n.updatedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        return
-    }
-
-    // 2. Capa pré-definida (1..8)
-    val cover = NoteCovers.getOrNull(n.cover)?.takeIf { n.cover > 0 }
-    if (cover != null && !simple) {
-        Card(modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().height(145.dp)
-                    .background(Brush.verticalGradient(listOf(cover.top, cover.bottom)))) {
-                    Box(Modifier.fillMaxHeight().width(12.dp).background(cover.spine))
-                }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(n.title.ifBlank { "Sem título" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        if (n.pinned) Icon(Icons.Default.PushPin, "Fixada", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
-                    Text(formatRelativeDate(n.updatedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        return
-    }
-
-    // 3. Padrão (cover == 0): mostra Página 1 do PDF, imagem ou Planner PDF como capa do card (oculto se bloqueada)
-    val isPlannerPdf = n.paper.startsWith("asset_pdf:") || n.paper.startsWith("custom_pdf:")
-    if (!n.isLocked && n.cover == 0 && !simple && (firstPdf != null || firstImg != null || isPlannerPdf)) {
-        val ctx = LocalContext.current
-        val firstSpec = firstPdf?.pages?.firstOrNull()
-        val pageIdx = firstSpec?.takeIf { it.srcPage >= 0 }?.srcPage ?: 0
-        val rot = firstSpec?.rotation ?: 0
-        var thumb by remember(firstPdf?.path, pageIdx, rot, firstImg?.path, n.paper) { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(firstPdf?.path, pageIdx, rot, firstImg?.path, n.paper) {
-            thumb = withContext(Dispatchers.IO) {
-                when {
-                    firstPdf != null -> cachedPdfPageBitmap(firstPdf.path, pageIdx, 420, rot)
-                    isPlannerPdf -> runCatching {
-                        val p = if (n.paper.startsWith("asset_pdf:")) {
-                            com.daniellucas.dlnotes.data.BuiltInPdfPlanners.resolveFile(ctx, n.paper).absolutePath
-                        } else n.paper.substringAfter(":")
-                        cachedPdfPageBitmap(p, 0, 420, 0)
-                    }.getOrNull()
-                    firstImg != null -> runCatching {
-                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeFile(firstImg.path, opts)
-                        var s = 1
-                        while (opts.outWidth / s > 420) s *= 2
-                        BitmapFactory.decodeFile(firstImg.path, BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
-                    }.getOrNull()
-                    else -> null
-                }
-            }
-        }
-        if (thumb != null) {
-            Card(modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth()) {
-                    Box(Modifier.fillMaxWidth().height(145.dp).background(Color.White)) {
-                        Image(thumb!!, "Capa Página 1", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        if (firstPdf != null) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color(0xCC1E293B),
-                                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                            ) {
-                                Text("PDF", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                            }
-                        }
-                    }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(n.title.ifBlank { "Sem título" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            if (n.pinned) Icon(Icons.Default.PushPin, "Fixada", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                        }
-                        Text(formatRelativeDate(n.updatedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            return
-        }
-    }
-
-    val bg = NoteColors.getOrElse(n.color) { Color.Unspecified }
-    val preview = n.plain.ifBlank { htmlToPlain(n.content) }
-    Card(modifier.fillMaxWidth(), colors = if (bg != Color.Unspecified) CardDefaults.cardColors(containerColor = bg, contentColor = Color.Black) else CardDefaults.cardColors()) {
-        Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (n.title.isNotBlank()) Text(n.title, style = MaterialTheme.typography.titleMedium, maxLines = if (simple) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                else Spacer(Modifier.weight(1f))
-                if (n.docType == "MINDMAP") Icon(Icons.Default.AccountTree, "Mapa mental", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                if (n.attachments.contains("\"pdf\"")) Icon(Icons.Default.PictureAsPdf, "PDF", Modifier.size(14.dp))
-                if (n.attachments.contains("\"image\"")) Icon(Icons.Default.Image, "Imagem", Modifier.size(14.dp))
-                if (n.attachments.contains("\"audio\"")) Icon(Icons.Default.Mic, "Áudio", Modifier.size(14.dp))
-                if (n.strokes.isNotBlank()) Icon(Icons.Default.Brush, "Desenho", Modifier.size(14.dp))
-                if (n.isLocked) Icon(Icons.Default.Lock, "Bloqueada", Modifier.size(14.dp).padding(start = 2.dp))
-                if (n.pinned) Icon(Icons.Default.PushPin, "Fixada", Modifier.size(15.dp).padding(start = 2.dp))
-            }
-            if (!simple) {
-                if (n.isLocked) {
-                    Text("🔒 Nota protegida", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else if (preview.isNotBlank()) {
-                    Text(preview, style = MaterialTheme.typography.bodyMedium, maxLines = 8, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(formatRelativeDate(n.updatedAt),
-                style = MaterialTheme.typography.labelSmall)
-        }
-    }
-}
-
-@Composable
-private fun CoverCardOverlay(n: Note, modifier: Modifier) {
-    Column(modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.weight(1f))
-            if (n.attachments.contains("\"pdf\"")) Icon(Icons.Default.PictureAsPdf, "PDF", Modifier.size(14.dp), tint = Color.White)
-            if (n.attachments.contains("\"image\"")) Icon(Icons.Default.Image, "Imagem", Modifier.size(14.dp), tint = Color.White)
-            if (n.attachments.contains("\"audio\"")) Icon(Icons.Default.Mic, "Áudio", Modifier.size(14.dp), tint = Color.White)
-            if (n.strokes.isNotBlank()) Icon(Icons.Default.Brush, "Desenho", Modifier.size(14.dp), tint = Color.White)
-            if (n.pinned) Icon(Icons.Default.PushPin, "Fixada", Modifier.size(15.dp).padding(start = 2.dp), tint = Color.White)
-        }
-        Spacer(Modifier.weight(1f))
-        Surface(shape = MaterialTheme.shapes.small, color = Color.White.copy(alpha = 0.9f)) {
-            Text(
-                n.title.ifBlank { "Nota sem título" },
-                style = MaterialTheme.typography.titleSmall,
-                color = Color(0xFF111827),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(n.updatedAt)),
-            style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

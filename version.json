@@ -1,7 +1,7 @@
 {
-  "versionCode": 74,
-  "versionName": "0.9.26",
-  "changelog": "• Barra fixa e barra móvel reorganizadas sem funções repetidas\n• Exportações movidas para Mais opções (⋮), deixando Inserir (+) só para conteúdo da página\n• Fita de estudo (Revelar/Ocultar) e botão Minimizar adicionados na barra móvel\n• Laser ativo automaticamente no Modo Leitura\n• Miniaturas: removido botão duplicado de grade, página em branco inserida logo abaixo da página atual e destaque corrigido",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.26-Teste.apk",
-  "mandatory": false
+  "versionCode": 81,
+  "versionName": "0.9.33",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.33-Teste.apk",
+  "mandatory": false,
+  "changelog": "• Zoom e última página aberta salvos automaticamente por nota/PDF\n• Progresso de leitura (%) discreto no indicador de página + aviso rápido ao ativar Modo Mão\n• Backup do Google Drive comprimido com GZIP + restauração direta de backup .zip local\n• Marcadores nomeados no PDF, etiquetas (tags) coloridas nas notas, biblioteca de formas/tabelas e Canvas Infinito\n• Editor modularizado para builds mais rápidos"
 }

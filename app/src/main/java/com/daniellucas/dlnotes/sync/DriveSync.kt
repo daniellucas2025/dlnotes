@@ -31,7 +31,8 @@ import kotlin.coroutines.resumeWithException
 object DriveSync {
     const val SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
     private const val SCOPE_EMAIL = "https://www.googleapis.com/auth/userinfo.email"
-    private const val BACKUP_NAME = "dlnotes_backup.json"
+    private const val BACKUP_NAME = "dlnotes_backup.json.gz"
+    private const val LEGACY_BACKUP_NAME = "dlnotes_backup.json"
     val syncProgress = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     val mediaSyncTick = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
@@ -127,7 +128,18 @@ object DriveSync {
                 })
             }.toString()
 
-            if (fileId == null) createBackupFile(token, payload) else updateBackupFile(token, fileId, payload)
+            val payloadHash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(payload.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            val prefs = ctx.getSharedPreferences("dlnotes_sync_meta", Context.MODE_PRIVATE)
+            val lastHash = prefs.getString("last_backup_hash", "") ?: ""
+            if (fileId == null) {
+                createBackupFile(token, payload)
+                prefs.edit().putString("last_backup_hash", payloadHash).apply()
+            } else if (payloadHash != lastHash) {
+                updateBackupFile(token, fileId, payload)
+                prefs.edit().putString("last_backup_hash", payloadHash).apply()
+            }
             syncProgress.value = 45
 
             // Sincroniza arquivos binários de anexos (PDF, imagens, áudios, capas) com a appDataFolder
@@ -161,27 +173,72 @@ object DriveSync {
     }
 
     private fun findBackupFileId(token: String): String? {
-        val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name%3D%27$BACKUP_NAME%27&fields=files(id)"
-        val body = http(url, "GET", token)
-        val files = JSONObject(body).optJSONArray("files") ?: return null
-        return if (files.length() > 0) files.getJSONObject(0).getString("id") else null
+        for (name in listOf(BACKUP_NAME, LEGACY_BACKUP_NAME)) {
+            val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name%3D%27$name%27&fields=files(id)"
+            val body = http(url, "GET", token)
+            val files = JSONObject(body).optJSONArray("files") ?: continue
+            if (files.length() > 0) return files.getJSONObject(0).getString("id")
+        }
+        return null
     }
 
-    private fun downloadJson(token: String, fileId: String): JSONObject =
-        JSONObject(http("https://www.googleapis.com/drive/v3/files/$fileId?alt=media", "GET", token))
+    private fun gzipBytes(text: String): ByteArray {
+        val bos = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(bos).use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        return bos.toByteArray()
+    }
+
+    private fun gunzipOrUtf8(bytes: ByteArray): String {
+        val isGzip = bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()
+        return if (isGzip) {
+            java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(bytes)).bufferedReader(Charsets.UTF_8).readText()
+        } else {
+            bytes.toString(Charsets.UTF_8)
+        }
+    }
+
+    private fun downloadJson(token: String, fileId: String): JSONObject {
+        val conn = (URL("https://www.googleapis.com/drive/v3/files/$fileId?alt=media").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+        val code = conn.responseCode
+        val bytes = (if (code in 200..299) conn.inputStream else conn.errorStream)?.readBytes() ?: ByteArray(0)
+        if (code !in 200..299) error("Drive HTTP $code: ${bytes.toString(Charsets.UTF_8)}")
+        return JSONObject(gunzipOrUtf8(bytes))
+    }
 
     private fun createBackupFile(token: String, json: String) {
         val boundary = "dlnotes_${System.currentTimeMillis()}"
         val meta = """{"name":"$BACKUP_NAME","parents":["appDataFolder"]}"""
-        val body = "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n" +
-            "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$json\r\n--$boundary--"
-        http("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", "POST", token,
-            contentType = "multipart/related; boundary=$boundary", body = body)
+        val gz = gzipBytes(json)
+        val head = ("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n" +
+            "--$boundary\r\nContent-Type: application/gzip\r\n\r\n").toByteArray(Charsets.UTF_8)
+        val tail = "\r\n--$boundary--".toByteArray(Charsets.UTF_8)
+        val payloadBytes = head + gz + tail
+        httpBytes("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", "POST", token,
+            contentType = "multipart/related; boundary=$boundary", body = payloadBytes)
     }
 
     private fun updateBackupFile(token: String, fileId: String, json: String) {
-        http("https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=media", "PATCH", token,
-            contentType = "application/json; charset=UTF-8", body = json)
+        val gz = gzipBytes(json)
+        httpBytes("https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=media", "PATCH", token,
+            contentType = "application/gzip", body = gz)
+    }
+
+    private fun httpBytes(url: String, method: String, token: String, contentType: String, body: ByteArray): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", contentType)
+            doOutput = true
+            outputStream.use { it.write(body) }
+        }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = stream?.bufferedReader()?.readText().orEmpty()
+        if (code !in 200..299) error("Drive HTTP $code: $text")
+        return text
     }
 
     private fun syncMediaFiles(ctx: Context, token: String, notes: Collection<Note>) {

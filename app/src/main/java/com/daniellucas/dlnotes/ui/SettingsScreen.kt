@@ -252,6 +252,150 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
             Switch("Salvar automaticamente", null, s.autoSave) { v -> set { it.copy(autoSave = v) } }
 
             Section("Avançado")
+            var exportingZip by remember { mutableStateOf(false) }
+            val exportZipLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/zip")
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                exportingZip = true
+                scope.launch {
+                    val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            val db = NotesDb.get(ctx)
+                            val allNotes = db.notes().all()
+                            val allFolders = db.folders().all()
+                            val rootJson = org.json.JSONObject().apply {
+                                put("exportedAt", System.currentTimeMillis())
+                                put("folders", org.json.JSONArray().apply {
+                                    allFolders.forEach { f ->
+                                        put(org.json.JSONObject().apply {
+                                            put("id", f.id); put("name", f.name); put("parentId", f.parentId)
+                                            put("color", f.color); put("updatedAt", f.updatedAt); put("deletedAt", f.deletedAt)
+                                        })
+                                    }
+                                })
+                                put("notes", org.json.JSONArray().apply {
+                                    allNotes.forEach { n ->
+                                        put(org.json.JSONObject().apply {
+                                            put("id", n.id); put("title", n.title); put("content", n.content)
+                                            put("plain", n.plain); put("folderId", n.folderId); put("color", n.color)
+                                            put("pinned", n.pinned); put("isLocked", n.isLocked)
+                                            put("strokes", n.strokes); put("attachments", n.attachments)
+                                            put("mindMapData", n.mindMapData); put("docType", n.docType)
+                                            put("paper", n.paper); put("cover", n.cover); put("coverImage", n.coverImage)
+                                            put("updatedAt", n.updatedAt); put("deletedAt", n.deletedAt)
+                                        })
+                                    }
+                                })
+                            }.toString()
+                            ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                                java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(out)).use { zos ->
+                                    zos.putNextEntry(java.util.zip.ZipEntry("dlnotes_backup.json"))
+                                    zos.write(rootJson.toByteArray(Charsets.UTF_8))
+                                    zos.closeEntry()
+                                    val addedPaths = mutableSetOf<String>()
+                                    val filesDir = ctx.filesDir
+                                    filesDir.walkTopDown().filter { it.isFile && it.extension.lowercase() in setOf("pdf", "png", "jpg", "jpeg", "m4a", "mp3", "wav", "webp") }.forEach { f ->
+                                        val rel = f.relativeTo(filesDir).path.replace("\\", "/")
+                                        if (addedPaths.add(rel)) {
+                                            zos.putNextEntry(java.util.zip.ZipEntry("media/$rel"))
+                                            f.inputStream().use { inp -> inp.copyTo(zos) }
+                                            zos.closeEntry()
+                                        }
+                                    }
+                                }
+                            }
+                            allNotes.count { it.deletedAt == null }
+                        }.getOrDefault(-1)
+                    }
+                    exportingZip = false
+                    val msg = if (count >= 0) "Backup local salvo ($count notas + mídias)!" else "Erro ao exportar backup local."
+                    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            var importingZip by remember { mutableStateOf(false) }
+            val importZipLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                importingZip = true
+                scope.launch {
+                    val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            val db = NotesDb.get(ctx)
+                            val filesDirCanonical = ctx.filesDir.canonicalPath
+                            var backupJsonStr: String? = null
+                            ctx.contentResolver.openInputStream(uri)?.use { inp ->
+                                java.util.zip.ZipInputStream(java.io.BufferedInputStream(inp)).use { zis ->
+                                    var entry = zis.nextEntry
+                                    while (entry != null) {
+                                        if (!entry.isDirectory) {
+                                            if (entry.name == "dlnotes_backup.json") {
+                                                backupJsonStr = zis.readBytes().toString(Charsets.UTF_8)
+                                            } else if (entry.name.startsWith("media/")) {
+                                                val rel = entry.name.removePrefix("media/")
+                                                val dest = java.io.File(ctx.filesDir, rel)
+                                                if (dest.canonicalPath.startsWith(filesDirCanonical)) {
+                                                    dest.parentFile?.mkdirs()
+                                                    java.io.FileOutputStream(dest).use { out -> zis.copyTo(out) }
+                                                }
+                                            }
+                                        }
+                                        zis.closeEntry()
+                                        entry = zis.nextEntry
+                                    }
+                                }
+                            }
+                            var restored = 0
+                            backupJsonStr?.let { jsonStr ->
+                                val root = org.json.JSONObject(jsonStr)
+                                val rf = root.optJSONArray("folders") ?: org.json.JSONArray()
+                                for (i in 0 until rf.length()) {
+                                    val o = rf.getJSONObject(i)
+                                    val f = Folder(
+                                        id = o.getString("id"),
+                                        name = o.optString("name", ""),
+                                        color = o.optInt("color", 0),
+                                        parentId = if (o.isNull("parentId")) null else o.optString("parentId", "").ifBlank { null },
+                                        updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+                                        deletedAt = if (o.isNull("deletedAt")) null else o.optLong("deletedAt")
+                                    )
+                                    db.folders().upsert(f)
+                                }
+                                val rn = root.optJSONArray("notes") ?: org.json.JSONArray()
+                                for (i in 0 until rn.length()) {
+                                    val o = rn.getJSONObject(i)
+                                    val n = Note(
+                                        id = o.getString("id"),
+                                        title = o.optString("title", ""),
+                                        content = o.optString("content", ""),
+                                        plain = o.optString("plain", ""),
+                                        paper = o.optString("paper", "BLANK"),
+                                        strokes = o.optString("strokes", ""),
+                                        attachments = o.optString("attachments", ""),
+                                        folderId = if (o.isNull("folderId")) null else o.optString("folderId", "").ifBlank { null },
+                                        pinned = o.optBoolean("pinned", false),
+                                        color = o.optInt("color", 0),
+                                        cover = o.optInt("cover", 0),
+                                        coverImage = o.optString("coverImage", ""),
+                                        isLocked = o.optBoolean("isLocked", false),
+                                        docType = o.optString("docType", "NOTE"),
+                                        mindMapData = o.optString("mindMapData", ""),
+                                        updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+                                        deletedAt = if (o.isNull("deletedAt")) null else o.optLong("deletedAt")
+                                    )
+                                    db.notes().upsert(n)
+                                    if (n.deletedAt == null) restored++
+                                }
+                            }
+                            restored
+                        }.getOrDefault(-1)
+                    }
+                    importingZip = false
+                    val msg = if (count >= 0) "Backup restaurado ($count notas)!" else "Erro ao restaurar arquivo .zip."
+                    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
             ListItem(
                 headlineContent = { Text("Backup e restauração") },
                 supportingContent = {
@@ -262,6 +406,21 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                 },
                 modifier = Modifier.clickable {
                     if (s.googleEmail == null) connectGoogle() else vm.syncNow()
+                }
+            )
+            ListItem(
+                headlineContent = { Text(if (exportingZip) "Exportando backup local (.zip)..." else "Exportar backup completo (.zip)") },
+                supportingContent = { Text("Salva todas as notas, pastas e anexos em 1 arquivo local no tablet") },
+                modifier = Modifier.clickable(enabled = !exportingZip) {
+                    val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.getDefault()).format(Date())
+                    exportZipLauncher.launch("DLNotes_Backup_$stamp.zip")
+                }
+            )
+            ListItem(
+                headlineContent = { Text(if (importingZip) "Restaurando backup (.zip)..." else "Restaurar de arquivo .zip") },
+                supportingContent = { Text("Importa notas, pastas e anexos de um backup local .zip") },
+                modifier = Modifier.clickable(enabled = !importingZip) {
+                    importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
                 }
             )
 
@@ -275,7 +434,42 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
             Switch("Fixar favoritas no topo", null, s.pinFavoritesTop) { v -> set { it.copy(pinFavoritesTop = v) } }
 
             Section("Privacidade")
+            var hasLockPass by remember { mutableStateOf(hasNoteLockPassword(ctx)) }
+            var showCreateLockPass by remember { mutableStateOf(false) }
+            var showChangeLockPass by remember { mutableStateOf(false) }
+            if (showCreateLockPass) {
+                CreateNotePasswordDialog(
+                    onCreated = {
+                        hasLockPass = true
+                        showCreateLockPass = false
+                        android.widget.Toast.makeText(ctx, "Senha das notas criada!", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    onDismiss = { showCreateLockPass = false }
+                )
+            }
+            if (showChangeLockPass) {
+                ChangeOrRecoverNotePasswordDialog(
+                    onChanged = {
+                        hasLockPass = true
+                        showChangeLockPass = false
+                        android.widget.Toast.makeText(ctx, "Senha atualizada com sucesso!", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    onDismiss = { showChangeLockPass = false }
+                )
+            }
             Switch("Bloquear notas com biometria", "Impressão digital, rosto ou senha do aparelho", s.lockWithBiometrics) { v -> set { it.copy(lockWithBiometrics = v) } }
+            ListItem(
+                headlineContent = { Text("Senha das notas bloqueadas") },
+                supportingContent = {
+                    Text(
+                        if (hasLockPass) "Configurada • toque para alterar ou recuperar com PIN/biometria"
+                        else "Não configurada • toque para criar uma senha"
+                    )
+                },
+                modifier = Modifier.clickable {
+                    if (hasLockPass) showChangeLockPass = true else showCreateLockPass = true
+                }
+            )
 
             Section("Lixeira")
             Choice("Excluir itens da lixeira após",
@@ -324,6 +518,12 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                 } else null,
                 modifier = if (BuildConfig.IS_LIMITED_TEST && isLimited) Modifier.clickable { showActivateDialog = true } else Modifier
             )
+            if (BuildConfig.IS_LIMITED_TEST && isLimited) {
+                com.daniellucas.dlnotes.sync.LicenseContactAndComparisonSection(
+                    prefillEmail = s.googleEmail ?: "",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
 
             Section("Atualizações do App")
             var checkingUpdate by remember { mutableStateOf(false) }

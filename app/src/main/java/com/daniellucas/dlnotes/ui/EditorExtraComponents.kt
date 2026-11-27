@@ -203,6 +203,15 @@ val StudyStickers = listOf(
     StudyStickerSpec("MAT_FORMULA", "Fórmula / Cálculo", Icons.Default.Functions, 0xFF0284C7.toInt(), "stickers_vestibulares", "Médicas & Exatas"),
     StudyStickerSpec("FIS_TEOREMA", "Física & Vetores", Icons.Default.Bolt, 0xFFD97706.toInt(), "stickers_vestibulares", "Médicas & Exatas"),
     StudyStickerSpec("NEURO_MAP", "Neuro / Mnemônico", Icons.Default.Psychology, 0xFFDB2777.toInt(), "stickers_vestibulares", "Médicas & Exatas"),
+
+    // 6. Pack Formas, Chaves & Tabelas Rápidas
+    StudyStickerSpec("CHAVE_ABRE", "Chaves { }", Icons.Default.Code, 0xFF0284C7.toInt(), "stickers_diagramas", "Formas, Chaves & Tabelas"),
+    StudyStickerSpec("COLCHETE", "Colchetes [ ]", Icons.Default.DataArray, 0xFF4F46E5.toInt(), "stickers_diagramas", "Formas, Chaves & Tabelas"),
+    StudyStickerSpec("SETA_CURVA", "Seta Curva ↪", Icons.Default.TurnRight, 0xFF0D9488.toInt(), "stickers_diagramas", "Formas, Chaves & Tabelas"),
+    StudyStickerSpec("FLUXO_DECISAO", "Decisão ◇", Icons.Default.ChangeHistory, 0xFFD97706.toInt(), "stickers_diagramas", "Formas, Chaves & Tabelas"),
+    StudyStickerSpec("TABELA_2X2", "Tabela 2×2", Icons.Default.GridView, 0xFF2563EB.toInt(), "stickers_diagramas", "Formas, Chaves & Tabelas"),
+    StudyStickerSpec("TABELA_3X3", "Tabela 3×3", Icons.Default.TableChart, 0xFF7C3AED.toInt(), "stickers_diagramas", "Formas, Chaves & Tabelas"),
+    StudyStickerSpec("QUADRO_COMP", "Quadro Comparativo", Icons.Default.ViewColumn, 0xFF059669.toInt(), "stickers_diagramas", "Formas, Chaves & Tabelas"),
 )
 
 @Composable
@@ -252,19 +261,45 @@ fun DraggableStickerCard(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Surface(
-            shape = CircleShape,
-            color = bg,
+            shape = if (item.kind in setOf("TABELA_2X2", "TABELA_3X3", "QUADRO_COMP")) RoundedCornerShape(10.dp) else CircleShape,
+            color = if (item.kind in setOf("TABELA_2X2", "TABELA_3X3", "QUADRO_COMP")) MaterialTheme.colorScheme.surface else bg,
+            border = if (item.kind in setOf("TABELA_2X2", "TABELA_3X3", "QUADRO_COMP")) androidx.compose.foundation.BorderStroke(1.5.dp, bg) else null,
             shadowElevation = if (dragging) 10.dp else 4.dp,
             modifier = dragMod.clickable(enabled = editable) { showActions = !showActions }
         ) {
-            Row(
-                Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(spec.icon, spec.label, tint = Color.White, modifier = Modifier.size(16.dp))
-                if (item.kind != "SETA_DIR" && item.kind != "SETA_BAIXO") {
-                    Text(spec.label, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            when (item.kind) {
+                "TABELA_2X2", "TABELA_3X3", "QUADRO_COMP" -> {
+                    val cols = if (item.kind == "TABELA_3X3") 3 else 2
+                    val rows = if (item.kind == "TABELA_3X3") 3 else 2
+                    Column(Modifier.width(if (cols == 3) 210.dp else 170.dp)) {
+                        Box(Modifier.fillMaxWidth().background(bg).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            Text(spec.label, color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                        repeat(rows) { r ->
+                            Row(Modifier.fillMaxWidth().height(26.dp)) {
+                                repeat(cols) { c ->
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .border(0.6.dp, bg.copy(alpha = 0.45f))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(spec.icon, spec.label, tint = Color.White, modifier = Modifier.size(16.dp))
+                        if (item.kind != "SETA_DIR" && item.kind != "SETA_BAIXO") {
+                            Text(spec.label, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
@@ -343,6 +378,7 @@ fun StickerPickerDialog(
             "stickers_postits" to "Post-its Neon",
             "stickers_rotulos" to "Tags, Washi & Carimbos",
             "stickers_vestibulares" to "Médicas & Exatas",
+            "stickers_diagramas" to "Formas, Chaves & Tabelas",
         )
     }
     AlertDialog(

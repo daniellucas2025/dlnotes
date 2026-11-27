@@ -581,8 +581,10 @@ fun InkCanvas(
     onMoveSelected: (Float, Float) -> Unit = { _, _ -> },
     recordedAudioElapsedMs: () -> Long = { -1L },
     scribbleToErase: Boolean = false,
+    stabilizerEnabled: Boolean = false,
     onEraseInBounds: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onToggleTapeAt: (Float, Float) -> Boolean = { _, _ -> false },
+    onTapAudioStroke: ((Long) -> Unit)? = null,
     onAddStroke: (InkStroke) -> Unit,
     onEraseAt: (Float, Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -868,6 +870,17 @@ fun InkCanvas(
                     val isTap = active.size <= 3 && hypot(active.last().x - active.first().x, active.last().y - active.first().y) < 10f
                     if (isTap && activePen == PenType.TAPE && onToggleTapeAt(active.first().x, active.first().y)) {
                         active.clear()
+                    } else if (isTap && onTapAudioStroke != null && active.isNotEmpty()) {
+                        val tx = active.first().x; val ty = active.first().y
+                        val audioHit = strokes.lastOrNull { s ->
+                            s.recordedAtMs >= 0L && s.points.any { p -> hypot(p.x - tx, p.y - ty) <= 24f }
+                        }
+                        if (audioHit != null) {
+                            onTapAudioStroke(audioHit.recordedAtMs)
+                            active.clear()
+                        } else {
+                            onAddStroke(InkStroke(activePen, color, width, active.toList(), alpha, filled = false, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle))
+                        }
                     } else if (scribbleToErase && !wasSnapped && effectiveShape == DrawShape.FREE && activePen != PenType.TAPE && isStrikeThroughEraseGesture(active, strokes)) {
                         var mnX = Float.MAX_VALUE; var mnY = Float.MAX_VALUE
                         var mxX = -Float.MAX_VALUE; var mxY = -Float.MAX_VALUE
@@ -881,7 +894,17 @@ fun InkCanvas(
                         val isClosedShape = wasSnapped && active.size >= 5 &&
                             hypot(active.first().x - active.last().x, active.first().y - active.last().y) < 4f
                         val shouldFill = isClosedShape && (shapeFill || activePen == PenType.HIGHLIGHTER)
-                        onAddStroke(InkStroke(activePen, color, width, active.toList(), alpha, filled = shouldFill, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle))
+                        val finalPts = if (stabilizerEnabled && !wasSnapped && active.size >= 4) {
+                            buildList {
+                                add(active.first())
+                                for (i in 1 until active.lastIndex) {
+                                    val prev = active[i - 1]; val cur = active[i]; val next = active[i + 1]
+                                    add(InkPoint((prev.x + cur.x * 2f + next.x) * 0.25f, (prev.y + cur.y * 2f + next.y) * 0.25f, cur.p))
+                                }
+                                add(active.last())
+                            }
+                        } else active.toList()
+                        onAddStroke(InkStroke(activePen, color, width, finalPts, alpha, filled = shouldFill, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle))
                     }
                     active.clear()
                 }
@@ -1186,6 +1209,7 @@ fun PenToolbar(
     fitToText: Boolean = false,
     fitSize: Int = 1,
     readOnlyPanMode: Boolean = false,
+    handPanMode: Boolean = false,
     colorShortcuts: List<Int> = emptyList(),
     recentColors: List<Int> = emptyList(),
     favorites: List<PenPreset> = emptyList(),
@@ -1200,6 +1224,7 @@ fun PenToolbar(
     onFitToText: (Boolean) -> Unit = {},
     onFitSize: (Int) -> Unit = {},
     onToggleReadOnlyPan: () -> Unit = {},
+    onToggleHandPan: () -> Unit = {},
     onColor: (Int) -> Unit,
     onSaveColorShortcut: (Int) -> Unit = {},
     onWidth: (Float) -> Unit,
@@ -1218,8 +1243,57 @@ fun PenToolbar(
     onToggleRevealTapes: () -> Unit = {},
     minimized: Boolean = false,
     onToggleMinimize: () -> Unit = {},
+    stabilizerEnabled: Boolean = false,
+    onToggleStabilizer: () -> Unit = {},
+    zoomBoxEnabled: Boolean = false,
+    onToggleZoomBox: () -> Unit = {},
 ) {
     var showToolPopup by remember { mutableStateOf(false) }
+    var showCustomizeOrderDialog by remember { mutableStateOf(false) }
+    val ctxToolbar = androidx.compose.ui.platform.LocalContext.current
+    val defaultOrder = remember {
+        listOf(
+            "switch_text", "hand_pan", "pen", "highlighter", "tape",
+            "eraser", "lasso", "undo", "redo", "favorites",
+            "laser", "zoom_lock", "stabilizer", "zoom_box", "reveal_tapes", "dock"
+        )
+    }
+    var toolbarOrder by remember {
+        mutableStateOf(
+            run {
+                val saved = ctxToolbar.getSharedPreferences("dlnotes_toolbar_prefs", android.content.Context.MODE_PRIVATE)
+                    .getString("pen_toolbar_order", null)
+                    ?.split(",")
+                    ?.filter { it in defaultOrder }
+                    ?: emptyList()
+                (saved + defaultOrder.filterNot { it in saved })
+            }
+        )
+    }
+    fun persistToolbarOrder(newOrder: List<String>) {
+        toolbarOrder = newOrder
+        ctxToolbar.getSharedPreferences("dlnotes_toolbar_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString("pen_toolbar_order", newOrder.joinToString(","))
+            .apply()
+    }
+    var hiddenTools by remember {
+        mutableStateOf(
+            ctxToolbar.getSharedPreferences("dlnotes_toolbar_prefs", android.content.Context.MODE_PRIVATE)
+                .getString("pen_toolbar_hidden", "")
+                ?.split(",")
+                ?.filter { it.isNotBlank() && it != "dock" }
+                ?.toSet()
+                ?: emptySet()
+        )
+    }
+    fun persistHiddenTools(newHidden: Set<String>) {
+        hiddenTools = newHidden
+        ctxToolbar.getSharedPreferences("dlnotes_toolbar_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString("pen_toolbar_hidden", newHidden.joinToString(","))
+            .apply()
+    }
     var colorPage by remember { mutableIntStateOf(1) } // 0 = atalhos/recentes, 1..3 = paletas
     var showFullColorPicker by remember { mutableStateOf(false) }
     var lastDrawingPen by remember { mutableStateOf(PenType.BALLPOINT) }
@@ -1678,182 +1752,228 @@ fun PenToolbar(
                 tint = if (isDraggingBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        IconButton(
-            onClick = { showToolPopup = false; onSwitchToText() },
-            modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Icon(Icons.Default.Keyboard, "Modo teclado / texto", Modifier.size(17.dp))
-        }
-
-        val activeMainPenColor = if (isMainPen) color else colorOf(lastDrawingPen)
-        Box(
-            Modifier.clip(CircleShape)
-                .background(if (isMainPen) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable {
-                    // 1º toque: apenas seleciona a caneta; 2º toque na caneta já selecionada: abre as opções/cores
-                    if (isMainPen) showToolPopup = !showToolPopup
-                    else { showToolPopup = false; onPen(lastDrawingPen) }
+        toolbarOrder.forEach { itemId ->
+            if (itemId in hiddenTools) return@forEach
+            when (itemId) {
+                "switch_text" -> {
+                    IconButton(
+                        onClick = { showToolPopup = false; onSwitchToText() },
+                        modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Icon(Icons.Default.Keyboard, "Modo teclado / texto", Modifier.size(17.dp))
+                    }
                 }
-                .padding(horizontal = 5.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            PenIllustration(lastDrawingPen, Color(activeMainPenColor))
-        }
-
-        val hiColor = if (pen == PenType.HIGHLIGHTER) color else colorOf(PenType.HIGHLIGHTER)
-        Box(
-            Modifier.clip(CircleShape)
-                .background(if (pen == PenType.HIGHLIGHTER) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable {
-                    // 1º toque: apenas seleciona o marca-texto; 2º toque: abre as cores/espessura
-                    if (pen == PenType.HIGHLIGHTER) showToolPopup = !showToolPopup
-                    else { showToolPopup = false; onPen(PenType.HIGHLIGHTER) }
+                "hand_pan" -> {
+                    TipIconButton(
+                        if (handPanMode) "Desativar modo Mão (voltar a escrever/grifar)" else "Modo Mão (rolar com 1 dedo sem riscar)",
+                        onToggleHandPan,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.PanTool,
+                            "Modo Mão (rolar com 1 dedo)",
+                            tint = if (handPanMode) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
-                .padding(horizontal = 5.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            PenIllustration(PenType.HIGHLIGHTER, Color(hiColor))
-        }
-
-        val tapeColor = if (pen == PenType.TAPE) color else colorOf(PenType.TAPE)
-        Box(
-            Modifier.clip(CircleShape)
-                .background(if (pen == PenType.TAPE) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable {
-                    // 1º toque: seleciona a fita de estudo; 2º toque: abre cores/endireitar/espessura do texto
-                    if (pen == PenType.TAPE) showToolPopup = !showToolPopup
-                    else { showToolPopup = false; onPen(PenType.TAPE) }
+                "pen" -> {
+                    val activeMainPenColor = if (isMainPen) color else colorOf(lastDrawingPen)
+                    Box(
+                        Modifier.clip(CircleShape)
+                            .background(if (isMainPen) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable {
+                                if (isMainPen) showToolPopup = !showToolPopup
+                                else { showToolPopup = false; onPen(lastDrawingPen) }
+                            }
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PenIllustration(lastDrawingPen, Color(activeMainPenColor))
+                    }
                 }
-                .padding(horizontal = 5.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Default.Style, "Fita de estudo", Modifier.size(19.dp), tint = Color(tapeColor))
-        }
-
-        Box(
-            Modifier.clip(CircleShape)
-                .background(if (pen == PenType.ERASER) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable {
-                    // 1º toque: seleciona a borracha; 2º toque: abre o painel de opções da borracha
-                    if (pen == PenType.ERASER) showToolPopup = !showToolPopup
-                    else { showToolPopup = false; onPen(PenType.ERASER) }
+                "highlighter" -> {
+                    val hiColor = if (pen == PenType.HIGHLIGHTER) color else colorOf(PenType.HIGHLIGHTER)
+                    Box(
+                        Modifier.clip(CircleShape)
+                            .background(if (pen == PenType.HIGHLIGHTER) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable {
+                                if (pen == PenType.HIGHLIGHTER) showToolPopup = !showToolPopup
+                                else { showToolPopup = false; onPen(PenType.HIGHLIGHTER) }
+                            }
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PenIllustration(PenType.HIGHLIGHTER, Color(hiColor))
+                    }
                 }
-                .padding(horizontal = 5.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            PenIllustration(PenType.ERASER, Color(0xFFF472B6))
-        }
-
-        Box(
-            Modifier.clip(CircleShape)
-                .background(if (pen == PenType.LASSO) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable {
-                    // 1º toque: seleciona o laço; 2º toque: abre opções (Laço / Retângulo + parcialmente selecionados)
-                    if (pen == PenType.LASSO) showToolPopup = !showToolPopup
-                    else { showToolPopup = false; onPen(PenType.LASSO) }
+                "tape" -> {
+                    val tapeColor = if (pen == PenType.TAPE) color else colorOf(PenType.TAPE)
+                    Box(
+                        Modifier.clip(CircleShape)
+                            .background(if (pen == PenType.TAPE) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable {
+                                if (pen == PenType.TAPE) showToolPopup = !showToolPopup
+                                else { showToolPopup = false; onPen(PenType.TAPE) }
+                            }
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Style, "Fita de estudo", Modifier.size(19.dp), tint = Color(tapeColor))
+                    }
                 }
-                .padding(horizontal = 5.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            PenIllustration(PenType.LASSO, MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-
-        IconButton(onUndo, enabled = canUndo, modifier = Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.Undo, "Desfazer traço", Modifier.size(18.dp)) }
-        IconButton(onRedo, enabled = canRedo, modifier = Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.Redo, "Refazer traço", Modifier.size(18.dp)) }
-
-        // Presets rápidos de caneta (até 4 bolinhas de acesso em 1 toque; toque longo remove)
-        favorites.take(4).forEach { fav ->
-            val isCur = pen == fav.pen && color == fav.color && abs(width - fav.width) < 0.5f
-            val dotDp = (fav.width * 0.45f).coerceIn(5f, 13f).dp
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(Color(fav.color).copy(alpha = 0.18f))
-                    .border(
-                        width = if (isCur) 2.dp else 1.dp,
-                        color = if (isCur) MaterialTheme.colorScheme.primary else Color(fav.color),
-                        shape = CircleShape
-                    )
-                    .combinedClickable(
-                        onClick = { showToolPopup = false; onApplyFavorite(fav) },
-                        onLongClick = { onRemoveFavorite(fav) }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(Modifier.size(dotDp).clip(CircleShape).background(Color(fav.color)))
+                "eraser" -> {
+                    Box(
+                        Modifier.clip(CircleShape)
+                            .background(if (pen == PenType.ERASER) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable {
+                                if (pen == PenType.ERASER) showToolPopup = !showToolPopup
+                                else { showToolPopup = false; onPen(PenType.ERASER) }
+                            }
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PenIllustration(PenType.ERASER, Color(0xFFF472B6))
+                    }
+                }
+                "lasso" -> {
+                    Box(
+                        Modifier.clip(CircleShape)
+                            .background(if (pen == PenType.LASSO) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable {
+                                if (pen == PenType.LASSO) showToolPopup = !showToolPopup
+                                else { showToolPopup = false; onPen(PenType.LASSO) }
+                            }
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PenIllustration(PenType.LASSO, MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                "undo" -> {
+                    IconButton(onUndo, enabled = canUndo, modifier = Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.Undo, "Desfazer traço", Modifier.size(18.dp)) }
+                }
+                "redo" -> {
+                    IconButton(onRedo, enabled = canRedo, modifier = Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.Redo, "Refazer traço", Modifier.size(18.dp)) }
+                }
+                "favorites" -> {
+                    favorites.take(4).forEach { fav ->
+                        val isCur = pen == fav.pen && color == fav.color && abs(width - fav.width) < 0.5f
+                        val dotDp = (fav.width * 0.45f).coerceIn(5f, 13f).dp
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color(fav.color).copy(alpha = 0.18f))
+                                .border(
+                                    width = if (isCur) 2.dp else 1.dp,
+                                    color = if (isCur) MaterialTheme.colorScheme.primary else Color(fav.color),
+                                    shape = CircleShape
+                                )
+                                .combinedClickable(
+                                    onClick = { showToolPopup = false; onApplyFavorite(fav) },
+                                    onLongClick = { onRemoveFavorite(fav) }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(Modifier.size(dotDp).clip(CircleShape).background(Color(fav.color)))
+                        }
+                    }
+                    if (pen !in listOf(PenType.ERASER, PenType.LASSO, PenType.LASER)) {
+                        val curPreset = PenPreset(pen, color, width)
+                        val saved = curPreset in favorites
+                        IconButton(
+                            onClick = { if (saved) onRemoveFavorite(curPreset) else onSaveFavorite() },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                if (saved) Icons.Default.Star else Icons.Default.AddCircleOutline,
+                                if (saved) "Remover preset atual" else "Salvar caneta atual como preset rápido",
+                                Modifier.size(16.dp),
+                                tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                "laser" -> {
+                    val laserColor = if (pen == PenType.LASER) color else colorOf(PenType.LASER)
+                    Box(
+                        Modifier.clip(CircleShape)
+                            .background(if (pen == PenType.LASER) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable {
+                                if (pen == PenType.LASER) showToolPopup = !showToolPopup
+                                else { showToolPopup = false; onPen(PenType.LASER) }
+                            }
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PenIllustration(PenType.LASER, Color(laserColor))
+                    }
+                }
+                "zoom_lock" -> {
+                    TipIconButton("Bloquear/Desbloquear zoom (mover com 2 dedos)", onToggleReadOnlyPan, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            if (readOnlyPanMode) Icons.Default.Lock else Icons.Default.LockOpen,
+                            "Bloquear/Desbloquear zoom (mover com 2 dedos)",
+                            tint = if (readOnlyPanMode) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+                "stabilizer" -> {
+                    TipIconButton(if (stabilizerEnabled) "Desativar estabilizador de traço" else "Estabilizador de traço", onToggleStabilizer, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            Icons.Default.Gesture,
+                            "Estabilizador de traço",
+                            tint = if (stabilizerEnabled) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+                "zoom_box" -> {
+                    TipIconButton(if (zoomBoxEnabled) "Fechar janela de zoom" else "Janela de escrita ampliada (Zoom Box)", onToggleZoomBox, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            Icons.Default.ZoomIn,
+                            "Zoom Box",
+                            tint = if (zoomBoxEnabled) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+                "reveal_tapes" -> {
+                    if (hasStudyTapes) {
+                        TipIconButton(if (allTapesRevealed) "Ocultar fitas de estudo" else "Revelar fitas de estudo", onToggleRevealTapes, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                if (allTapesRevealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                if (allTapesRevealed) "Ocultar fitas de estudo" else "Revelar fitas de estudo",
+                                tint = if (allTapesRevealed) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+                "dock" -> {
+                    TipIconButton("Alternar posição da barra", {
+                        val order = listOf("BOTTOM", "RIGHT", "LEFT", "TOP", "FLOAT")
+                        val next = order[(order.indexOf(dock).coerceAtLeast(0) + 1) % order.size]
+                        onDockChange(next)
+                    }, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            if (dock == "FLOAT") Icons.Default.Dock else Icons.Default.OpenWith,
+                            "Alternar posição da barra (Embaixo / Lateral / Topo / Flutuante)",
+                            Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
-        if (pen !in listOf(PenType.ERASER, PenType.LASSO, PenType.LASER)) {
-            val curPreset = PenPreset(pen, color, width)
-            val saved = curPreset in favorites
-            IconButton(
-                onClick = { if (saved) onRemoveFavorite(curPreset) else onSaveFavorite() },
-                modifier = Modifier.size(26.dp)
-            ) {
-                Icon(
-                    if (saved) Icons.Default.Star else Icons.Default.AddCircleOutline,
-                    if (saved) "Remover preset atual" else "Salvar caneta atual como preset rápido",
-                    Modifier.size(16.dp),
-                    tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
 
-        val laserColor = if (pen == PenType.LASER) color else colorOf(PenType.LASER)
-        Box(
-            Modifier.clip(CircleShape)
-                .background(if (pen == PenType.LASER) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable {
-                    // 1º toque: seleciona a caneta laser; 2º toque: abre as cores
-                    if (pen == PenType.LASER) showToolPopup = !showToolPopup
-                    else { showToolPopup = false; onPen(PenType.LASER) }
-                }
-                .padding(horizontal = 5.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            PenIllustration(PenType.LASER, Color(laserColor))
-        }
-
-        IconButton(onToggleReadOnlyPan, modifier = Modifier.size(32.dp)) {
+        TipIconButton("Personalizar ordem da barra móvel", { showCustomizeOrderDialog = true }, modifier = Modifier.size(30.dp)) {
             Icon(
-                if (readOnlyPanMode) Icons.Default.Lock else Icons.Default.LockOpen,
-                "Bloquear/Desbloquear zoom (mover com 2 dedos)",
-                tint = if (readOnlyPanMode) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-        if (hasStudyTapes) {
-            IconButton(onToggleRevealTapes, modifier = Modifier.size(30.dp)) {
-                Icon(
-                    if (allTapesRevealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    if (allTapesRevealed) "Ocultar fitas de estudo" else "Revelar fitas de estudo",
-                    tint = if (allTapesRevealed) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-        }
-        // Botão rápido para alternar entre Flutuante, Lateral Esquerda, Direita, Topo e Embaixo
-        IconButton(
-            onClick = {
-                val order = listOf("BOTTOM", "RIGHT", "LEFT", "TOP", "FLOAT")
-                val next = order[(order.indexOf(dock).coerceAtLeast(0) + 1) % order.size]
-                onDockChange(next)
-            },
-            modifier = Modifier.size(30.dp)
-        ) {
-            Icon(
-                if (dock == "FLOAT") Icons.Default.Dock else Icons.Default.OpenWith,
-                "Alternar posição da barra (Embaixo / Lateral / Topo / Flutuante)",
+                Icons.Default.Tune,
+                "Personalizar ordem da barra móvel",
                 Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        IconButton(onClick = onToggleMinimize, modifier = Modifier.size(30.dp)) {
-            Icon(
-                Icons.Default.KeyboardArrowDown,
-                "Minimizar barra",
-                Modifier.size(17.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -1877,6 +1997,7 @@ fun PenToolbar(
         }
     }
 
+    val isTabletBar = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
     if (minimized) {
         Surface(
             shape = CircleShape,
@@ -1909,7 +2030,7 @@ fun PenToolbar(
             ) {
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isTabletBar) 6.dp else 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ToolbarItems()
@@ -1932,7 +2053,7 @@ fun PenToolbar(
                 Column(
                     Modifier.width(46.dp).heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (isTabletBar) 6.dp else 2.dp)
                 ) {
                     ToolbarItems()
                 }
@@ -1951,7 +2072,7 @@ fun PenToolbar(
                     SelectionBar()
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isTabletBar) 8.dp else 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ToolbarItems()
@@ -1983,6 +2104,102 @@ fun PenToolbar(
                 showFullColorPicker = false
             },
             onDismiss = { showFullColorPicker = false }
+        )
+    }
+    if (showCustomizeOrderDialog) {
+        val labelMap = remember {
+            mapOf(
+                "switch_text" to "Teclado / Texto",
+                "hand_pan" to "Modo Mão (rolar com 1 dedo)",
+                "pen" to "Caneta principal",
+                "highlighter" to "Marca-texto",
+                "tape" to "Fita de estudo",
+                "eraser" to "Borracha",
+                "lasso" to "Laço / Seleção",
+                "undo" to "Desfazer",
+                "redo" to "Refazer",
+                "favorites" to "Cores / Presets favoritos",
+                "laser" to "Caneta Laser",
+                "zoom_lock" to "Cadeado de zoom",
+                "stabilizer" to "Estabilizador de traço",
+                "zoom_box" to "Janela de zoom (Zoom Box)",
+                "reveal_tapes" to "Revelar / Ocultar fitas",
+                "dock" to "Mover posição da barra"
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showCustomizeOrderDialog = false },
+            title = { Text("Personalizar barra móvel") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(toolbarOrder.size) { idx ->
+                        val id = toolbarOrder[idx]
+                        val isHidden = id in hiddenTools
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                labelMap[id] ?: id,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isHidden) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (id != "dock") {
+                                IconButton(
+                                    onClick = {
+                                        val next = if (isHidden) hiddenTools - id else hiddenTools + id
+                                        persistHiddenTools(next)
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        if (isHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        if (isHidden) "Mostrar na barra" else "Ocultar da barra",
+                                        Modifier.size(17.dp),
+                                        tint = if (isHidden) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (idx > 0) {
+                                        val m = toolbarOrder.toMutableList()
+                                        val tmp = m[idx - 1]; m[idx - 1] = m[idx]; m[idx] = tmp
+                                        persistToolbarOrder(m)
+                                    }
+                                },
+                                enabled = idx > 0,
+                                modifier = Modifier.size(30.dp)
+                            ) { Icon(Icons.Default.KeyboardArrowUp, "Subir", Modifier.size(18.dp)) }
+                            IconButton(
+                                onClick = {
+                                    if (idx < toolbarOrder.lastIndex) {
+                                        val m = toolbarOrder.toMutableList()
+                                        val tmp = m[idx + 1]; m[idx + 1] = m[idx]; m[idx] = tmp
+                                        persistToolbarOrder(m)
+                                    }
+                                },
+                                enabled = idx < toolbarOrder.lastIndex,
+                                modifier = Modifier.size(30.dp)
+                            ) { Icon(Icons.Default.KeyboardArrowDown, "Descer", Modifier.size(18.dp)) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCustomizeOrderDialog = false }) { Text("Concluir") }
+            },
+            dismissButton = {
+                TextButton(onClick = { persistToolbarOrder(defaultOrder); persistHiddenTools(emptySet()) }) { Text("Restaurar padrão") }
+            }
         )
     }
 }

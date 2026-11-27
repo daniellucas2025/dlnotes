@@ -29,6 +29,7 @@ enum class PaperTemplate(val label: String, val category: String) {
 
     // --- 2. FOLHAS & CADERNOS ("Folhas") ---
     BLANK("Folha Lisa / Em Branco", "Folhas"),
+    INFINITE_CANVAS("Canvas Infinito (rascunho livre)", "Folhas"),
     LINED("Pautado Universitário 8mm", "Folhas"),
     GRID("Quadriculado Técnico 5mm", "Folhas"),
     DOTTED("Pontilhado Bullet Journal 5mm", "Folhas"),

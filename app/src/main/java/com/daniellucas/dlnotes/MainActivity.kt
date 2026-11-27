@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
         val pdfUri = pdfUriFrom(intent)
         val shared = if (pdfUri != null) null
             else intent?.takeIf { it.action == Intent.ACTION_SEND }?.getStringExtra(Intent.EXTRA_TEXT)
+        val widgetAction = intent?.getStringExtra("widget_action")
 
         setContent {
             val vm: NotesViewModel = viewModel()
@@ -167,6 +168,21 @@ class MainActivity : ComponentActivity() {
                             }.getOrNull()
                         }
                         if (id != null) nav.navigate("editor/$id")
+                    }
+                }
+                androidx.compose.runtime.LaunchedEffect(widgetAction) {
+                    when (widgetAction) {
+                        "new_note" -> nav.navigate("editor/new")
+                        "record_audio" -> nav.navigate("editor/new")
+                        "last_note" -> {
+                            val last = vm.notes.value.firstOrNull { it.deletedAt == null }
+                            if (last != null) {
+                                if (last.docType == "MINDMAP") nav.navigate("mindmap/${last.id}")
+                                else nav.navigate("editor/${last.id}")
+                            } else {
+                                nav.navigate("editor/new")
+                            }
+                        }
                     }
                 }
                 NavHost(nav, startDestination = if (shared != null) "editor/new?shared=1" else "list") {

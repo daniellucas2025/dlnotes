@@ -361,6 +361,27 @@ fun startVoiceRecording(ctx: Context): Pair<MediaRecorder, File> {
 }
 
 private val pdfImageCache = object : android.util.LruCache<String, ImageBitmap>(40) {}
+private val pdfAspectCache = object : android.util.LruCache<String, Float>(256) {}
+
+object AudioBookmarkBus {
+    val seekRequestMs = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+}
+
+fun getPdfPageAspectRatio(path: String, pageIndex: Int, rotationDeg: Int = 0): Float {
+    val key = "$path#$pageIndex#$rotationDeg"
+    pdfAspectCache.get(key)?.let { return it }
+    val ratio = PdfRendererPool.withRenderer(path) { r ->
+        if (pageIndex !in 0 until r.pageCount) return@withRenderer 0.707f
+        r.openPage(pageIndex).use { p ->
+            val rot = ((rotationDeg % 360) + 360) % 360
+            val w = if (rot == 90 || rot == 270) p.height.toFloat() else p.width.toFloat()
+            val h = if (rot == 90 || rot == 270) p.width.toFloat() else p.height.toFloat()
+            (w / h.coerceAtLeast(1f)).coerceIn(0.35f, 3.0f)
+        }
+    } ?: 0.707f
+    pdfAspectCache.put(key, ratio)
+    return ratio
+}
 
 private object PdfRendererPool {
     private data class Entry(val fd: ParcelFileDescriptor, val renderer: PdfRenderer, val lock: Any = Any())
@@ -420,6 +441,9 @@ fun PdfPageTile(
         ) {}
         return
     }
+    var aspect by remember(path, spec.srcPage, spec.rotation) {
+        mutableFloatStateOf(pdfAspectCache.get("$path#${spec.srcPage}#${spec.rotation}") ?: 0.707f)
+    }
     var bmp by remember(path, spec.srcPage, spec.rotation, renderWidthPx) {
         mutableStateOf(
             pdfImageCache.get("$path#${spec.srcPage}#$renderWidthPx#${spec.rotation}")
@@ -427,6 +451,9 @@ fun PdfPageTile(
         )
     }
     LaunchedEffect(path, spec.srcPage, spec.rotation, renderWidthPx) {
+        withContext(Dispatchers.IO) {
+            aspect = getPdfPageAspectRatio(path, spec.srcPage, spec.rotation)
+        }
         val key = "$path#${spec.srcPage}#$renderWidthPx#${spec.rotation}"
         if (pdfImageCache.get(key) == null) {
             bmp = withContext(Dispatchers.IO) {
@@ -446,7 +473,7 @@ fun PdfPageTile(
     if (bmp != null) {
         Image(bmp!!, "Página $pageNumber", Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth, colorFilter = colorFilter)
     } else {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.707f).background(Color.White))
+        Box(Modifier.fillMaxWidth().aspectRatio(aspect).background(Color.White))
     }
 }
 
@@ -1086,6 +1113,22 @@ fun AudioAttachmentView(item: NoteAttachment.AudioItem, editable: Boolean, onRem
     var playing by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     val player = remember(item.path) { MediaPlayer() }
+    val seekReq by AudioBookmarkBus.seekRequestMs.collectAsState()
+
+    LaunchedEffect(seekReq) {
+        val targetMs = seekReq ?: return@LaunchedEffect
+        AudioBookmarkBus.seekRequestMs.value = null
+        runCatching {
+            player.reset()
+            player.setDataSource(item.path)
+            player.prepare()
+            val safeMs = targetMs.toInt().coerceIn(0, player.duration.coerceAtLeast(1))
+            player.seekTo(safeMs)
+            player.setOnCompletionListener { playing = false; progress = 0f }
+            player.start()
+            playing = true
+        }
+    }
 
     DisposableEffect(item.path) {
         onDispose { runCatching { if (player.isPlaying) player.stop(); player.release() } }
@@ -1265,6 +1308,63 @@ suspend fun exportAndSharePdf(
             }
         }
 
+        if (pdfItems.size == 1 && !com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx)) {
+            val singlePdf = pdfItems.first()
+            val specs = if (singlePdf.pages.isNotEmpty()) singlePdf.pages else (0 until getPdfPageCount(singlePdf.path)).map { PdfPageSpec(it, 0) }
+            val hasOnlyOriginalPages = specs.all { it.srcPage >= 0 && it.rotation == 0 }
+            if (hasOnlyOriginalPages && File(singlePdf.path).exists()) {
+                val vectorOut = runCatching {
+                    com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(ctx)
+                    val outDir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+                    val outFile = File(outDir, (title.ifBlank { "Nota" }.replace(Regex("[^a-zA-Z0-9._-]"), "_")) + ".pdf")
+                    com.tom_roush.pdfbox.pdmodel.PDDocument.load(File(singlePdf.path)).use { srcDoc ->
+                        com.tom_roush.pdfbox.pdmodel.PDDocument().use { dstDoc ->
+                            specs.forEachIndexed { globalIdx, spec ->
+                                if (pageRange != null && globalIdx !in pageRange) return@forEachIndexed
+                                if (spec.srcPage !in 0 until srcDoc.numberOfPages) return@forEachIndexed
+                                val imported = dstDoc.importPage(srcDoc.getPage(spec.srcPage))
+                                val box = imported.mediaBox
+                                val editorW = 1080f
+                                val editorH = (box.height / box.width.coerceAtLeast(1f)) * editorW
+                                val yStart = globalIdx * editorH
+                                val yEnd = yStart + editorH
+                                val pageStrokes = strokes.filter { s -> s.points.any { it.y in yStart..yEnd } }
+                                if (pageStrokes.isNotEmpty()) {
+                                    val sx = box.width / editorW
+                                    val sy = box.height / editorH
+                                    com.tom_roush.pdfbox.pdmodel.PDPageContentStream(
+                                        dstDoc, imported,
+                                        com.tom_roush.pdfbox.pdmodel.PDPageContentStream.AppendMode.APPEND,
+                                        true, true
+                                    ).use { cs ->
+                                        for (st in pageStrokes) {
+                                            if (st.points.size < 2) continue
+                                            val r = android.graphics.Color.red(st.color)
+                                            val g = android.graphics.Color.green(st.color)
+                                            val b = android.graphics.Color.blue(st.color)
+                                            cs.setStrokingColor(r, g, b)
+                                            cs.setLineWidth((st.width * sx).coerceAtLeast(0.8f))
+                                            cs.setLineCapStyle(1)
+                                            cs.setLineJoinStyle(1)
+                                            cs.moveTo(st.points[0].x * sx, box.height - (st.points[0].y - yStart) * sy)
+                                            for (pi in 1 until st.points.size) {
+                                                cs.lineTo(st.points[pi].x * sx, box.height - (st.points[pi].y - yStart) * sy)
+                                            }
+                                            cs.stroke()
+                                        }
+                                    }
+                                }
+                            }
+                            dstDoc.save(outFile)
+                        }
+                    }
+                    outFile
+                }.getOrNull()
+                if (vectorOut != null && vectorOut.exists() && vectorOut.length() > 0L) {
+                    return@withContext vectorOut
+                }
+            }
+        }
         if (pdfItems.isNotEmpty()) {
             var globalIdx = 0
             for (pdf in pdfItems) {

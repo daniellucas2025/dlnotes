@@ -2,11 +2,17 @@ package com.daniellucas.dlnotes.sync
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.daniellucas.dlnotes.BuildConfig
@@ -191,6 +197,89 @@ object LicenseManager {
 }
 
 @Composable
+fun LicenseContactAndComparisonSection(
+    prefillEmail: String = "",
+    modifier: Modifier = Modifier,
+) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var showCompare by remember { mutableStateOf(false) }
+
+    fun openUrl(url: String) {
+        runCatching {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Beta vs. Versão Completa", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    TextButton(
+                        onClick = { showCompare = !showCompare },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(24.dp)
+                    ) {
+                        Text(if (showCompare) "Ocultar" else "Ver o que libera", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                if (showCompare) {
+                    Text(
+                        "• Notas e cadernos ilimitados (Beta: até 3 notas)\n" +
+                            "• Todos os adesivos, capas e carimbos liberados\n" +
+                            "• Exportação em PDF e pacotes sem restrições\n" +
+                            "• Sincronização completa e atualizações prioritárias",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Text(
+            "Ainda não tem sua chave? Solicite acesso completo:",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    val emailPart = if (prefillEmail.isNotBlank()) " Meu e-mail: $prefillEmail" else ""
+                    val msg = URLEncoder.encode(
+                        "Olá! Testei o DL Notes Beta e gostaria de adquirir a chave de acesso completo.$emailPart",
+                        "UTF-8"
+                    )
+                    openUrl("https://wa.me/5588997774322?text=$msg")
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A), contentColor = Color.White),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("WhatsApp", style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(
+                onClick = { openUrl("https://t.me/dlconcurseiro") },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Telegram", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        TextButton(
+            onClick = { openUrl("https://daniellucas2025.github.io/#dlnotes") },
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Ver página do DL Notes (daniellucas2025.github.io)", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
 fun ActivateLicenseDialog(
     initialEmail: String = "",
     onActivated: () -> Unit,
@@ -207,7 +296,10 @@ fun ActivateLicenseDialog(
         onDismissRequest = { if (!loading) onDismiss() },
         title = { Text("Ativar Licença por E-mail", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     "Informe seu e-mail e o código individual recebido para liberar todos os recursos do DL Notes.",
                     style = MaterialTheme.typography.bodySmall
@@ -229,6 +321,8 @@ fun ActivateLicenseDialog(
                 errorMsg?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
+                HorizontalDivider(Modifier.padding(vertical = 2.dp))
+                LicenseContactAndComparisonSection(prefillEmail = email.trim())
             }
         },
         confirmButton = {
