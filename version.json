@@ -1,7 +1,7 @@
 {
-  "versionCode": 69,
-  "versionName": "0.9.21",
-  "changelog": "• Sincronização agora contabiliza apenas notas e pastas ativas (ignorando itens excluídos da lixeira)\n• Arquivos/PDFs e conteúdos de notas excluídas definitivamente da lixeira são removidos também do Google Drive",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.21-Teste.apk",
+  "versionCode": 70,
+  "versionName": "0.9.22",
+  "changelog": "• Menu de opções ao segurar uma pasta na barra lateral substituído por DropdownMenu nativo (não fecha mais ao soltar o dedo)",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.22-Teste.apk",
   "mandatory": false
 }

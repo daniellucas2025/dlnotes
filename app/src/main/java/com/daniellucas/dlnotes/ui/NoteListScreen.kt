@@ -174,8 +174,6 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     val folderBounds = remember { mutableStateMapOf<String, Rect>() }
     var draggingFolder by remember { mutableStateOf<Folder?>(null) }
     var sidebarMenuFolder by remember { mutableStateOf<Folder?>(null) }
-    var sidebarMenuAnchorInRoot by remember { mutableStateOf(Offset.Zero) }
-    var sidebarMenuOpenedAtMs by remember { mutableStateOf(0L) }
     var dragStartInRoot by remember { mutableStateOf(Offset.Zero) }
     var dragPointerInRoot by remember { mutableStateOf(Offset.Zero) }
     var drawerBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
@@ -227,12 +225,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                     dragStartInRoot = startInRoot
                                     dragPointerInRoot = startInRoot
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    // Abre o menu imediatamente ao segurar (sem precisar soltar o dedo!)
-                                    sidebarMenuAnchorInRoot = Offset(
-                                        x = (b?.left ?: startInRoot.x) + with(density) { 72.dp.toPx() },
-                                        y = b?.center?.y ?: startInRoot.y
-                                    )
-                                    sidebarMenuOpenedAtMs = System.currentTimeMillis()
+                                    // Abre o DropdownMenu imediatamente ao segurar (sem fechar ao soltar o dedo)
                                     sidebarMenuFolder = f
                                 },
                                 onDrag = { change, dragAmount ->
@@ -265,15 +258,9 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             )
                         }
                         .clickable {
-                            if (sidebarMenuFolder != null) {
-                                if (System.currentTimeMillis() - sidebarMenuOpenedAtMs > 350L) {
-                                    sidebarMenuFolder = null
-                                }
-                            } else {
-                                vm.favoritesOnly.value = false
-                                vm.folderFilter.value = f.id
-                                closeDrawer()
-                            }
+                            vm.favoritesOnly.value = false
+                            vm.folderFilter.value = f.id
+                            closeDrawer()
                         }
                 ) {
                     Row(
@@ -314,6 +301,41 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             modifier = Modifier.padding(start = 8.dp)
                         )
                     }
+                }
+                DropdownMenu(
+                    expanded = isMenuThis,
+                    onDismissRequest = { sidebarMenuFolder = null },
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Criar subpasta") },
+                        onClick = {
+                            sidebarMenuFolder = null
+                            expanded[f.id] = true
+                            folderDialog = FolderDialogState(parentId = f.id)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Renomear") },
+                        onClick = {
+                            sidebarMenuFolder = null
+                            folderDialog = FolderDialogState(editing = f)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Excluir") },
+                        onClick = {
+                            sidebarMenuFolder = null
+                            deleteFolderTarget = f
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Alterar cor da pasta") },
+                        onClick = {
+                            sidebarMenuFolder = null
+                            folderColorTarget = f
+                        }
+                    )
                 }
             }
             if (hasKids && isExp) FolderTree(f.id, depth + 1)
@@ -489,86 +511,6 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                     }
                 }
             }
-                sidebarMenuFolder?.let { mf ->
-                    // Camada transparente para fechar ao tocar fora
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .clickable(
-                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                if (System.currentTimeMillis() - sidebarMenuOpenedAtMs > 350L) {
-                                    sidebarMenuFolder = null
-                                }
-                            }
-                    )
-                    val rel = sidebarMenuAnchorInRoot - drawerBoundsInRoot.topLeft
-                    val menuWidthPx = with(density) { 215.dp.toPx() }
-                    val menuHeightPx = with(density) { 205.dp.toPx() }
-                    val maxX = (drawerBoundsInRoot.width - menuWidthPx - with(density) { 10.dp.toPx() }).coerceAtLeast(16f)
-                    val maxY = (drawerBoundsInRoot.height - menuHeightPx - with(density) { 16.dp.toPx() }).coerceAtLeast(16f)
-                    val posX = rel.x.coerceIn(with(density) { 24.dp.toPx() }, maxX)
-                    val posY = (rel.y - with(density) { 24.dp.toPx() }).coerceIn(with(density) { 24.dp.toPx() }, maxY)
-
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        tonalElevation = 8.dp,
-                        shadowElevation = 12.dp,
-                        modifier = Modifier
-                            .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
-                            .width(215.dp)
-                    ) {
-                        Column(Modifier.padding(vertical = 8.dp)) {
-                            Text(
-                                "Criar subpasta",
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        sidebarMenuFolder = null
-                                        expanded[mf.id] = true
-                                        folderDialog = FolderDialogState(parentId = mf.id)
-                                    }
-                                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                            )
-                            Text(
-                                "Renomear",
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        sidebarMenuFolder = null
-                                        folderDialog = FolderDialogState(editing = mf)
-                                    }
-                                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                            )
-                            Text(
-                                "Excluir",
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        sidebarMenuFolder = null
-                                        deleteFolderTarget = mf
-                                    }
-                                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                            )
-                            Text(
-                                "Alterar cor da pasta",
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        sidebarMenuFolder = null
-                                        folderColorTarget = mf
-                                    }
-                                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                            )
-                        }
-                    }
-                }
                 draggingFolder?.let { df ->
                     val fc = FolderColors.getOrElse(df.color) { Color.Unspecified }
                     val rel = dragPointerInRoot - drawerBoundsInRoot.topLeft
