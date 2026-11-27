@@ -20,6 +20,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -257,10 +258,16 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                 }
                             )
                         }
-                        .clickable {
-                            vm.favoritesOnly.value = false
-                            vm.folderFilter.value = f.id
-                            closeDrawer()
+                        .pointerInput(f.id) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (sidebarMenuFolder == null && draggingFolder == null) {
+                                        vm.favoritesOnly.value = false
+                                        vm.folderFilter.value = f.id
+                                        closeDrawer()
+                                    }
+                                }
+                            )
                         }
                 ) {
                     Row(
@@ -1036,7 +1043,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     }
 
     // Sidebar retrátil tanto no celular quanto no tablet
-    ModalNavigationDrawer(drawerState = drawerState, gesturesEnabled = draggingFolder == null, drawerContent = { SidebarContent() }) { MainScaffold() }
+    ModalNavigationDrawer(drawerState = drawerState, gesturesEnabled = draggingFolder == null && sidebarMenuFolder == null, drawerContent = { SidebarContent() }) { MainScaffold() }
 
     menuNote?.let { n ->
         ModalBottomSheet(onDismissRequest = { menuNote = null }) {
