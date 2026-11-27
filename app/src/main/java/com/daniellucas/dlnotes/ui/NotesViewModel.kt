@@ -353,14 +353,45 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         db.notes().upsert(n.copy(deletedAt = null, folderId = if (folderActive) n.folderId else null, updatedAt = System.currentTimeMillis()))
         maybeSync()
     }
+    private suspend fun cleanupOrphanedLocalMedia() {
+        val ctx = getApplication<Application>()
+        val activeNotes = db.notes().all().filter { it.deletedAt == null || it.deletedAt > 0L }
+        val referenced = hashSetOf<String>()
+        activeNotes.forEach { note ->
+            if (note.coverImage.isNotBlank() && !note.coverImage.startsWith("custom:") && !note.coverImage.startsWith("tpl:")) {
+                referenced.add(note.coverImage.substringAfterLast('/'))
+            }
+            if (note.attachments.isNotBlank()) {
+                runCatching {
+                    val arr = org.json.JSONArray(note.attachments)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val p = obj.optString("uri").ifBlank { obj.optString("path") }
+                        if (p.isNotBlank()) referenced.add(p.substringAfterLast('/'))
+                    }
+                }
+            }
+        }
+        listOf("attachments", "covers").forEach { dirName ->
+            val dir = java.io.File(ctx.filesDir, dirName)
+            dir.listFiles()?.forEach { f ->
+                if (f.isFile && !f.name.endsWith(".tmp") && f.name !in referenced) {
+                    runCatching { f.delete() }
+                }
+            }
+        }
+    }
+
     fun deleteForever(n: Note) = viewModelScope.launch {
         db.notes().upsert(n.copy(title = "", content = "", plain = "", strokes = "", attachments = "", mindMapData = "", coverImage = "", tags = "", deletedAt = -1L, updatedAt = System.currentTimeMillis()))
+        cleanupOrphanedLocalMedia()
         maybeSync()
     }
     fun emptyTrash() = viewModelScope.launch {
         val now = System.currentTimeMillis()
         trash.value.forEach { db.notes().upsert(it.copy(title = "", content = "", plain = "", strokes = "", attachments = "", mindMapData = "", coverImage = "", tags = "", deletedAt = -1L, updatedAt = now)) }
         trashedFolders.value.forEach { db.folders().upsert(it.copy(name = "", deletedAt = -1L, updatedAt = now)) }
+        cleanupOrphanedLocalMedia()
         maybeSync()
     }
 
@@ -396,6 +427,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteFolderForever(f: Folder) = viewModelScope.launch {
         db.notes().clearFolder(f.id)
         db.folders().upsert(f.copy(deletedAt = -1L, updatedAt = System.currentTimeMillis()))
+        cleanupOrphanedLocalMedia()
         maybeSync()
     }
 

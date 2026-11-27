@@ -1,7 +1,7 @@
 {
-  "versionCode": 72,
-  "versionName": "0.9.24",
-  "changelog": "• Removida a opção duplicada \"Organizar páginas (miniaturas)\" dos 3 pontinhos\n• Botão de excluir página (inclusive páginas em branco) sempre visível nas miniaturas\n• Miniaturas otimizadas com cache leve e barra de rolagem rápida para PDFs grandes (400+ páginas)",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.24-Teste.apk",
+  "versionCode": 73,
+  "versionName": "0.9.25",
+  "changelog": "• Pool de PdfRenderer + pré-carregamento das próximas páginas (rolagem muito mais fluida em PDFs grandes)\n• Nitidez dinâmica ao dar zoom no PDF e culling horizontal no desenho\n• Indicador de página clicável (Ir para página) e exportação por página atual ou intervalo\n• Cards com data relativa e limpeza automática de anexos locais ao esvaziar a lixeira",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.25-Teste.apk",
   "mandatory": false
 }

@@ -360,7 +360,43 @@ fun startVoiceRecording(ctx: Context): Pair<MediaRecorder, File> {
     return rec to file
 }
 
-private val pdfImageCache = object : android.util.LruCache<String, ImageBitmap>(28) {}
+private val pdfImageCache = object : android.util.LruCache<String, ImageBitmap>(40) {}
+
+private object PdfRendererPool {
+    private data class Entry(val fd: ParcelFileDescriptor, val renderer: PdfRenderer, val lock: Any = Any())
+    private val map = object : LinkedHashMap<String, Entry>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean {
+            if (size > 3 && eldest != null) {
+                runCatching { eldest.value.renderer.close() }
+                runCatching { eldest.value.fd.close() }
+                return true
+            }
+            return false
+        }
+    }
+
+    fun <T> withRenderer(path: String, block: (PdfRenderer) -> T): T? {
+        val f = File(path)
+        if (!f.exists() || f.length() == 0L) return null
+        val entry = synchronized(map) {
+            map[path] ?: runCatching {
+                val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+                val renderer = PdfRenderer(fd)
+                Entry(fd, renderer).also { map[path] = it }
+            }.getOrNull()
+        } ?: return null
+        return synchronized(entry.lock) {
+            runCatching { block(entry.renderer) }.getOrElse {
+                synchronized(map) {
+                    map.remove(path)
+                    runCatching { entry.renderer.close() }
+                    runCatching { entry.fd.close() }
+                }
+                null
+            }
+        }
+    }
+}
 
 fun cachedPdfPageBitmap(path: String, pageIndex: Int, widthPx: Int = 760, rotationDeg: Int = 0): ImageBitmap? {
     val key = "$path#$pageIndex#$widthPx#$rotationDeg"
@@ -369,7 +405,13 @@ fun cachedPdfPageBitmap(path: String, pageIndex: Int, widthPx: Int = 760, rotati
 }
 
 @Composable
-fun PdfPageTile(path: String, spec: PdfPageSpec, pageNumber: Int, colorFilter: androidx.compose.ui.graphics.ColorFilter? = null) {
+fun PdfPageTile(
+    path: String,
+    spec: PdfPageSpec,
+    pageNumber: Int,
+    colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
+    renderWidthPx: Int = 760,
+) {
     if (spec.srcPage < 0) {
         Surface(
             color = Color.White,
@@ -378,13 +420,26 @@ fun PdfPageTile(path: String, spec: PdfPageSpec, pageNumber: Int, colorFilter: a
         ) {}
         return
     }
-    var bmp by remember(path, spec.srcPage, spec.rotation) {
-        mutableStateOf(pdfImageCache.get("$path#${spec.srcPage}#760#${spec.rotation}"))
+    var bmp by remember(path, spec.srcPage, spec.rotation, renderWidthPx) {
+        mutableStateOf(
+            pdfImageCache.get("$path#${spec.srcPage}#$renderWidthPx#${spec.rotation}")
+                ?: pdfImageCache.get("$path#${spec.srcPage}#760#${spec.rotation}")
+        )
     }
-    LaunchedEffect(path, spec.srcPage, spec.rotation) {
-        if (bmp == null) {
+    LaunchedEffect(path, spec.srcPage, spec.rotation, renderWidthPx) {
+        val key = "$path#${spec.srcPage}#$renderWidthPx#${spec.rotation}"
+        if (pdfImageCache.get(key) == null) {
             bmp = withContext(Dispatchers.IO) {
-                cachedPdfPageBitmap(path, spec.srcPage, 760, spec.rotation)
+                cachedPdfPageBitmap(path, spec.srcPage, renderWidthPx, spec.rotation)
+            }
+        }
+        // Pré-carrega as próximas 2 páginas em segundo plano para rolagem fluida
+        withContext(Dispatchers.IO) {
+            val total = getPdfPageCount(path)
+            for (next in (spec.srcPage + 1)..(spec.srcPage + 2)) {
+                if (next in 0 until total && pdfImageCache.get("$path#$next#$renderWidthPx#${spec.rotation}") == null) {
+                    cachedPdfPageBitmap(path, next, renderWidthPx, spec.rotation)
+                }
             }
         }
     }
@@ -422,35 +477,25 @@ fun copyUriToCovers(ctx: Context, uri: Uri): String? = runCatching {
     out.absolutePath
 }.getOrNull()
 
-fun getPdfPageCount(path: String): Int = runCatching {
-    val f = File(path)
-    if (!f.exists()) return 0
-    ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-        PdfRenderer(fd).use { it.pageCount }
-    }
-}.getOrDefault(0)
+fun getPdfPageCount(path: String): Int =
+    PdfRendererPool.withRenderer(path) { it.pageCount } ?: 0
 
-fun renderPdfPageThumbnail(path: String, pageIndex: Int, widthPx: Int = 420, rotationDeg: Int = 0): Bitmap? = runCatching {
-    val f = File(path)
-    if (!f.exists()) return null
-    ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-        PdfRenderer(fd).use { r ->
-            if (pageIndex !in 0 until r.pageCount) return null
-            r.openPage(pageIndex).use { p ->
-                val h = (p.height.toFloat() / p.width * widthPx).toInt().coerceAtLeast(1)
-                val bmp = Bitmap.createBitmap(widthPx, h, Bitmap.Config.ARGB_8888)
-                Canvas(bmp).drawColor(android.graphics.Color.WHITE)
-                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                val rot = ((rotationDeg % 360) + 360) % 360
-                if (rot == 0) bmp
-                else {
-                    val m = android.graphics.Matrix().apply { postRotate(rot.toFloat()) }
-                    Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true).also { bmp.recycle() }
-                }
+fun renderPdfPageThumbnail(path: String, pageIndex: Int, widthPx: Int = 420, rotationDeg: Int = 0): Bitmap? =
+    PdfRendererPool.withRenderer(path) { r ->
+        if (pageIndex !in 0 until r.pageCount) return@withRenderer null
+        r.openPage(pageIndex).use { p ->
+            val h = (p.height.toFloat() / p.width * widthPx).toInt().coerceAtLeast(1)
+            val bmp = Bitmap.createBitmap(widthPx, h, Bitmap.Config.ARGB_8888)
+            Canvas(bmp).drawColor(android.graphics.Color.WHITE)
+            p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            val rot = ((rotationDeg % 360) + 360) % 360
+            if (rot == 0) bmp
+            else {
+                val m = android.graphics.Matrix().apply { postRotate(rot.toFloat()) }
+                Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true).also { bmp.recycle() }
             }
         }
     }
-}.getOrNull()
 
 sealed class PdfPageOp {
     data class Existing(val pageIndex: Int, val rotationDeg: Int = 0) : PdfPageOp()
@@ -1155,7 +1200,8 @@ suspend fun exportAndSharePdf(
     plain: String,
     attachments: List<NoteAttachment>,
     strokes: List<InkStroke>,
-    paperSpec: String = ""
+    paperSpec: String = "",
+    pageRange: IntRange? = null,
 ) {
     val file = withContext(Dispatchers.IO) {
         val doc = PdfDocument()
@@ -1224,6 +1270,10 @@ suspend fun exportAndSharePdf(
             for (pdf in pdfItems) {
                 val specs = if (pdf.pages.isNotEmpty()) pdf.pages else (0 until getPdfPageCount(pdf.path)).map { PdfPageSpec(it, 0) }
                 for (spec in specs) {
+                    if (pageRange != null && globalIdx !in pageRange) {
+                        globalIdx++
+                        continue
+                    }
                     val bmp = if (spec.srcPage >= 0) renderPdfPageThumbnail(pdf.path, spec.srcPage, pageW, spec.rotation) else null
                     val curW = bmp?.width ?: pageW
                     val curH = bmp?.height ?: pageH

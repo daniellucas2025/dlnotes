@@ -201,6 +201,8 @@ fun EditorScreen(
     var stickerDialog by remember { mutableStateOf(false) }
     var internalLinkDialog by remember { mutableStateOf(false) }
     var mindMapDialog by remember { mutableStateOf(false) }
+    var jumpToPageDialog by remember { mutableStateOf(false) }
+    var pdfExportRangeDialog by remember { mutableStateOf(false) }
     var pdfColorFilterMode by remember { mutableIntStateOf(0) }
     var snapshotMode by remember { mutableStateOf(false) }
     var pomodoroOpen by remember { mutableStateOf(false) }
@@ -908,7 +910,11 @@ fun EditorScreen(
                             DropdownMenuItem({ Text("Exportar como PDF") }, leadingIcon = { Icon(Icons.Default.FileUpload, null) },
                                 onClick = {
                                     insertMenu = false
-                                    scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
+                                    if (hasPdf) {
+                                        pdfExportRangeDialog = true
+                                    } else {
+                                        scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
+                                    }
                                 })
                             DropdownMenuItem({ Text("Compartilhar Pacote (.dlnote)") }, leadingIcon = { Icon(Icons.Default.Share, null) },
                                 onClick = {
@@ -2567,7 +2573,13 @@ fun EditorScreen(
                                         if (it.width > 0 && it.height > 0) pageBoxSize = it
                                     }
                             ) {
-                                PdfPageTile(pdf.path, spec, pageNum, colorFilter = pdfReadingColorFilter(pdfColorFilterMode))
+                                PdfPageTile(
+                                    pdf.path,
+                                    spec,
+                                    pageNum,
+                                    colorFilter = pdfReadingColorFilter(pdfColorFilterMode),
+                                    renderWidthPx = if (zoom >= 1.4f) 1280 else 760
+                                )
                                 // Destaque visual das ocorrências da busca dentro do texto do PDF
                                 val pageMatches = remember(pdfSearchMatches, idx) {
                                     pdfSearchMatches.filter { it.pageIndex == idx }
@@ -3364,7 +3376,7 @@ fun EditorScreen(
                             .align(Alignment.BottomStart)
                             .padding(start = 12.dp, bottom = 12.dp)
                             .clip(CircleShape)
-                            .clickable { pdfSidebarOpen = !pdfSidebarOpen }
+                            .clickable { jumpToPageDialog = true }
                     ) {
                         Row(
                             Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -3379,6 +3391,42 @@ fun EditorScreen(
                             )
                         }
                     }
+                }
+                if (jumpToPageDialog) {
+                    val curPage = ((if (hasPdf) currentVisiblePdfPage else activePageIndex) + 1).coerceIn(1, realTotalNotePages.coerceAtLeast(1))
+                    JumpToPageDialog(
+                        currentPage = curPage,
+                        totalPages = realTotalNotePages.coerceAtLeast(1),
+                        onJump = { targetIdx ->
+                            jumpToPageDialog = false
+                            if (hasPdf) {
+                                targetPdfSearchPage = targetIdx
+                            } else {
+                                scope.launch { runCatching { listState.animateScrollToItem(targetIdx) } }
+                            }
+                        },
+                        onOpenSidebar = {
+                            jumpToPageDialog = false
+                            pdfSidebarOpen = true
+                        },
+                        onDismiss = { jumpToPageDialog = false }
+                    )
+                }
+                if (pdfExportRangeDialog) {
+                    val curPage = (currentVisiblePdfPage + 1).coerceIn(1, realTotalNotePages.coerceAtLeast(1))
+                    PdfExportRangeDialog(
+                        currentPage = curPage,
+                        totalPages = realTotalNotePages.coerceAtLeast(1),
+                        onExportAll = {
+                            pdfExportRangeDialog = false
+                            scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
+                        },
+                        onExportRange = { range ->
+                            pdfExportRangeDialog = false
+                            scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper, pageRange = range) }
+                        },
+                        onDismiss = { pdfExportRangeDialog = false }
+                    )
                 }
                 if (pdfSidebarOpen && !fullScreenMode) {
                     // Tocar fora da barra lateral de miniaturas fecha ela e mostra o conteúdo em tamanho normal
@@ -3645,201 +3693,6 @@ fun EditorScreen(
         } else {
             editingTextBoxId = null
         }
-    }
-}
-
-private data class OrganizerPageEntry(
-    val uid: String = java.util.UUID.randomUUID().toString(),
-    val spec: PdfPageSpec,
-)
-
-@Composable
-private fun PageOrganizerDialog(
-    pdf: NoteAttachment.PdfItem,
-    onApply: (List<PdfPageSpec>) -> Unit,
-    onRemovePdf: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val pages = remember { mutableStateListOf<OrganizerPageEntry>() }
-    var confirmDeletePdf by remember { mutableStateOf(false) }
-
-    LaunchedEffect(pdf.id, pdf.path) {
-        val initial = if (pdf.pages.isNotEmpty()) {
-            pdf.pages
-        } else {
-            val count = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { getPdfPageCount(pdf.path) }
-            (0 until count).map { PdfPageSpec(it, 0) }
-        }
-        pages.clear()
-        initial.forEach { pages.add(OrganizerPageEntry(spec = it)) }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Organizar páginas (${pages.size})", modifier = Modifier.weight(1f))
-                IconButton({ confirmDeletePdf = true }) {
-                    Icon(Icons.Default.DeleteForever, "Excluir PDF", tint = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(min = 260.dp, max = 440.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                    FilledTonalButton(
-                        onClick = { pages.add(OrganizerPageEntry(spec = PdfPageSpec(-1, 0))) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Add, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Página em branco")
-                    }
-                }
-                val pageBounds = remember { mutableStateMapOf<String, Rect>() }
-                var draggingUid by remember { mutableStateOf<String?>(null) }
-                var dragOffset by remember { mutableStateOf(Offset.Zero) }
-                var pointerInRoot by remember { mutableStateOf(Offset.Zero) }
-
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    userScrollEnabled = draggingUid == null,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    itemsIndexed(pages, key = { _, item -> item.uid }) { idx, entry ->
-                        val isDragging = draggingUid == entry.uid
-                        val currentIdx by rememberUpdatedState(idx)
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .zIndex(if (isDragging) 10f else 0f)
-                                .graphicsLayer {
-                                    if (isDragging) {
-                                        translationX = dragOffset.x
-                                        translationY = dragOffset.y
-                                        scaleX = 1.05f
-                                        scaleY = 1.05f
-                                    }
-                                }
-                                .onGloballyPositioned { pageBounds[entry.uid] = it.boundsInRoot() }
-                                .pointerInput(entry.uid) {
-                                    detectDragGesturesAfterLongPress(
-                                        onDragStart = { local ->
-                                            draggingUid = entry.uid
-                                            dragOffset = Offset.Zero
-                                            pointerInRoot = (pageBounds[entry.uid]?.topLeft ?: Offset.Zero) + local
-                                        },
-                                        onDrag = { change, amount ->
-                                            change.consume()
-                                            dragOffset += amount
-                                            pointerInRoot += amount
-                                            val targetUid = pageBounds.entries.firstOrNull { (u, r) ->
-                                                u != entry.uid && r.contains(pointerInRoot)
-                                            }?.key
-                                            if (targetUid != null) {
-                                                val from = pages.indexOfFirst { it.uid == entry.uid }
-                                                val to = pages.indexOfFirst { it.uid == targetUid }
-                                                if (from >= 0 && to >= 0 && from != to) {
-                                                    val item = pages.removeAt(from)
-                                                    pages.add(to, item)
-                                                }
-                                            }
-                                        },
-                                        onDragEnd = { draggingUid = null; dragOffset = Offset.Zero },
-                                        onDragCancel = { draggingUid = null; dragOffset = Offset.Zero }
-                                    )
-                                },
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isDragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                        ) {
-                            Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(Modifier.fillMaxWidth().height(110.dp).background(Color.White)) {
-                                    if (entry.spec.srcPage < 0) {
-                                        Text("Em branco", style = MaterialTheme.typography.labelSmall, color = Color.Gray,
-                                            modifier = Modifier.align(Alignment.Center))
-                                    } else {
-                                        var bmp by remember(pdf.path, entry.spec.srcPage) { mutableStateOf<ImageBitmap?>(null) }
-                                        LaunchedEffect(pdf.path, entry.spec.srcPage) {
-                                            bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                renderPdfPageThumbnail(pdf.path, entry.spec.srcPage, 220)?.asImageBitmap()
-                                            }
-                                        }
-                                        if (bmp != null) {
-                                            Image(
-                                                bmp!!, "Página ${idx + 1}",
-                                                Modifier.fillMaxSize().graphicsLayer(rotationZ = entry.spec.rotation.toFloat()),
-                                                contentScale = ContentScale.Fit
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
-                                    ) {
-                                        Text("${idx + 1}", color = Color.White, style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                    }
-                                }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                    IconButton({
-                                        val i = currentIdx
-                                        if (i > 0) { val item = pages.removeAt(i); pages.add(i - 1, item) }
-                                    }, Modifier.size(28.dp), enabled = idx > 0) {
-                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Mover antes", Modifier.size(15.dp))
-                                    }
-                                    IconButton({
-                                        val i = currentIdx
-                                        if (i < pages.lastIndex) { val item = pages.removeAt(i); pages.add(i + 1, item) }
-                                    }, Modifier.size(28.dp), enabled = idx < pages.lastIndex) {
-                                        Icon(Icons.AutoMirrored.Filled.ArrowForward, "Mover depois", Modifier.size(15.dp))
-                                    }
-                                    IconButton({
-                                        val i = currentIdx
-                                        val cur = pages[i]
-                                        pages[i] = cur.copy(spec = cur.spec.copy(rotation = (cur.spec.rotation + 90) % 360))
-                                    }, Modifier.size(28.dp)) {
-                                        Icon(Icons.AutoMirrored.Filled.RotateRight, "Girar", Modifier.size(15.dp))
-                                    }
-                                    IconButton({
-                                        val i = currentIdx
-                                        pages.add(i + 1, entry.copy(uid = java.util.UUID.randomUUID().toString()))
-                                    }, Modifier.size(28.dp)) {
-                                        Icon(Icons.Default.ContentCopy, "Duplicar", Modifier.size(15.dp))
-                                    }
-                                    IconButton({
-                                        val i = currentIdx
-                                        if (pages.size > 1 && i in pages.indices) pages.removeAt(i)
-                                    }, Modifier.size(28.dp), enabled = pages.size > 1) {
-                                        Icon(Icons.Default.Delete, "Excluir página", Modifier.size(15.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = pages.isNotEmpty(),
-                onClick = { onApply(pages.map { it.spec }) }
-            ) { Text("Aplicar") }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Cancelar") } }
-    )
-
-    if (confirmDeletePdf) {
-        AlertDialog(
-            onDismissRequest = { confirmDeletePdf = false },
-            title = { Text("Remover PDF da nota?") },
-            text = { Text("O arquivo \"${pdf.name}\" será removido desta nota.") },
-            confirmButton = { TextButton({ confirmDeletePdf = false; onRemovePdf() }) { Text("Remover") } },
-            dismissButton = { TextButton({ confirmDeletePdf = false }) { Text("Cancelar") } }
-        )
     }
 }
 

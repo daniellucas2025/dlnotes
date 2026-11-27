@@ -893,13 +893,17 @@ fun InkCanvas(
     }
 
     // Cache de Path e limites verticais para os traços já finalizados (culling de viewport e zero alocação por frame)
-    data class CachedStroke(val stroke: InkStroke, val path: Path?, val minY: Float, val maxY: Float)
+    data class CachedStroke(val stroke: InkStroke, val path: Path?, val minX: Float, val maxX: Float, val minY: Float, val maxY: Float)
     val cachedStrokes = remember(strokes.toList()) {
         strokes.map { s ->
+            var minX = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE
             var minY = Float.MAX_VALUE
             var maxY = -Float.MAX_VALUE
             val pts = s.points
             for (p in pts) {
+                if (p.x < minX) minX = p.x
+                if (p.x > maxX) maxX = p.x
                 if (p.y < minY) minY = p.y
                 if (p.y > maxY) maxY = p.y
             }
@@ -915,7 +919,7 @@ fun InkCanvas(
                     if (pts.size > 5) lineTo(pts.last().x, pts.last().y)
                 }
             } else null
-            CachedStroke(s, path, minY - pad, maxY + pad)
+            CachedStroke(s, path, minX - pad, maxX + pad, minY - pad, maxY + pad)
         }
     }
 
@@ -977,6 +981,8 @@ fun InkCanvas(
         // Camada 1: traços já finalizados (só redesenha ao adicionar/apagar traços ou rolar a página)
         Canvas(Modifier.matchParentSize()) {
             val invZ = zoom.coerceAtLeast(0.1f)
+            val viewLeft = -(pan.x / invZ) - 40f
+            val viewRight = (size.width - pan.x) / invZ + 40f
             val viewTop = scrollOffsetY - (pan.y / invZ) - 40f
             val viewBottom = scrollOffsetY + (size.height - pan.y) / invZ + 40f
             withTransform({
@@ -985,7 +991,7 @@ fun InkCanvas(
                 translate(left = 0f, top = -scrollOffsetY)
             }) {
                 for (cs in cachedStrokes) {
-                    if (cs.maxY >= viewTop && cs.minY <= viewBottom) {
+                    if (cs.maxY >= viewTop && cs.minY <= viewBottom && cs.maxX >= viewLeft && cs.minX <= viewRight) {
                         drawInkStroke(cs.stroke, cs.path)
                     }
                 }

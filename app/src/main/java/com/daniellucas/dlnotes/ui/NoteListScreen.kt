@@ -1987,6 +1987,25 @@ fun CoverPickerDialog(
     )
 }
 
+private fun formatRelativeDate(ts: Long): String {
+    val cal = java.util.Calendar.getInstance()
+    val todayYear = cal.get(java.util.Calendar.YEAR)
+    val todayDay = cal.get(java.util.Calendar.DAY_OF_YEAR)
+    cal.timeInMillis = ts
+    val y = cal.get(java.util.Calendar.YEAR)
+    val d = cal.get(java.util.Calendar.DAY_OF_YEAR)
+    val timeStr = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ts))
+    return when {
+        y == todayYear && d == todayDay -> "Hoje, $timeStr"
+        y == todayYear && d == todayDay - 1 -> "Ontem, $timeStr"
+        System.currentTimeMillis() - ts in 0L..(7L * 24L * 3600L * 1000L) -> {
+            val days = ((System.currentTimeMillis() - ts) / (24L * 3600L * 1000L)).coerceAtLeast(1)
+            "Há $days dias"
+        }
+        else -> DateFormat.getDateInstance(DateFormat.SHORT).format(Date(ts))
+    }
+}
+
 @Composable
 fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
     val attachments = remember(n.attachments) { deserializeAttachments(n.attachments) }
@@ -2026,7 +2045,7 @@ fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
                         Text(n.title.ifBlank { "Sem título" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         if (n.pinned) Icon(Icons.Default.PushPin, "Fixada", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                     }
-                    Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(n.updatedAt)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(formatRelativeDate(n.updatedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -2047,7 +2066,7 @@ fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
                         Text(n.title.ifBlank { "Sem título" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         if (n.pinned) Icon(Icons.Default.PushPin, "Fixada", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                     }
-                    Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(n.updatedAt)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(formatRelativeDate(n.updatedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -2088,13 +2107,23 @@ fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
                 Column(Modifier.fillMaxWidth()) {
                     Box(Modifier.fillMaxWidth().height(145.dp).background(Color.White)) {
                         Image(thumb!!, "Capa Página 1", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        if (firstPdf != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xCC1E293B),
+                                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                            ) {
+                                Text("PDF", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                            }
+                        }
                     }
                     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(n.title.ifBlank { "Sem título" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             if (n.pinned) Icon(Icons.Default.PushPin, "Fixada", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                         }
-                        Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(n.updatedAt)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(formatRelativeDate(n.updatedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -2125,7 +2154,7 @@ fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(n.updatedAt)),
+            Text(formatRelativeDate(n.updatedAt),
                 style = MaterialTheme.typography.labelSmall)
         }
     }
