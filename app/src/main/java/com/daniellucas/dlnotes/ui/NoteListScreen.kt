@@ -175,6 +175,8 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     var draggingFolder by remember { mutableStateOf<Folder?>(null) }
     var sidebarMenuFolder by remember { mutableStateOf<Folder?>(null) }
     var sidebarMenuAnchorInRoot by remember { mutableStateOf(Offset.Zero) }
+    var sidebarMenuOpenedAtMs by remember { mutableStateOf(0L) }
+    var dragStartInRoot by remember { mutableStateOf(Offset.Zero) }
     var dragPointerInRoot by remember { mutableStateOf(Offset.Zero) }
     var drawerBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     val hoveredTargetId = remember(draggingFolder, dragPointerInRoot, folderBounds.size) {
@@ -187,7 +189,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     @Composable
     fun FolderTree(parentId: String?, depth: Int) {
         val children = remember(folders, parentId) { folders.filter { it.parentId == parentId } }
-        val dragSlopPx = with(density) { 26.dp.toPx() }
+        val dragSlopPx = with(density) { 40.dp.toPx() }
         children.forEach { f ->
             val hasKids = folders.any { it.parentId == f.id }
             val isExp = expanded[f.id] ?: true
@@ -218,12 +220,11 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         .clip(itemShape)
                         .onGloballyPositioned { folderBounds[f.id] = it.boundsInRoot() }
                         .pointerInput(f.id) {
-                            var totalDrag = 0f
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { localOffset ->
-                                    totalDrag = 0f
                                     val b = folderBounds[f.id]
                                     val startInRoot = (b?.topLeft ?: Offset.Zero) + localOffset
+                                    dragStartInRoot = startInRoot
                                     dragPointerInRoot = startInRoot
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     // Abre o menu imediatamente ao segurar (sem precisar soltar o dedo!)
@@ -231,14 +232,15 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                         x = (b?.left ?: startInRoot.x) + with(density) { 72.dp.toPx() },
                                         y = b?.center?.y ?: startInRoot.y
                                     )
+                                    sidebarMenuOpenedAtMs = System.currentTimeMillis()
                                     sidebarMenuFolder = f
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    totalDrag += hypot(dragAmount.x, dragAmount.y)
                                     dragPointerInRoot += dragAmount
-                                    // Se o usuário começar a arrastar a pasta de verdade, fecha o menu e ativa o arraste
-                                    if (totalDrag >= dragSlopPx && draggingFolder == null) {
+                                    val movedDist = (dragPointerInRoot - dragStartInRoot).getDistance()
+                                    // Só fecha o menu e inicia arraste se houver deslocamento real (>= 40dp), evitando micro-tremor do dedo
+                                    if (movedDist >= dragSlopPx && draggingFolder == null) {
                                         sidebarMenuFolder = null
                                         draggingFolder = f
                                     }
@@ -264,7 +266,9 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         }
                         .clickable {
                             if (sidebarMenuFolder != null) {
-                                sidebarMenuFolder = null
+                                if (System.currentTimeMillis() - sidebarMenuOpenedAtMs > 350L) {
+                                    sidebarMenuFolder = null
+                                }
                             } else {
                                 vm.favoritesOnly.value = false
                                 vm.folderFilter.value = f.id
@@ -488,7 +492,11 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             .clickable(
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                 indication = null
-                            ) { sidebarMenuFolder = null }
+                            ) {
+                                if (System.currentTimeMillis() - sidebarMenuOpenedAtMs > 350L) {
+                                    sidebarMenuFolder = null
+                                }
+                            }
                     )
                     val rel = sidebarMenuAnchorInRoot - drawerBoundsInRoot.topLeft
                     val menuWidthPx = with(density) { 215.dp.toPx() }
