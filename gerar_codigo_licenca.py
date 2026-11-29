@@ -68,7 +68,7 @@ class LicenseGeneratorApp:
         self.key_var = tk.StringVar(value=cfg.get("key", DEFAULT_SUPABASE_KEY))
         self.email_var = tk.StringVar()
         self.code_var = tk.StringVar(value="DLN-XXXX-XXXX-XXXX")
-        self.max_dev_var = tk.IntVar(value=2)
+        self.max_dev_var = tk.IntVar(value=4)
         self.status_var = tk.StringVar(value="Pronto para gerar e sincronizar com o Supabase.")
 
         self.email_var.trace_add("write", self._on_email_change)
@@ -111,9 +111,9 @@ class LicenseGeneratorApp:
         dev_row = tk.Frame(left, bg="#111827")
         dev_row.pack(fill="x", pady=(0, 14))
         tk.Label(dev_row, text="Máx. aparelhos:", font=("Segoe UI", 9, "bold"), fg="#CBD5E1", bg="#111827").pack(side="left")
-        for n in (1, 2, 3, 5):
+        for n in (1, 2, 3, 4, 5):
             tk.Radiobutton(dev_row, text=str(n), variable=self.max_dev_var, value=n, bg="#111827", fg="#F8FAFC",
-                           selectcolor="#1E293B", activebackground="#111827", activeforeground="#38BDF8").pack(side="left", padx=6)
+                           selectcolor="#1E293B", activebackground="#111827", activeforeground="#38BDF8").pack(side="left", padx=4)
 
         tk.Button(left, text="🚀 Gerar e Sincronizar no Supabase", command=self.sync_license,
                   bg="#0284C7", fg="#FFFFFF", relief="flat", pady=10, cursor="hand2",
@@ -153,7 +153,9 @@ class LicenseGeneratorApp:
         tk.Button(actions_r, text="⏯ Ativar / Desativar", command=self.toggle_selected_active,
                   bg="#1E293B", fg="#FBBF24", relief="flat", padx=10, pady=6, cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 8))
         tk.Button(actions_r, text="📱 Resetar Aparelhos", command=self.reset_selected_devices,
-                  bg="#1E293B", fg="#38BDF8", relief="flat", padx=10, pady=6, cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="left")
+                  bg="#1E293B", fg="#38BDF8", relief="flat", padx=10, pady=6, cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 8))
+        tk.Button(actions_r, text="🗑 Excluir Licença", command=self.delete_selected_license,
+                  bg="#7F1D1D", fg="#FCA5A5", relief="flat", padx=10, pady=6, cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="left")
 
         # Bottom status bar
         tk.Label(self.root, textvariable=self.status_var, font=("Segoe UI", 9), fg="#94A3B8", bg="#0F172A",
@@ -276,6 +278,25 @@ class LicenseGeneratorApp:
                 self.root.after(0, self.refresh_list)
             except Exception as exc:
                 self.root.after(0, lambda: messagebox.showerror("Erro", str(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def delete_selected_license(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        row_id = sel[0]
+        email = self.tree.item(row_id, "values")[0]
+        if not messagebox.askyesno("Excluir Licença", f"Tem certeza que deseja excluir permanentemente a licença de:\n\n{email}?"):
+            return
+        self.status_var.set(f"Excluindo licença de {email}...")
+
+        def worker():
+            try:
+                supabase_request(self.url_var.get(), self.key_var.get(), f"/rest/v1/licenses?id=eq.{row_id}", method="DELETE")
+                self.root.after(0, lambda: (self.status_var.set(f"Licença de {email} excluída!"), self.refresh_list()))
+            except Exception as exc:
+                self.root.after(0, lambda: messagebox.showerror("Erro ao excluir", str(exc)))
 
         threading.Thread(target=worker, daemon=True).start()
 
