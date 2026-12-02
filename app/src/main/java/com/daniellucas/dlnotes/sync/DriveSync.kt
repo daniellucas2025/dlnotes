@@ -416,13 +416,18 @@ object DriveSync {
     }
 
     private fun updateBinaryFile(token: String, fileId: String, file: java.io.File) {
-        httpBytes(
-            "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=media",
-            "PATCH",
-            token,
-            contentType = "application/octet-stream",
-            body = file.readBytes(),
-        )
+        val conn = (URL("https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=media").openConnection() as HttpURLConnection).apply {
+            requestMethod = "PATCH"
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/octet-stream")
+            doOutput = true
+            file.inputStream().use { input -> outputStream.use { output -> input.copyTo(output) } }
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            val err = conn.errorStream?.bufferedReader()?.readText().orEmpty()
+            error("Drive media update HTTP $code: $err")
+        }
     }
 
     private fun downloadBinaryFile(token: String, fileId: String, dest: java.io.File, expectedMd5: String?) {
