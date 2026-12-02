@@ -1,7 +1,7 @@
 {
-  "versionCode": 81,
-  "versionName": "0.9.33",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.33-Teste.apk",
+  "versionCode": 83,
+  "versionName": "0.9.35",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.35-Teste.apk",
   "mandatory": false,
-  "changelog": "• Zoom e última página aberta salvos automaticamente por nota/PDF\n• Progresso de leitura (%) discreto no indicador de página + aviso rápido ao ativar Modo Mão\n• Backup do Google Drive comprimido com GZIP + restauração direta de backup .zip local\n• Marcadores nomeados no PDF, etiquetas (tags) coloridas nas notas, biblioteca de formas/tabelas e Canvas Infinito\n• Editor modularizado para builds mais rápidos"
+  "changelog": "• Sincronização com detecção de edições simultâneas: quando dois aparelhos alteram a mesma nota, a edição local é preservada em uma cópia de conflito e a versão remota permanece no original\n• Sincronizações serializadas para evitar operações concorrentes no mesmo backup\n• Falhas na sincronização de anexos e capas agora são informadas em vez de ignoradas\n• Downloads de anexos validados por tamanho e MD5; anexos modificados são reenviados ao Drive\n• Status de sincronização informa quantos conflitos foram preservados\n• Inclui a duplicação de cadernos e notas da versão 0.9.34"
 }

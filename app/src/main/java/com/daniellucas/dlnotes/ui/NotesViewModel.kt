@@ -88,7 +88,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                         runCatching {
                             val count = DriveSync.syncNow(getApplication())
                             val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
-                            syncStatus.value = "Sincronizado ($count notas) às $time"
+                            syncStatus.value = "Sincronizado ($count notas) às $time" + if (DriveSync.lastConflictCount.value > 0) " • ${DriveSync.lastConflictCount.value} conflito(s) preservado(s) em cópias" else ""
+                        }.onFailure { error ->
+                            syncStatus.value = "Erro na sincronização: ${error.message ?: "falha na conexão"}"
                         }
                     }
                 }
@@ -102,7 +104,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                         runCatching {
                             val count = DriveSync.syncNow(getApplication())
                             val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
-                            syncStatus.value = "Sincronizado ($count notas) às $time"
+                            syncStatus.value = "Sincronizado ($count notas) às $time" + if (DriveSync.lastConflictCount.value > 0) " • ${DriveSync.lastConflictCount.value} conflito(s) preservado(s) em cópias" else ""
+                        }.onFailure { error ->
+                            syncStatus.value = "Erro na sincronização: ${error.message ?: "falha na conexão"}"
                         }
                     }
                 }
@@ -125,7 +129,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
             val nLabel = if (count == 1) "1 nota" else "$count notas"
             val fLabel = if (fCount == 1) "1 pasta" else "$fCount pastas"
-            "Sincronizado ($nLabel • $fLabel) às $time"
+            "Sincronizado ($nLabel • $fLabel) às $time" + if (DriveSync.lastConflictCount.value > 0) " • ${DriveSync.lastConflictCount.value} conflito(s) preservado(s) em cópias" else ""
         }.getOrElse { "Erro: ${it.message ?: "falha na conexão"}" }
     }
 
@@ -138,6 +142,14 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun load(id: String) = db.notes().get(id)
+
+    /** Duplicate a complete note record and schedule cloud synchronization. */
+    suspend fun duplicateNote(note: Note): Note {
+        val copy = note.duplicateAsCopy()
+        db.notes().upsert(copy)
+        maybeSync()
+        return copy
+    }
 
     fun newNote(initialText: String?) = settings.value.let { s ->
         val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
