@@ -57,6 +57,22 @@ class NoteConflictResolverTest {
     }
 
     @Test
+    fun timestampOnlyChangeDoesNotCreateConflictAndKeepsNewestRecord() {
+        val base = Note(id = "n1", title = "Mesmo conteúdo", content = "Texto", updatedAt = 10L)
+        val local = base.copy(updatedAt = 20L)
+        val remote = base.copy(updatedAt = 30L)
+
+        val result = NoteConflictResolver.resolve(
+            local,
+            remote,
+            NoteConflictResolver.contentHash(base),
+        )
+
+        assertEquals(remote, result.selected)
+        assertNull(result.conflictCopy)
+    }
+
+    @Test
     fun fallsBackToLatestTimestampWhenNoBaselineExists() {
         val local = Note(id = "n1", title = "Local", updatedAt = 20L)
         val remote = Note(id = "n1", title = "Remoto", updatedAt = 30L)
