@@ -5,7 +5,8 @@
 - Quando os dois lados alterarem a mesma nota desde a última sincronização concluída, a versão remota permanece no registro original e a edição local é preservada em uma cópia identificada como conflito deste aparelho.
 - Serialização das sincronizações no aparelho para evitar duas operações simultâneas disputando o mesmo backup.
 - Falhas na sincronização de anexos e capas deixam de ser ignoradas: a operação informa erro e pode ser tentada novamente, em vez de declarar sucesso incompleto.
-- Download de anexos usa arquivo temporário e valida que o arquivo recebido não está vazio antes de substituir o destino.
+- Downloads de anexos usam arquivo temporário e validam tamanho e MD5 antes de substituir o destino local.
+- Anexos alterados no mesmo caminho são comparados pelo MD5 e reenviados ao Drive quando o conteúdo muda, usando streaming para evitar carregar arquivos grandes inteiros na memória.
 - Preserva a duplicação de cadernos introduzida na 0.9.34.
 
 ## Compatibilidade
