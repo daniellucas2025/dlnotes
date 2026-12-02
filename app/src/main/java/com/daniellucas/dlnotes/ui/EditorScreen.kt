@@ -117,57 +117,6 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-private val URL_IN_TEXT = Regex("""(?<![">=/])\b(https?://|www\.)[^\s<>"]+""", RegexOption.IGNORE_CASE)
-
-/** Transforma URLs soltas em <a href> sem mexer nas que já são links. */
-fun autoLinkHtml(html: String): String {
-    val sb = StringBuilder(); var i = 0; var inAnchor = false
-    val tag = Regex("<[^>]+>")
-    for (m in tag.findAll(html)) {
-        val text = html.substring(i, m.range.first)
-        sb.append(if (inAnchor) text else URL_IN_TEXT.replace(text) { r ->
-            val raw = r.value.trimEnd('.', ',', ')', ';', '!', '?')
-            val tail = r.value.substring(raw.length)
-            val href = if (raw.startsWith("www.", true)) "https://$raw" else raw
-            "<a href=\"$href\">$raw</a>$tail"
-        })
-        val t = m.value.lowercase()
-        if (t.startsWith("<a ") || t == "<a>") inAnchor = true
-        if (t.startsWith("</a")) inAnchor = false
-        sb.append(m.value); i = m.range.last + 1
-    }
-    val rest = html.substring(i)
-    sb.append(if (inAnchor) rest else URL_IN_TEXT.replace(rest) { r ->
-        val raw = r.value.trimEnd('.', ',', ')', ';', '!', '?')
-        val href = if (raw.startsWith("www.", true)) "https://$raw" else raw
-        "<a href=\"$href\">$raw</a>${r.value.substring(raw.length)}"
-    })
-    return sb.toString()
-}
-
-private fun parseNamedBookmarks(raw: String): Map<Int, String> {
-    if (raw.isBlank()) return emptyMap()
-    val sep = if (raw.contains('|')) '|' else ','
-    return raw.split(sep).mapNotNull { token ->
-        val t = token.trim()
-        if (t.isEmpty()) return@mapNotNull null
-        val colon = t.indexOf(':')
-        if (colon > 0) {
-            val idx = t.substring(0, colon).trim().toIntOrNull() ?: return@mapNotNull null
-            idx to t.substring(colon + 1).trim()
-        } else {
-            val idx = t.toIntOrNull() ?: return@mapNotNull null
-            idx to ""
-        }
-    }.toMap()
-}
-
-private fun serializeNamedBookmarks(map: Map<Int, String>): String =
-    map.entries.sortedBy { it.key }.joinToString("|") { (idx, label) ->
-        val clean = label.replace("|", " ").replace(":", "-").trim()
-        if (clean.isEmpty()) idx.toString() else "$idx:$clean"
-    }
-
 private enum class EditorMode { TEXT, PEN, READ }
 
 @OptIn(ExperimentalMaterial3Api::class)

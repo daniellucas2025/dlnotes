@@ -1,7 +1,7 @@
 {
-  "versionCode": 81,
-  "versionName": "0.9.33",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.33-Teste.apk",
+  "versionCode": 82,
+  "versionName": "0.9.34",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.34-Teste.apk",
   "mandatory": false,
-  "changelog": "• Zoom e última página aberta salvos automaticamente por nota/PDF\n• Progresso de leitura (%) discreto no indicador de página + aviso rápido ao ativar Modo Mão\n• Backup do Google Drive comprimido com GZIP + restauração direta de backup .zip local\n• Marcadores nomeados no PDF, etiquetas (tags) coloridas nas notas, biblioteca de formas/tabelas e Canvas Infinito\n• Editor modularizado para builds mais rápidos"
+  "changelog": "• Build Release otimizado com R8/shrinkResources e filtro ABI (APK muito menor e interface ainda mais fluida)\n• Validação segura de licenças via RPC do Supabase (com script RLS pronto)\n• Viewport culling no InkCanvas e pré-carregamento (prefetch) da próxima página de PDF\n• Nota de Boas-Vindas interativa na 1ª abertura + registro de log do último erro nas Configurações\n• Suíte de testes unitários reais (JUnit4) para traços, marcadores, GZIP e licenças"
 }

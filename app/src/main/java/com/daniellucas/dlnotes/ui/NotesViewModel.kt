@@ -77,6 +77,45 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
+            runCatching {
+                val onboardPrefs = getApplication<Application>().getSharedPreferences("dlnotes_onboarding", android.content.Context.MODE_PRIVATE)
+                if (!onboardPrefs.getBoolean("welcome_created", false)) {
+                    if (db.notes().all().isEmpty()) {
+                        val welcomeHtml = "<b>Bem-vindo ao DL Notes!</b><br><br>" +
+                            "• <b>S Pen &amp; Celular:</b> use o <b>Modo Mão</b> na barra móvel para rolar com 1 dedo sem riscar.<br>" +
+                            "• <b>Personalize sua barra:</b> toque no ícone de ajustes no fim da barra móvel para reordenar ou ocultar ícones.<br>" +
+                            "• <b>PDFs grandes:</b> abra PDFs pelo ícone de clipe, nomeie marcadores e acompanhe seu progresso em %.<br>" +
+                            "• <b>Fita de Estudo:</b> toque na fita colorida abaixo para revelar e praticar revisão ativa!<br><br>" +
+                            "Resposta de exemplo: <i>Legalidade, Impessoalidade, Moralidade, Publicidade e Eficiência (LIMPE).</i>"
+                        val welcomeAtts = serializeAttachments(
+                            listOf(
+                                NoteAttachment.StudyTapeItem(
+                                    pageIndex = 0,
+                                    xNorm = 0.10f,
+                                    yNorm = 0.56f,
+                                    widthNorm = 0.72f,
+                                    heightDp = 32f,
+                                    color = 0xFFEC4899.toInt(),
+                                    pattern = "STRIPED",
+                                    revealed = false
+                                )
+                            )
+                        )
+                        db.notes().upsert(
+                            Note(
+                                title = "Bem-vindo ao DL Notes",
+                                content = welcomeHtml,
+                                plain = htmlToPlain(welcomeHtml),
+                                paper = PaperTemplate.LINED.name,
+                                attachments = welcomeAtts,
+                                tags = "#Guia #Dicas",
+                                pinned = true
+                            )
+                        )
+                    }
+                    onboardPrefs.edit().putBoolean("welcome_created", true).apply()
+                }
+            }
             settingsRepo.flow.first().let { s ->
                 DriveSync.schedule(getApplication(), s.syncEnabled && s.googleEmail != null, s.syncWifiOnly, s.syncIntervalMinutes)
             }

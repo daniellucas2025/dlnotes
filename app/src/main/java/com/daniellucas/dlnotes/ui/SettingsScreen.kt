@@ -556,6 +556,26 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
             }
             ListItem({ Text("DL Notes") }, supportingContent = { Text(aboutStatus) })
             ListItem({ Text("Licenças de código aberto") }, supportingContent = { Text("compose-rich-editor (Apache-2.0), AndroidX (Apache-2.0)") })
+            val lastCrash = remember { com.daniellucas.dlnotes.CrashLogger.readLastCrash(ctx) }
+            ListItem(
+                headlineContent = { Text("Log do último erro (Suporte)") },
+                supportingContent = {
+                    Text(
+                        if (lastCrash != null) "Erro registrado • toque para copiar e enviar no suporte"
+                        else "Nenhum erro registrado até o momento"
+                    )
+                },
+                modifier = Modifier.clickable {
+                    val txt = com.daniellucas.dlnotes.CrashLogger.readLastCrash(ctx)
+                    if (txt != null) {
+                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("DLNotes Crash Log", txt))
+                        android.widget.Toast.makeText(ctx, "Log copiado! Cole no Telegram/WhatsApp de suporte.", android.widget.Toast.LENGTH_LONG).show()
+                    } else {
+                        android.widget.Toast.makeText(ctx, "Nenhum erro registrado.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
             Spacer(Modifier.height(32.dp))
         }
     }

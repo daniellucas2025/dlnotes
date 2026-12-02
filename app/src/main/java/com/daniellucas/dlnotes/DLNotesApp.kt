@@ -11,6 +11,7 @@ class DLNotesApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLogger.install(this)
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "purge-trash", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<PurgeTrashWorker>(1, TimeUnit.DAYS).build()

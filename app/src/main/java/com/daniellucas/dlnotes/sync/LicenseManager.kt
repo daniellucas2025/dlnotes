@@ -147,6 +147,42 @@ object LicenseManager {
         email: String,
         code: String,
     ): LicenseResult {
+        val myDevice = getDeviceId(ctx)
+        // 1) Tenta RPC segura no Supabase (/rest/v1/rpc/activate_license) — tabela trancada por RLS
+        val rpcRes = runCatching {
+            val rpcUrl = "${baseUrl.trimEnd('/')}/rest/v1/rpc/activate_license"
+            val conn = (URL(rpcUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 10000
+                readTimeout = 10000
+                setRequestProperty("apikey", apiKey)
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val payload = JSONObject()
+                .put("p_email", email)
+                .put("p_code", code)
+                .put("p_device_id", myDevice)
+                .toString()
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val status = conn.responseCode
+            if (status == 404) return@runCatching null // RPC ainda não instalada -> usa fallback abaixo
+            val text = (if (status in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) {
+                return@runCatching LicenseResult.Error("Erro no servidor de licenças (HTTP $status).")
+            }
+            val obj = JSONObject(text)
+            if (obj.optBoolean("ok", false)) {
+                LicenseResult.Success(email, "online_rpc")
+            } else {
+                LicenseResult.Error(obj.optString("message", "E-mail ou código inválido."))
+            }
+        }.getOrNull()
+        if (rpcRes != null) return rpcRes
+
+        // 2) Fallback compatível com tabela licenses direta
         return runCatching {
             val encodedEmail = URLEncoder.encode(email, "UTF-8")
             val encodedCode = URLEncoder.encode(code, "UTF-8")
@@ -171,7 +207,6 @@ object LicenseManager {
             val maxDevices = row.optInt("max_devices", 2)
             val devArr = row.optJSONArray("devices") ?: JSONArray()
             val devices = (0 until devArr.length()).map { devArr.getString(it) }.toMutableList()
-            val myDevice = getDeviceId(ctx)
             if (myDevice !in devices) {
                 if (devices.size >= maxDevices) {
                     return@runCatching LicenseResult.Error("Limite de $maxDevices dispositivo(s) atingido para este código.")

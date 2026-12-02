@@ -460,10 +460,10 @@ fun PdfPageTile(
                 cachedPdfPageBitmap(path, spec.srcPage, renderWidthPx, spec.rotation)
             }
         }
-        // Pré-carrega as próximas 2 páginas em segundo plano para rolagem fluida
+        // Pré-carrega página anterior e próximas 2 páginas em segundo plano para rolagem fluida
         withContext(Dispatchers.IO) {
             val total = getPdfPageCount(path)
-            for (next in (spec.srcPage + 1)..(spec.srcPage + 2)) {
+            for (next in listOf(spec.srcPage + 1, spec.srcPage + 2, spec.srcPage - 1)) {
                 if (next in 0 until total && pdfImageCache.get("$path#$next#$renderWidthPx#${spec.rotation}") == null) {
                     cachedPdfPageBitmap(path, next, renderWidthPx, spec.rotation)
                 }
