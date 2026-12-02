@@ -139,6 +139,14 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun load(id: String) = db.notes().get(id)
 
+    /** Duplicate a complete note record and schedule cloud synchronization. */
+    suspend fun duplicateNote(note: Note): Note {
+        val copy = note.duplicateAsCopy()
+        db.notes().upsert(copy)
+        maybeSync()
+        return copy
+    }
+
     fun newNote(initialText: String?) = settings.value.let { s ->
         val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
         val paperSpec = s.defaultPaperSpec.ifBlank { s.paper.name }
