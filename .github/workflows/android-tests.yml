@@ -3,10 +3,6 @@ name: Android tests
 on:
   pull_request:
     branches: [main]
-  push:
-    branches:
-      - main
-      - "feature/**"
 
 permissions:
   contents: read
