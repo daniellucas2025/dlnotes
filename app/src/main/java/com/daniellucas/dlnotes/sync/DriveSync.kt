@@ -295,26 +295,44 @@ object DriveSync {
         return text
     }
 
+    private data class RemoteMediaFile(val id: String, val md5: String?)
+
+    private fun fileMd5(file: java.io.File): String {
+        val digest = java.security.MessageDigest.getInstance("MD5")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private fun syncMediaFiles(ctx: Context, token: String, notes: Collection<Note>) {
-        val remoteFiles = listAppDataFiles(token) // remoteName -> fileId
-        val localFiles = collectReferencedLocalFiles(ctx, notes) // remoteKey ("attachments/x" or "covers/x") -> File
+        val remoteFiles = listAppDataFiles(token)
+        val localFiles = collectReferencedLocalFiles(ctx, notes)
         val referencedRemoteNames = localFiles.keys.map { "media_${it.replace('/', '_')}" }.toSet()
-        val orphanedIds = remoteFiles.filterKeys { it.startsWith("media_") && it !in referencedRemoteNames }.values.toList()
+        val orphanedIds = remoteFiles.filterKeys { it.startsWith("media_") && it !in referencedRemoteNames }
+            .values.map { it.id }
         val pending = localFiles.entries.filter { (remoteKey, file) ->
             val remoteName = "media_${remoteKey.replace('/', '_')}"
-            val existingId = remoteFiles[remoteName]
-            (file.exists() && file.length() > 0L && existingId == null) || (!file.exists() && existingId != null)
+            val remote = remoteFiles[remoteName]
+            (file.exists() && file.length() > 0L && (remote == null || remote.md5 != fileMd5(file))) ||
+                (!file.exists() && remote != null)
         }
         val total = (pending.size + orphanedIds.size).coerceAtLeast(1)
         var done = 0
         pending.forEach { (remoteKey, file) ->
             val remoteName = "media_${remoteKey.replace('/', '_')}"
-            val existingId = remoteFiles[remoteName]
-            if (file.exists() && file.length() > 0L && existingId == null) {
-                uploadBinaryFile(token, remoteName, file)
-            } else if (!file.exists() && existingId != null) {
+            val remote = remoteFiles[remoteName]
+            if (file.exists() && file.length() > 0L) {
+                if (remote == null) uploadBinaryFile(token, remoteName, file)
+                else updateBinaryFile(token, remote.id, file)
+            } else if (remote != null) {
                 file.parentFile?.mkdirs()
-                downloadBinaryFile(token, existingId, file)
+                downloadBinaryFile(token, remote.id, file, remote.md5)
                 mediaSyncTick.value = System.currentTimeMillis()
             }
             done++
@@ -358,14 +376,17 @@ object DriveSync {
         return map
     }
 
-    private fun listAppDataFiles(token: String): Map<String, String> {
-        val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1000&fields=files(id,name)"
+    private fun listAppDataFiles(token: String): Map<String, RemoteMediaFile> {
+        val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=1000&fields=files(id,name,md5Checksum)"
         val body = http(url, "GET", token)
         val arr = JSONObject(body).optJSONArray("files") ?: return emptyMap()
-        val out = hashMapOf<String, String>()
+        val out = hashMapOf<String, RemoteMediaFile>()
         for (i in 0 until arr.length()) {
             val f = arr.getJSONObject(i)
-            out[f.getString("name")] = f.getString("id")
+            out[f.getString("name")] = RemoteMediaFile(
+                id = f.getString("id"),
+                md5 = f.optString("md5Checksum").takeIf { it.isNotBlank() },
+            )
         }
         return out
     }
@@ -394,7 +415,17 @@ object DriveSync {
         }
     }
 
-    private fun downloadBinaryFile(token: String, fileId: String, dest: java.io.File) {
+    private fun updateBinaryFile(token: String, fileId: String, file: java.io.File) {
+        httpBytes(
+            "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=media",
+            "PATCH",
+            token,
+            contentType = "application/octet-stream",
+            body = file.readBytes(),
+        )
+    }
+
+    private fun downloadBinaryFile(token: String, fileId: String, dest: java.io.File, expectedMd5: String?) {
         val conn = (URL("https://www.googleapis.com/drive/v3/files/$fileId?alt=media").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             setRequestProperty("Authorization", "Bearer $token")
@@ -408,6 +439,9 @@ object DriveSync {
         try {
             conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
             if (!tmp.isFile || tmp.length() <= 0L) error("Download incompleto do anexo: ${dest.name}")
+            if (expectedMd5 != null && fileMd5(tmp) != expectedMd5) {
+                error("A verificação de integridade do anexo falhou: ${dest.name}")
+            }
             if (!tmp.renameTo(dest)) {
                 tmp.copyTo(dest, overwrite = true)
                 tmp.delete()
