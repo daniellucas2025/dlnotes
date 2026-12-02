@@ -18,7 +18,7 @@ object NoteConflictResolver {
 
     fun contentHash(note: Note): String {
         val bytes = MessageDigest.getInstance("SHA-256")
-            .digest(note.toString().toByteArray(Charsets.UTF_8))
+            .digest(note.copy(updatedAt = 0L).toString().toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
@@ -50,6 +50,8 @@ object NoteConflictResolver {
         }
 
         val selected = when {
+            localHash == remoteHash && remote.updatedAt > local.updatedAt -> remote
+            localHash == remoteHash -> local
             remoteHash == baselineHash -> local
             localHash == baselineHash -> remote
             remote.updatedAt > local.updatedAt -> remote
