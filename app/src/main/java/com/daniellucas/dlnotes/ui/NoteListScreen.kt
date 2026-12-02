@@ -1083,6 +1083,14 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         if (hasNoteLockPassword(ctx)) vm.toggleLock(n) else showCreatePassForNote = n
                     }
                 })
+            ListItem({ Text("Duplicar caderno") }, leadingContent = { Icon(Icons.Default.ContentCopy, null) },
+                modifier = Modifier.clickable {
+                    menuNote = null
+                    scope.launch {
+                        val copy = vm.duplicateNote(n)
+                        snackbarHostState.showSnackbar("Caderno duplicado: ${copy.title}")
+                    }
+                })
             ListItem({ Text("Capa da nota") }, leadingContent = { Icon(Icons.AutoMirrored.Filled.MenuBook, null) },
                 modifier = Modifier.clickable { coverNoteTarget = n; menuNote = null })
             ListItem({ Text("Mover para pasta") }, leadingContent = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null) },
