@@ -89,6 +89,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                             val count = DriveSync.syncNow(getApplication())
                             val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
                             syncStatus.value = "Sincronizado ($count notas) às $time" + if (DriveSync.lastConflictCount.value > 0) " • ${DriveSync.lastConflictCount.value} conflito(s) preservado(s) em cópias" else ""
+                        }.onFailure { error ->
+                            syncStatus.value = "Erro na sincronização: ${error.message ?: "falha na conexão"}"
                         }
                     }
                 }
@@ -102,7 +104,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                         runCatching {
                             val count = DriveSync.syncNow(getApplication())
                             val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
-                            syncStatus.value = "Sincronizado ($count notas) às $time"
+                            syncStatus.value = "Sincronizado ($count notas) às $time" + if (DriveSync.lastConflictCount.value > 0) " • ${DriveSync.lastConflictCount.value} conflito(s) preservado(s) em cópias" else ""
+                        }.onFailure { error ->
+                            syncStatus.value = "Erro na sincronização: ${error.message ?: "falha na conexão"}"
                         }
                     }
                 }
