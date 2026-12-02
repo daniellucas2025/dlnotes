@@ -20,6 +20,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -35,6 +37,8 @@ object DriveSync {
     private const val LEGACY_BACKUP_NAME = "dlnotes_backup.json"
     val syncProgress = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     val mediaSyncTick = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val lastConflictCount = kotlinx.coroutines.flow.MutableStateFlow(0)
+    private val syncMutex = Mutex()
 
     sealed class AuthOutcome {
         data class Ready(val email: String?, val token: String) : AuthOutcome()
@@ -70,8 +74,8 @@ object DriveSync {
         runCatching { CredentialManager.create(ctx).clearCredentialState(ClearCredentialStateRequest()) }
     }
 
-    /** Sincroniza notas e pastas com `appDataFolder` no Google Drive (Last-Write-Wins por updatedAt). */
-    suspend fun syncNow(ctx: Context): Int = withContext(Dispatchers.IO) {
+    /** Sincroniza dados e preserva edições concorrentes em cópias de conflito. */
+    suspend fun syncNow(ctx: Context): Int = syncMutex.withLock { withContext(Dispatchers.IO) {
         syncProgress.value = 5
         try {
             val auth = authorizeDrive(ctx)
@@ -88,6 +92,8 @@ object DriveSync {
 
             val localFolders = db.folders().all().associateBy { it.id }.toMutableMap()
             val localNotes = db.notes().all().associateBy { it.id }.toMutableMap()
+            val baseline = readNoteBaseline(ctx)
+            var conflictsPreserved = 0
 
             if (remote != null) {
                 val rf = remote.optJSONArray("folders") ?: JSONArray()
@@ -102,11 +108,28 @@ object DriveSync {
                 for (i in 0 until rn.length()) {
                     val n = rn.getJSONObject(i).toNote()
                     val cur = localNotes[n.id]
-                    if (cur == null || n.updatedAt > cur.updatedAt) {
-                        db.notes().upsert(n); localNotes[n.id] = n
+                    if (cur == null) {
+                        db.notes().upsert(n)
+                        localNotes[n.id] = n
+                    } else {
+                        val resolution = NoteConflictResolver.resolve(
+                            local = cur,
+                            remote = n,
+                            baselineHash = baseline[n.id],
+                        )
+                        resolution.conflictCopy?.let { preserved ->
+                            db.notes().upsert(preserved)
+                            localNotes[preserved.id] = preserved
+                            conflictsPreserved++
+                        }
+                        if (resolution.selected != cur) {
+                            db.notes().upsert(resolution.selected)
+                            localNotes[n.id] = resolution.selected
+                        }
                     }
                 }
             }
+            lastConflictCount.value = conflictsPreserved
             syncProgress.value = 35
 
             val payload = JSONObject().apply {
@@ -143,7 +166,8 @@ object DriveSync {
             syncProgress.value = 45
 
             // Sincroniza arquivos binários de anexos (PDF, imagens, áudios, capas) com a appDataFolder
-            runCatching { syncMediaFiles(ctx, token, localNotes.values) }
+            syncMediaFiles(ctx, token, localNotes.values)
+            writeNoteBaseline(ctx, localNotes.values)
             mediaSyncTick.value = System.currentTimeMillis()
             syncProgress.value = 100
 
@@ -152,6 +176,36 @@ object DriveSync {
             localNotes.values.count { it.deletedAt == null }
         } finally {
             syncProgress.value = null
+        }
+        }
+    }
+
+    private fun noteBaselineFile(ctx: Context) = java.io.File(ctx.filesDir, "dlnotes_sync_note_baseline.json")
+
+    private fun readNoteBaseline(ctx: Context): Map<String, String> {
+        val file = noteBaselineFile(ctx)
+        if (!file.isFile) return emptyMap()
+        return runCatching {
+            val json = JSONObject(file.readText(Charsets.UTF_8))
+            buildMap {
+                val keys = json.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    put(key, json.optString(key))
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun writeNoteBaseline(ctx: Context, notes: Collection<Note>) {
+        val json = JSONObject()
+        notes.forEach { json.put(it.id, NoteConflictResolver.contentHash(it)) }
+        val file = noteBaselineFile(ctx)
+        val temp = java.io.File(file.parentFile, "${file.name}.tmp")
+        temp.writeText(json.toString(), Charsets.UTF_8)
+        if (!temp.renameTo(file)) {
+            temp.copyTo(file, overwrite = true)
+            temp.delete()
         }
     }
 
@@ -268,7 +322,7 @@ object DriveSync {
         }
         // Remove da nuvem anexos/PDFs de notas excluídas definitivamente da lixeira
         orphanedIds.forEach { fileId ->
-            runCatching { http("https://www.googleapis.com/drive/v3/files/$fileId", "DELETE", token) }
+            http("https://www.googleapis.com/drive/v3/files/$fileId", "DELETE", token)
             done++
             syncProgress.value = (45 + (done * 50) / total).coerceIn(45, 95)
         }
@@ -351,10 +405,16 @@ object DriveSync {
             error("Drive media download HTTP $code: $err")
         }
         val tmp = java.io.File(dest.parentFile, "${dest.name}.tmp")
-        conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-        if (!tmp.renameTo(dest)) {
-            tmp.copyTo(dest, overwrite = true)
+        try {
+            conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            if (!tmp.isFile || tmp.length() <= 0L) error("Download incompleto do anexo: ${dest.name}")
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+        } catch (error: Throwable) {
             tmp.delete()
+            throw error
         }
     }
 
