@@ -1,7 +1,7 @@
 {
-  "versionCode": 82,
-  "versionName": "0.9.34",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.34-Teste.apk",
+  "versionCode": 83,
+  "versionName": "0.9.35",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.35-Teste.apk",
   "mandatory": false,
-  "changelog": "• Duplicar cadernos e notas pelo menu de opções, preservando conteúdo, escrita, mapas mentais, anexos, capa, papel, pasta e workspace\n• A cópia recebe identificação e datas próprias e não herda o status de favorita\n• Mantidas as melhorias de zoom e progresso de leitura, backup GZIP, restauração local, marcadores PDF, etiquetas coloridas, biblioteca de formas/tabelas e Canvas Infinito da versão anterior\n• Correções internas e testes da nova função de duplicação"
+  "changelog": "• Sincronização com detecção de edições simultâneas: quando dois aparelhos alteram a mesma nota, a edição local é preservada em uma cópia de conflito e a versão remota permanece no original\n• Sincronizações serializadas para evitar operações concorrentes no mesmo backup\n• Falhas na sincronização de anexos e capas agora são informadas em vez de ignoradas\n• Downloads de anexos validados antes de substituir o arquivo local\n• Status de sincronização informa quantos conflitos foram preservados\n• Inclui a duplicação de cadernos e notas da versão 0.9.34"
 }
