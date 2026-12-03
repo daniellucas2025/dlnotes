@@ -1,7 +1,7 @@
 {
-  "versionCode": 83,
-  "versionName": "0.9.35",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v0.9.35-Teste.apk",
+  "versionCode": 84,
+  "versionName": "1.0.0",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.0-Teste.apk",
   "mandatory": false,
-  "changelog": "• Exportar PDF de Revisão (somente páginas anotadas, grifadas ou marcadas)\n• Inserir Tabelas interativas estilo Samsung Notes (escolha de linhas × colunas, +Linha/-Linha/+Coluna/-Coluna) nas Notas e Mapas Mentais\n• Corrigida a inversão dos 2 primeiros botões na barra móvel dos Mapas Mentais com ícone de subtópico mais intuitivo"
+  "changelog": "🎉 DL Notes v1.0.0 — Versão Estável!\n• Corrigidos os 2 primeiros botões da barra móvel dos Mapas Mentais (1º Subtópico ↳, 2º Tópico irmão com ícone próprio + tooltips)\n• Tabelas interativas agora também em páginas de PDF e incluídas na exportação em PDF\n• Gestos rápidos: toque com 2 dedos para Desfazer e 3 dedos para Refazer\n• Painel de Destaques & Grifos agrupados por cor na barra lateral\n• Indicador de página + progresso (%) também no modo livro horizontal e 2 páginas"
 }

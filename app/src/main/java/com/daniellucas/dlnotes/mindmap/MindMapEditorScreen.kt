@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
@@ -1282,17 +1283,8 @@ fun MindMapEditorScreen(
                 val btnMod = Modifier.size(34.dp)
                 val icoMod = Modifier.size(19.dp)
                 val barButtons: @Composable () -> Unit = {
-                    IconButton(
-                        modifier = btnMod,
-                        onClick = {
-                            val cur = latestDoc
-                            val newNode = MindMapNode(text = "Tópico irmão")
-                            commitDoc(cur.copy(root = MindMapTreeOps.addSibling(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
-                            selectedIds = setOf(newNode.id)
-                        },
-                    ) { Icon(Icons.Default.AddCircleOutline, "Adicionar tópico irmão", icoMod) }
-
-                    IconButton(
+                    com.daniellucas.dlnotes.ui.TipIconButton(
+                        label = "Adicionar subtópico (filho)",
                         modifier = btnMod,
                         onClick = {
                             val cur = latestDoc
@@ -1300,7 +1292,18 @@ fun MindMapEditorScreen(
                             commitDoc(cur.copy(root = MindMapTreeOps.addChild(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
                             selectedIds = setOf(newNode.id)
                         },
-                    ) { Icon(Icons.Default.AccountTree, "Adicionar subtópico", icoMod) }
+                    ) { Icon(Icons.Default.SubdirectoryArrowRight, "Adicionar subtópico", icoMod) }
+
+                    com.daniellucas.dlnotes.ui.TipIconButton(
+                        label = "Adicionar tópico irmão (mesmo nível)",
+                        modifier = btnMod,
+                        onClick = {
+                            val cur = latestDoc
+                            val newNode = MindMapNode(text = "Tópico irmão")
+                            commitDoc(cur.copy(root = MindMapTreeOps.addSibling(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
+                            selectedIds = setOf(newNode.id)
+                        },
+                    ) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Adicionar tópico irmão", icoMod) }
 
                     IconButton(
                         modifier = btnMod,

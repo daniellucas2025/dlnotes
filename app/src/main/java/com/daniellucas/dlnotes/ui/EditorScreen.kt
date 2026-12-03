@@ -1652,26 +1652,34 @@ fun EditorScreen(
             // Sistema de zoom estilo Samsung Notes: centrado nos dedos, com trava de zoom e pan limitado à página
             val pinchModifier = Modifier
                 .onSizeChanged { boxSize = it }
-                .pointerInput(zoomLocked) {
+                .pointerInput(zoomLocked, mode) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        val downAt = System.currentTimeMillis()
+                        var maxPressed = 1
+                        var totalPanDist = 0f
+                        var zoomChanged = false
                         do {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.count { it.pressed }
+                            if (pressed > maxPressed) maxPressed = pressed
                             if (pressed >= 2) {
-                                zoomHudVisible = true
-                                zoomHudTick = System.currentTimeMillis()
                                 val pd = event.calculatePan()
-                                if (!zoomLocked) {
-                                    val zf = event.calculateZoom()
-                                    val centroid = event.calculateCentroid(useCurrent = true)
-                                    val nz = (zoom * zf).coerceIn(0.6f, 5f)
-                                    val ratio = nz / zoom
-                                    zoom = nz
-                                    pan = clampPan((pan - centroid) * ratio + centroid + pd, nz)
-                                } else {
-                                    // Com o cadeado ativado, o zoom fica travado e 2 dedos movem a página livremente
-                                    pan = clampPan(pan + pd, zoom)
+                                totalPanDist += hypot(pd.x, pd.y)
+                                val zf = event.calculateZoom()
+                                if (abs(zf - 1f) > 0.03f) zoomChanged = true
+                                if (totalPanDist > 12f || zoomChanged) {
+                                    zoomHudVisible = true
+                                    zoomHudTick = System.currentTimeMillis()
+                                    if (!zoomLocked) {
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        val nz = (zoom * zf).coerceIn(0.6f, 5f)
+                                        val ratio = nz / zoom
+                                        zoom = nz
+                                        pan = clampPan((pan - centroid) * ratio + centroid + pd, nz)
+                                    } else {
+                                        pan = clampPan(pan + pd, zoom)
+                                    }
                                 }
                                 event.changes.forEach { it.consume() }
                             } else if (pressed == 1 && zoom > 1.02f && !zoomLocked && mode == EditorMode.READ) {
@@ -1681,6 +1689,18 @@ fun EditorScreen(
                                 }
                             }
                         } while (event.changes.any { it.pressed })
+                        val elapsed = System.currentTimeMillis() - downAt
+                        if (elapsed in 30L..280L && totalPanDist < 24f && !zoomChanged && mode == EditorMode.PEN) {
+                            if (maxPressed == 2 && strokes.isNotEmpty()) {
+                                selectedStrokeIndices = emptySet()
+                                redoStack.add(strokes.removeAt(strokes.lastIndex))
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            } else if (maxPressed >= 3 && redoStack.isNotEmpty()) {
+                                selectedStrokeIndices = emptySet()
+                                strokes.add(redoStack.removeAt(redoStack.lastIndex))
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            }
+                        }
                     }
                 }
             Column(Modifier.padding(pad).fillMaxSize()) {
@@ -2593,10 +2613,16 @@ fun EditorScreen(
                                 // Lista consolidada de Marcações, Notas adesivas, Adesivos e Links do PDF
                                 val bmMap = remember(n.bookmarkedPages) { parseNamedBookmarks(n.bookmarkedPages) }
                                 val bmPages = remember(bmMap) { bmMap.keys.sorted() }
+                                val highlightGroups = remember(strokes.size) {
+                                    strokes.filter { it.pen == PenType.HIGHLIGHTER || it.pen == PenType.TAPE }
+                                        .groupBy { it.color }
+                                        .entries
+                                        .sortedByDescending { it.value.size }
+                                }
                                 val tbItems = attachments.filterIsInstance<NoteAttachment.TextBoxItem>()
                                 val stItems = attachments.filterIsInstance<NoteAttachment.StickerItem>()
                                 val lkItems = attachments.filterIsInstance<NoteAttachment.LinkItem>()
-                                if (bmPages.isEmpty() && tbItems.isEmpty() && stItems.isEmpty() && lkItems.isEmpty()) {
+                                if (bmPages.isEmpty() && highlightGroups.isEmpty() && tbItems.isEmpty() && stItems.isEmpty() && lkItems.isEmpty()) {
                                     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                                         Text(
                                             "Nenhuma marcação, nota adesiva, adesivo ou link ainda.",
@@ -2634,6 +2660,25 @@ fun EditorScreen(
                                                         ) {
                                                             Icon(Icons.Default.Edit, "Nomear marcador", Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                                         }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (highlightGroups.isNotEmpty()) {
+                                            item { Text("Destaques & Grifos por cor", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+                                            lazyItemsIndexed(highlightGroups) { _, (colorInt, list) ->
+                                                val firstPage = ((list.firstOrNull()?.points?.firstOrNull()?.y ?: 0f) / 1528f).toInt().coerceAtLeast(0)
+                                                Surface(
+                                                    shape = MaterialTheme.shapes.small,
+                                                    tonalElevation = 1.dp,
+                                                    modifier = Modifier.fillMaxWidth().clickable {
+                                                        if (hasPdf) targetPdfSearchPage = firstPage
+                                                        else scope.launch { runCatching { listState.animateScrollToItem(firstPage) } }
+                                                    }
+                                                ) {
+                                                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        Box(Modifier.size(14.dp).clip(CircleShape).background(Color(colorInt)))
+                                                        Text("${list.size} grifo(s) • a partir da pág. ${firstPage + 1}", style = MaterialTheme.typography.bodySmall)
                                                     }
                                                 }
                                             }
@@ -3296,6 +3341,18 @@ fun EditorScreen(
                                                 onDelete = { attachments.removeAll { it.id == att.id } }
                                             )
                                         }
+                                    } else if (att is NoteAttachment.TableItem && att.pageIndex == idx) {
+                                        Box(Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 28.dp)) {
+                                            EditableTableCard(
+                                                table = att,
+                                                editable = editableOverlay,
+                                                onUpdate = { updated ->
+                                                    val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                    if (curIdx >= 0) attachments[curIdx] = updated
+                                                },
+                                                onDelete = { attachments.removeAll { it.id == att.id } }
+                                            )
+                                        }
                                     }
                                 }
                                 AlignmentGuideLinesOverlay(activeGuideX, activeGuideY, Modifier.matchParentSize())
@@ -3306,6 +3363,13 @@ fun EditorScreen(
                             item(key = "pdf_two_page_spread") {
                                 val spreads = remember(pdfPageEntries.toList()) { pdfPageEntries.chunked(2) }
                                 val pagerState = rememberPagerState(pageCount = { spreads.size })
+                                LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
+                                    currentVisiblePdfPage = (pagerState.currentPage * 2).coerceIn(0, (pdfPageEntries.size - 1).coerceAtLeast(0))
+                                    if (pagerState.isScrollInProgress) {
+                                        pageIndicatorVisible = true
+                                        pageIndicatorTick = System.currentTimeMillis()
+                                    }
+                                }
                                 LaunchedEffect(targetPdfSearchPage) {
                                     val p = targetPdfSearchPage ?: return@LaunchedEffect
                                     val spreadIdx = (p / 2).coerceIn(0, (spreads.size - 1).coerceAtLeast(0))
@@ -3335,6 +3399,13 @@ fun EditorScreen(
                         } else if (hasPdf && pdfScrollHorizontal && pdfPageEntries.isNotEmpty()) {
                             item(key = "pdf_horizontal_book") {
                                 val pagerState = rememberPagerState(pageCount = { pdfPageEntries.size })
+                                LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
+                                    currentVisiblePdfPage = pagerState.currentPage.coerceIn(0, (pdfPageEntries.size - 1).coerceAtLeast(0))
+                                    if (pagerState.isScrollInProgress) {
+                                        pageIndicatorVisible = true
+                                        pageIndicatorTick = System.currentTimeMillis()
+                                    }
+                                }
                                 LaunchedEffect(targetPdfSearchPage) {
                                     val p = targetPdfSearchPage ?: return@LaunchedEffect
                                     if (p in 0 until pdfPageEntries.size) pagerState.animateScrollToPage(p)

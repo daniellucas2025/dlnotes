@@ -1279,6 +1279,7 @@ suspend fun exportAndSharePdf(
         val pdfItems = attachments.filterIsInstance<NoteAttachment.PdfItem>()
         val textBoxes = attachments.filterIsInstance<NoteAttachment.TextBoxItem>()
         val stickers = attachments.filterIsInstance<NoteAttachment.StickerItem>()
+        val tables = attachments.filterIsInstance<NoteAttachment.TableItem>()
         val templatePdfPath = when {
             paperSpec.startsWith("asset_pdf:") -> runCatching { com.daniellucas.dlnotes.data.BuiltInPdfPlanners.resolveFile(ctx, paperSpec).absolutePath }.getOrNull()
             paperSpec.startsWith("custom_pdf:") -> paperSpec.substringAfter(":")
@@ -1331,6 +1332,33 @@ suspend fun exportAndSharePdf(
                 val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textSize = 22f; isFakeBoldText = true }
                 c.drawRoundRect(android.graphics.RectF(x, y, x + 160f, y + 48f), 24f, 24f, bgP)
                 c.drawText(st.kind.take(12), x + 16f, y + 32f, txtP)
+            }
+            var tableY = h * 0.14f
+            tables.filter { it.pageIndex == pageIdx && it.rows.isNotEmpty() }.forEach { tb ->
+                val cols = tb.rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+                val tableW = (w * 0.86f).coerceAtLeast(240f)
+                val startX = (w - tableW) / 2f
+                val cellW = tableW / cols
+                val rowH = 44f
+                val borderP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFF94A3B8.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.5f
+                }
+                val headerP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE0F2FE.toInt(); style = Paint.Style.FILL }
+                val cellP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF5FFFFFF.toInt(); style = Paint.Style.FILL }
+                val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0F172A.toInt(); textSize = 20f }
+                tb.rows.forEachIndexed { rIdx, row ->
+                    val top = tableY + rIdx * rowH
+                    for (cIdx in 0 until cols) {
+                        val left = startX + cIdx * cellW
+                        val rect = android.graphics.RectF(left, top, left + cellW, top + rowH)
+                        c.drawRect(rect, if (rIdx == 0) headerP else cellP)
+                        c.drawRect(rect, borderP)
+                        txtP.isFakeBoldText = rIdx == 0
+                        val cellTxt = row.getOrNull(cIdx).orEmpty().take(22)
+                        c.drawText(cellTxt, left + 10f, top + 28f, txtP)
+                    }
+                }
+                tableY += tb.rows.size * rowH + 24f
             }
         }
 
