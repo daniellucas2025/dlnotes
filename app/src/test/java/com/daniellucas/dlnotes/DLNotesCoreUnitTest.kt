@@ -69,4 +69,15 @@ class DLNotesCoreUnitTest {
         val tags = extractTags("Estudar #Direito e #revisar hoje #Direito")
         assertEquals("direito revisar", tags)
     }
+
+    @Test
+    fun markdownTable_roundTripsRowsAndCols() {
+        val rows = listOf(listOf("Artigo", "Prazo"), listOf("Art. 37", "30 dias"))
+        val md = tableToMarkdown(rows)
+        val parsed = parseMarkdownTable(md)
+        assertNotNull(parsed)
+        assertEquals(2, parsed!!.size)
+        assertEquals(listOf("Artigo", "Prazo"), parsed[0])
+        assertEquals(listOf("Art. 37", "30 dias"), parsed[1])
+    }
 }

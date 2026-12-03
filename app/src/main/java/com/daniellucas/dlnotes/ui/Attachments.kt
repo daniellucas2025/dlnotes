@@ -140,6 +140,12 @@ sealed class NoteAttachment {
         override val id: String = "page_order",
         val pages: List<Int> = listOf(0),
     ) : NoteAttachment()
+    data class TableItem(
+        override val id: String = UUID.randomUUID().toString(),
+        val pageIndex: Int = 0,
+        val rows: List<List<String>> = listOf(listOf("Coluna 1", "Coluna 2", "Coluna 3"), listOf("", "", ""), listOf("", "", "")),
+        val title: String = "",
+    ) : NoteAttachment()
 }
 
 fun serializeAttachments(list: List<NoteAttachment>): String {
@@ -207,6 +213,15 @@ fun serializeAttachments(list: List<NoteAttachment>): String {
                 val pa = JSONArray()
                 for (p in a.pages) pa.put(p)
                 o.put("type", "page_order").put("pages", pa)
+            }
+            is NoteAttachment.TableItem -> {
+                val ra = JSONArray()
+                for (row in a.rows) {
+                    val ca = JSONArray()
+                    for (cell in row) ca.put(cell)
+                    ra.put(ca)
+                }
+                o.put("type", "table").put("page", a.pageIndex).put("title", a.title).put("rows", ra)
             }
         }
         arr.put(o)
@@ -301,6 +316,16 @@ fun deserializeAttachments(json: String): List<NoteAttachment> {
                             for (j in 0 until pa.length()) add(pa.optInt(j, 0))
                         }.ifEmpty { listOf(0) }
                         add(NoteAttachment.PageOrderItem(id = id, pages = pages))
+                    }
+                    "table" -> {
+                        val ra = o.optJSONArray("rows")
+                        val rows = if (ra == null) listOf(listOf("", "")) else buildList {
+                            for (r in 0 until ra.length()) {
+                                val ca = ra.optJSONArray(r) ?: continue
+                                add(List(ca.length()) { c -> ca.optString(c, "") })
+                            }
+                        }.ifEmpty { listOf(listOf("", "")) }
+                        add(NoteAttachment.TableItem(id = id, pageIndex = o.optInt("page", 0), rows = rows, title = o.optString("title", "")))
                     }
                 }
             }
@@ -1245,6 +1270,7 @@ suspend fun exportAndSharePdf(
     strokes: List<InkStroke>,
     paperSpec: String = "",
     pageRange: IntRange? = null,
+    onlyPages: Set<Int>? = null,
 ) {
     val file = withContext(Dispatchers.IO) {
         val doc = PdfDocument()
@@ -1321,6 +1347,7 @@ suspend fun exportAndSharePdf(
                         com.tom_roush.pdfbox.pdmodel.PDDocument().use { dstDoc ->
                             specs.forEachIndexed { globalIdx, spec ->
                                 if (pageRange != null && globalIdx !in pageRange) return@forEachIndexed
+                                if (onlyPages != null && globalIdx !in onlyPages) return@forEachIndexed
                                 if (spec.srcPage !in 0 until srcDoc.numberOfPages) return@forEachIndexed
                                 val imported = dstDoc.importPage(srcDoc.getPage(spec.srcPage))
                                 val box = imported.mediaBox
@@ -1370,7 +1397,7 @@ suspend fun exportAndSharePdf(
             for (pdf in pdfItems) {
                 val specs = if (pdf.pages.isNotEmpty()) pdf.pages else (0 until getPdfPageCount(pdf.path)).map { PdfPageSpec(it, 0) }
                 for (spec in specs) {
-                    if (pageRange != null && globalIdx !in pageRange) {
+                    if ((pageRange != null && globalIdx !in pageRange) || (onlyPages != null && globalIdx !in onlyPages)) {
                         globalIdx++
                         continue
                     }

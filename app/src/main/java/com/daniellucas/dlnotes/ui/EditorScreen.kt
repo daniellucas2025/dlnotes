@@ -250,6 +250,7 @@ fun EditorScreen(
     var pageIndicatorTick by remember { mutableLongStateOf(0L) }
     var editingBookmarkPage by remember { mutableStateOf<Int?>(null) }
     var tagsDialogOpen by remember { mutableStateOf(false) }
+    var insertTableDialog by remember { mutableStateOf(false) }
     var moreSubmenu by remember { mutableStateOf<String?>(null) }
     var createLockPassDialog by remember { mutableStateOf(false) }
     var verifyUnlockPassDialog by remember { mutableStateOf(false) }
@@ -955,6 +956,8 @@ fun EditorScreen(
                                 })
                             DropdownMenuItem({ Text("Inserir áudio (arquivo)") }, leadingIcon = { Icon(Icons.Default.AudioFile, null) },
                                 onClick = { insertMenu = false; audioPicker.launch(arrayOf("audio/*")) })
+                            DropdownMenuItem({ Text("Inserir tabela") }, leadingIcon = { Icon(Icons.Default.TableChart, null) },
+                                onClick = { insertMenu = false; insertTableDialog = true })
                             DropdownMenuItem({ Text("Caixa de seleção") }, leadingIcon = { Icon(Icons.Default.CheckBox, null) },
                                 onClick = {
                                     insertMenu = false
@@ -1161,6 +1164,51 @@ fun EditorScreen(
                                     else scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
                                 }
                             )
+                            if (hasPdf) {
+                                DropdownMenuItem(
+                                    { Text("PDF de Revisão (só páginas anotadas)") },
+                                    leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
+                                    onClick = {
+                                        exportMenu = false
+                                        val annotated = mutableSetOf<Int>()
+                                        annotated.addAll(parseNamedBookmarks(n.bookmarkedPages).keys)
+                                        attachments.forEach { att ->
+                                            when (att) {
+                                                is NoteAttachment.TextBoxItem -> annotated.add(att.pageIndex)
+                                                is NoteAttachment.StickerItem -> annotated.add(att.pageIndex)
+                                                is NoteAttachment.StudyTapeItem -> annotated.add(att.pageIndex)
+                                                is NoteAttachment.LinkItem -> annotated.add(att.pageIndex)
+                                                is NoteAttachment.ImageItem -> annotated.add(att.pageIndex)
+                                                is NoteAttachment.TableItem -> annotated.add(att.pageIndex)
+                                                else -> {}
+                                            }
+                                        }
+                                        val avgPageH = 1528f
+                                        strokes.forEach { st ->
+                                            st.points.firstOrNull()?.let { pt ->
+                                                val pIdx = (pt.y / avgPageH).toInt().coerceAtLeast(0)
+                                                annotated.add(pIdx)
+                                            }
+                                        }
+                                        if (annotated.isEmpty()) {
+                                            android.widget.Toast.makeText(ctx, "Nenhuma página anotada ou marcada ainda.", android.widget.Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            android.widget.Toast.makeText(ctx, "Gerando PDF de Revisão (${annotated.size} pág.)...", android.widget.Toast.LENGTH_SHORT).show()
+                                            scope.launch {
+                                                exportAndSharePdf(
+                                                    ctx,
+                                                    "${n.title.ifBlank { "Nota" }}_Revisao",
+                                                    htmlToPlain(rich.toHtml()),
+                                                    attachments,
+                                                    strokes,
+                                                    paperSpec = n.paper,
+                                                    onlyPages = annotated
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 { Text("Compartilhar Pacote (.dlnote)") },
                                 leadingIcon = { Icon(Icons.Default.FolderZip, null) },
@@ -2954,6 +3002,12 @@ fun EditorScreen(
                                                     onUpdate = { updated -> attachments[idx] = updated },
                                                     onRemove = { attachments.removeAt(idx) }
                                                 )
+                                                is NoteAttachment.TableItem -> EditableTableCard(
+                                                    table = item,
+                                                    editable = editableAtt,
+                                                    onUpdate = { updated -> attachments[idx] = updated },
+                                                    onDelete = { attachments.removeAt(idx) }
+                                                )
                                                 else -> {}
                                             }
                                         }
@@ -3951,6 +4005,16 @@ fun EditorScreen(
                         dismissButton = {
                             TextButton(onClick = { editingBookmarkPage = null }) { Text("Cancelar") }
                         }
+                    )
+                }
+                if (insertTableDialog) {
+                    InsertTableDialog(
+                        onConfirm = { r, c ->
+                            val rows = List(r) { ri -> List(c) { ci -> if (ri == 0) "Coluna ${ci + 1}" else "" } }
+                            attachments.add(NoteAttachment.TableItem(pageIndex = if (hasPdf) currentVisiblePdfPage else 0, rows = rows))
+                            insertTableDialog = false
+                        },
+                        onDismiss = { insertTableDialog = false }
                     )
                 }
                 if (tagsDialogOpen) {

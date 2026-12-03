@@ -1286,21 +1286,21 @@ fun MindMapEditorScreen(
                         modifier = btnMod,
                         onClick = {
                             val cur = latestDoc
-                            val newNode = MindMapNode(text = "Subtópico")
-                            commitDoc(cur.copy(root = MindMapTreeOps.addChild(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
+                            val newNode = MindMapNode(text = "Tópico irmão")
+                            commitDoc(cur.copy(root = MindMapTreeOps.addSibling(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
                             selectedIds = setOf(newNode.id)
                         },
-                    ) { Icon(Icons.Default.SubdirectoryArrowRight, "Adicionar filho", icoMod) }
+                    ) { Icon(Icons.Default.AddCircleOutline, "Adicionar tópico irmão", icoMod) }
 
                     IconButton(
                         modifier = btnMod,
                         onClick = {
                             val cur = latestDoc
-                            val newNode = MindMapNode(text = "Tópico irmão")
-                            commitDoc(cur.copy(root = MindMapTreeOps.addSibling(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
+                            val newNode = MindMapNode(text = "Subtópico")
+                            commitDoc(cur.copy(root = MindMapTreeOps.addChild(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
                             selectedIds = setOf(newNode.id)
                         },
-                    ) { Icon(Icons.Default.AddCircleOutline, "Adicionar irmão", icoMod) }
+                    ) { Icon(Icons.Default.AccountTree, "Adicionar subtópico", icoMod) }
 
                     IconButton(
                         modifier = btnMod,
@@ -1405,6 +1405,40 @@ fun MindMapEditorScreen(
                             commitDoc(cur.copy(floatingBoxes = cur.floatingBoxes + FloatingTextBox()))
                         },
                     ) { Icon(Icons.Default.StickyNote2, "Caixa flutuante", icoMod) }
+
+                    var showMapInsertTable by remember { mutableStateOf(false) }
+                    var editingMapTableRows by remember { mutableStateOf<List<List<String>>?>(null) }
+                    IconButton(
+                        modifier = btnMod,
+                        onClick = {
+                            val selNode = MindMapTreeOps.findNode(latestDoc.root, primarySelectedId)
+                            val existing = selNode?.noteBody?.let { com.daniellucas.dlnotes.ui.parseMarkdownTable(it) }
+                            if (existing != null) editingMapTableRows = existing else showMapInsertTable = true
+                        },
+                    ) { Icon(Icons.Default.TableChart, "Inserir / editar tabela", icoMod) }
+                    if (showMapInsertTable) {
+                        com.daniellucas.dlnotes.ui.InsertTableDialog(
+                            onConfirm = { r, c ->
+                                showMapInsertTable = false
+                                editingMapTableRows = List(r) { ri -> List(c) { ci -> if (ri == 0) "Coluna ${ci + 1}" else "" } }
+                            },
+                            onDismiss = { showMapInsertTable = false }
+                        )
+                    }
+                    editingMapTableRows?.let { initRows ->
+                        com.daniellucas.dlnotes.ui.MindMapTableEditorDialog(
+                            initialRows = initRows,
+                            onSave = { savedRows ->
+                                val md = com.daniellucas.dlnotes.ui.tableToMarkdown(savedRows)
+                                val cur = latestDoc
+                                commitDoc(cur.copy(root = MindMapTreeOps.updateNode(cur.root, primarySelectedId) { nd ->
+                                    nd.copy(noteBody = md)
+                                }))
+                                editingMapTableRows = null
+                            },
+                            onDismiss = { editingMapTableRows = null }
+                        )
+                    }
 
                     IconButton(modifier = btnMod, onClick = { multiSelectMode = !multiSelectMode }) {
                         Icon(

@@ -145,6 +145,7 @@ internal fun ManageAttachmentsDialog(
                             is NoteAttachment.LinkItem -> Icons.Default.Link to "Link: ${a.label}"
                             is NoteAttachment.StudyTapeItem -> Icons.Default.VisibilityOff to "Fita de estudo"
                             is NoteAttachment.PageOrderItem -> Icons.Default.AutoStories to "Ordem de páginas"
+                            is NoteAttachment.TableItem -> Icons.Default.TableChart to "Tabela (${a.rows.size} linhas)"
                         }
                         ListItem(
                             headlineContent = { Text(label, maxLines = 1) },

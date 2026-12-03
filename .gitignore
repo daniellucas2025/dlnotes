@@ -11,3 +11,9 @@ keystore/
 .cxx/
 captures/
 *.iml
+
+supabase_license_config.json
+*.apk
+*.mp4
+DLNotes-Logo.png
+__pycache__/
