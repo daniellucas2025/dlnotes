@@ -1284,17 +1284,6 @@ fun MindMapEditorScreen(
                 val icoMod = Modifier.size(19.dp)
                 val barButtons: @Composable () -> Unit = {
                     com.daniellucas.dlnotes.ui.TipIconButton(
-                        label = "Adicionar subtópico (filho)",
-                        modifier = btnMod,
-                        onClick = {
-                            val cur = latestDoc
-                            val newNode = MindMapNode(text = "Subtópico")
-                            commitDoc(cur.copy(root = MindMapTreeOps.addChild(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
-                            selectedIds = setOf(newNode.id)
-                        },
-                    ) { Icon(Icons.Default.SubdirectoryArrowRight, "Adicionar subtópico", icoMod) }
-
-                    com.daniellucas.dlnotes.ui.TipIconButton(
                         label = "Adicionar tópico irmão (mesmo nível)",
                         modifier = btnMod,
                         onClick = {
@@ -1303,7 +1292,18 @@ fun MindMapEditorScreen(
                             commitDoc(cur.copy(root = MindMapTreeOps.addSibling(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
                             selectedIds = setOf(newNode.id)
                         },
-                    ) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Adicionar tópico irmão", icoMod) }
+                    ) { Icon(Icons.Default.SubdirectoryArrowRight, "Adicionar tópico irmão", icoMod) }
+
+                    com.daniellucas.dlnotes.ui.TipIconButton(
+                        label = "Adicionar subtópico (filho)",
+                        modifier = btnMod,
+                        onClick = {
+                            val cur = latestDoc
+                            val newNode = MindMapNode(text = "Subtópico")
+                            commitDoc(cur.copy(root = MindMapTreeOps.addChild(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
+                            selectedIds = setOf(newNode.id)
+                        },
+                    ) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Adicionar subtópico", icoMod) }
 
                     IconButton(
                         modifier = btnMod,
