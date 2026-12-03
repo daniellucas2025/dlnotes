@@ -159,6 +159,21 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { pendingUpdate = null }
                     )
                 }
+                var showOnboarding by remember { mutableStateOf(!hasSeenOnboardingPref(ctx)) }
+                androidx.compose.runtime.LaunchedEffect(settings.hasSeenOnboarding) {
+                    if (!settings.hasSeenOnboarding && !hasSeenOnboardingPref(ctx)) {
+                        showOnboarding = true
+                    }
+                }
+                if (showOnboarding) {
+                    OnboardingTourDialog(
+                        onFinish = {
+                            setSeenOnboardingPref(ctx, true)
+                            showOnboarding = false
+                            vm.updateSettings { it.copy(hasSeenOnboarding = true) }
+                        }
+                    )
+                }
                 androidx.compose.runtime.LaunchedEffect(pdfUri) {
                     if (pdfUri != null) {
                         val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

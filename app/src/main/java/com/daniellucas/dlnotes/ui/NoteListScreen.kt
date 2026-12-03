@@ -101,6 +101,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     var folderColorTarget by remember { mutableStateOf<Folder?>(null) }
     var deleteFolderTarget by remember { mutableStateOf<Folder?>(null) }
     var moveFolderTarget by remember { mutableStateOf<Folder?>(null) }
+    var moveFolderWorkspaceTarget by remember { mutableStateOf<Folder?>(null) }
     var menuNote by remember { mutableStateOf<Note?>(null) }
     var moveNotesIds by remember { mutableStateOf<List<String>?>(null) }
     var workspaceActionIds by remember { mutableStateOf<List<String>?>(null) }
@@ -343,6 +344,13 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         onClick = {
                             sidebarMenuFolder = null
                             folderColorTarget = f
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Mover para outro Perfil") },
+                        onClick = {
+                            sidebarMenuFolder = null
+                            moveFolderWorkspaceTarget = f
                         }
                     )
                 }
@@ -970,7 +978,8 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             onCreateSubfolder = { sf -> folderDialog = FolderDialogState(parentId = sf.id) },
                             onRename = { sf -> folderDialog = FolderDialogState(editing = sf) },
                             onDelete = { sf -> deleteFolderTarget = sf },
-                            onChangeColor = { sf -> folderColorTarget = sf }
+                            onChangeColor = { sf -> folderColorTarget = sf },
+                            onMoveToWorkspace = { sf -> moveFolderWorkspaceTarget = sf }
                         )
                     }
                 }
@@ -1240,6 +1249,46 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                 }
             },
             confirmButton = { TextButton({ moveFolderTarget = null }) { Text("Fechar") } }
+        )
+    }
+
+    moveFolderWorkspaceTarget?.let { targetFolder ->
+        val wsList = parseWorkspaceList(settings.availableWorkspaces)
+        AlertDialog(
+            onDismissRequest = { moveFolderWorkspaceTarget = null },
+            title = { Text("Mover pasta \"${targetFolder.name}\"") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "A pasta, suas subpastas e todas as notas dentro dela serão movidas juntas para o perfil escolhido:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    wsList.forEach { ws ->
+                        val isCurrent = ws.equals(settings.currentWorkspace, ignoreCase = true)
+                        ListItem(
+                            headlineContent = { Text(ws) },
+                            supportingContent = if (isCurrent) ({ Text("Perfil atual") }) else null,
+                            leadingContent = {
+                                Icon(
+                                    Icons.Default.AccountCircle,
+                                    null,
+                                    tint = if (!isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                )
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = !isCurrent) {
+                                    vm.moveFolderTreeToWorkspace(targetFolder.id, ws)
+                                    moveFolderWorkspaceTarget = null
+                                    scope.launch { snackbarHostState.showSnackbar("Pasta \"${targetFolder.name}\" movida para $ws") }
+                                }
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton({ moveFolderWorkspaceTarget = null }) { Text("Cancelar") } }
         )
     }
 
@@ -1593,6 +1642,7 @@ private fun SamsungFoldersGridSection(
     onRename: (Folder) -> Unit,
     onDelete: (Folder) -> Unit,
     onChangeColor: (Folder) -> Unit,
+    onMoveToWorkspace: (Folder) -> Unit,
 ) {
     val rows = remember(folders) { folders.chunked(4) }
     Column(
@@ -1615,6 +1665,7 @@ private fun SamsungFoldersGridSection(
                             onRename = { onRename(sf) },
                             onDelete = { onDelete(sf) },
                             onChangeColor = { onChangeColor(sf) },
+                            onMoveToWorkspace = { onMoveToWorkspace(sf) },
                             modifier = Modifier.weight(1f)
                         )
                     } else {
@@ -1636,6 +1687,7 @@ private fun SamsungFolderCard(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onChangeColor: () -> Unit,
+    onMoveToWorkspace: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -1763,6 +1815,10 @@ private fun SamsungFolderCard(
             DropdownMenuItem(
                 text = { Text("Alterar cor da pasta") },
                 onClick = { menuOpen = false; onChangeColor() }
+            )
+            DropdownMenuItem(
+                text = { Text("Mover para outro Perfil") },
+                onClick = { menuOpen = false; onMoveToWorkspace() }
             )
         }
     }

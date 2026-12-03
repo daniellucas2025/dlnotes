@@ -102,6 +102,8 @@ data class AppSettings(
     // Workspaces / Múltiplos Perfis de Usuário
     val currentWorkspace: String = "Pessoal",
     val availableWorkspaces: String = "Pessoal,Estudos,Trabalho",
+    // Boas-vindas (Onboarding)
+    val hasSeenOnboarding: Boolean = false,
 )
 
 class SettingsRepo(private val ctx: Context) {
@@ -144,6 +146,7 @@ class SettingsRepo(private val ctx: Context) {
         val toolbarDock = stringPreferencesKey("toolbarDock")
         val currentWorkspace = stringPreferencesKey("currentWorkspace")
         val availableWorkspaces = stringPreferencesKey("availableWorkspaces")
+        val hasSeenOnboarding = booleanPreferencesKey("hasSeenOnboarding")
     }
 
     val flow: Flow<AppSettings> = ctx.store.data.map { p ->
@@ -187,6 +190,7 @@ class SettingsRepo(private val ctx: Context) {
             toolbarDock = p[K.toolbarDock] ?: d.toolbarDock,
             currentWorkspace = p[K.currentWorkspace] ?: d.currentWorkspace,
             availableWorkspaces = p[K.availableWorkspaces] ?: d.availableWorkspaces,
+            hasSeenOnboarding = p[K.hasSeenOnboarding] ?: d.hasSeenOnboarding,
         )
     }
 
@@ -210,5 +214,6 @@ class SettingsRepo(private val ctx: Context) {
         p[K.penStateJson] = s.penStateJson; p[K.toolbarDock] = s.toolbarDock
         p[K.currentWorkspace] = s.currentWorkspace
         p[K.availableWorkspaces] = s.availableWorkspaces
+        p[K.hasSeenOnboarding] = s.hasSeenOnboarding
     }
 }

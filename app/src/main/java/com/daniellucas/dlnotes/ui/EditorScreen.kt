@@ -731,9 +731,12 @@ fun EditorScreen(
                 if (activePen != PenType.ERASER && activePen != PenType.LASSO && activePen != PenType.LASER) {
                     val preset = PenPreset(activePen, penColor, penWidth)
                     if (preset !in favoritePens) {
-                        if (favoritePens.size >= 4) favoritePens.removeAt(0)
+                        if (favoritePens.size >= 5) favoritePens.removeAt(0)
                         favoritePens.add(preset)
                         persistPenState()
+                        android.widget.Toast.makeText(ctx, "Caneta salva nos favoritos (${favoritePens.size}/5)", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        android.widget.Toast.makeText(ctx, "Esta caneta já está nos favoritos", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }
             },
@@ -762,15 +765,32 @@ fun EditorScreen(
                     redoStack.clear()
                 }
             },
-            hasStudyTapes = strokes.any { it.pen == PenType.TAPE },
-            allTapesRevealed = strokes.filter { it.pen == PenType.TAPE }.let { list -> list.isNotEmpty() && list.all { it.revealed } },
+            hasStudyTapes = strokes.any { it.pen == PenType.TAPE } || attachments.any { it is NoteAttachment.StudyTapeItem },
+            allTapesRevealed = run {
+                val strokeTapes = strokes.filter { it.pen == PenType.TAPE }
+                val cardTapes = attachments.filterIsInstance<NoteAttachment.StudyTapeItem>()
+                val total = strokeTapes.size + cardTapes.size
+                total > 0 && strokeTapes.all { it.revealed } && cardTapes.all { it.revealed }
+            },
             onToggleRevealTapes = {
-                val tapes = strokes.filter { it.pen == PenType.TAPE }
-                val nextRev = !tapes.all { it.revealed }
-                for (i in strokes.indices) {
-                    if (strokes[i].pen == PenType.TAPE) {
-                        strokes[i] = strokes[i].copy(revealed = nextRev)
+                val strokeTapes = strokes.filter { it.pen == PenType.TAPE }
+                val cardTapes = attachments.filterIsInstance<NoteAttachment.StudyTapeItem>()
+                val total = strokeTapes.size + cardTapes.size
+                if (total > 0) {
+                    val nextRev = !(strokeTapes.all { it.revealed } && cardTapes.all { it.revealed })
+                    for (i in strokes.indices) {
+                        if (strokes[i].pen == PenType.TAPE) {
+                            strokes[i] = strokes[i].copy(revealed = nextRev)
+                        }
                     }
+                    for (i in attachments.indices) {
+                        val att = attachments[i]
+                        if (att is NoteAttachment.StudyTapeItem) {
+                            attachments[i] = att.copy(revealed = nextRev)
+                        }
+                    }
+                    val msg = if (nextRev) "$total fita(s) revelada(s)" else "$total fita(s) oculta(s) para revisão"
+                    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
             minimized = toolbarMinimized,
@@ -4014,11 +4034,72 @@ fun EditorScreen(
                     val cards = buildList {
                         attachments.filterIsInstance<NoteAttachment.TextBoxItem>().forEach { tb ->
                             if (tb.text.isNotBlank()) {
-                                add(FlashcardItem(tb.pageIndex, tb.title.ifBlank { "Nota na página ${tb.pageIndex + 1}" }, tb.text))
+                                add(
+                                    FlashcardItem(
+                                        pageIndex = tb.pageIndex,
+                                        prompt = tb.title.ifBlank { "Caixa de texto • Pág. ${tb.pageIndex + 1}" },
+                                        answer = tb.text,
+                                        category = "Caixa de Texto"
+                                    )
+                                )
                             }
                         }
                         attachments.filterIsInstance<NoteAttachment.StudyTapeItem>().forEach { st ->
-                            add(FlashcardItem(st.pageIndex, "Fita de estudo (${if (st.revealed) "Revelada" else "Oculta"})", "Toque na página ${st.pageIndex + 1} para conferir o trecho coberto."))
+                            add(
+                                FlashcardItem(
+                                    pageIndex = st.pageIndex,
+                                    prompt = "Fita de estudo • Pág. ${st.pageIndex + 1} (${if (st.revealed) "Revelada" else "Oculta"})",
+                                    answer = "Tente lembrar o conteúdo coberto pela fita na página ${st.pageIndex + 1} e toque em 'Ir para página' para conferir.",
+                                    category = "Fita de Estudo"
+                                )
+                            )
+                        }
+                        attachments.filterIsInstance<NoteAttachment.TableItem>().forEach { tbl ->
+                            if (tbl.rows.size >= 2) {
+                                val header = tbl.rows.first()
+                                tbl.rows.drop(1).forEach { row ->
+                                    val key = row.firstOrNull()?.trim().orEmpty()
+                                    val details = row.drop(1).mapIndexedNotNull { colIdx, cell ->
+                                        val v = cell.trim()
+                                        if (v.isBlank()) null
+                                        else {
+                                            val h = header.getOrNull(colIdx + 1)?.trim().orEmpty()
+                                            if (h.isNotBlank()) "$h: $v" else v
+                                        }
+                                    }.joinToString("\n")
+                                    if (key.isNotBlank() && details.isNotBlank()) {
+                                        val h0 = header.firstOrNull()?.trim().orEmpty()
+                                        val promptText = if (h0.isNotBlank()) "$h0: $key" else key
+                                        add(FlashcardItem(tbl.pageIndex, promptText, details, category = "Tabela"))
+                                    }
+                                }
+                            }
+                        }
+                        parseNamedBookmarks(n.bookmarkedPages).forEach { (pIdx, label) ->
+                            if (label.isNotBlank()) {
+                                add(
+                                    FlashcardItem(
+                                        pageIndex = pIdx,
+                                        prompt = "Marcador: $label",
+                                        answer = "Revise os pontos-chave marcados na página ${pIdx + 1}.",
+                                        category = "Marcador"
+                                    )
+                                )
+                            }
+                        }
+                        val hlByPage = strokes
+                            .filter { it.pen == PenType.HIGHLIGHTER }
+                            .groupBy { ((it.points.firstOrNull()?.y ?: 0f) / 1528f).toInt().coerceAtLeast(0) }
+                            .toSortedMap()
+                        hlByPage.forEach { (pIdx, list) ->
+                            add(
+                                FlashcardItem(
+                                    pageIndex = pIdx,
+                                    prompt = "Grifos da página ${pIdx + 1}",
+                                    answer = "${list.size} trecho(s) grifado(s) nesta página. Tente recordar os conceitos destacados antes de abrir a página.",
+                                    category = "Grifos"
+                                )
+                            )
                         }
                     }
                     FlashcardsReviewDialog(

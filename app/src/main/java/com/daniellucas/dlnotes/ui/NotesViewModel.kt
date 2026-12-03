@@ -539,6 +539,90 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         maybeSync()
     }
 
+    fun renameWorkspace(oldName: String, newName: String) = viewModelScope.launch {
+        val oldClean = oldName.trim()
+        val newClean = newName.trim().replace(",", " ")
+        if (oldClean.isBlank() || newClean.isBlank() || oldClean.equals(newClean, ignoreCase = true)) return@launch
+        val currentList = parseWorkspaceList(settings.value.availableWorkspaces)
+        if (currentList.any { it.equals(newClean, ignoreCase = true) }) return@launch
+        val updatedList = currentList.map { if (it.equals(oldClean, ignoreCase = true)) newClean else it }
+        val now = System.currentTimeMillis()
+        db.folders().all().filter { it.workspace.equals(oldClean, ignoreCase = true) }.forEach { f ->
+            db.folders().upsert(f.copy(workspace = newClean, updatedAt = now))
+        }
+        db.notes().all().filter { it.workspace.equals(oldClean, ignoreCase = true) }.forEach { n ->
+            db.notes().upsert(n.copy(workspace = newClean, updatedAt = now))
+        }
+        updateSettings { st ->
+            st.copy(
+                availableWorkspaces = updatedList.joinToString(","),
+                currentWorkspace = if (st.currentWorkspace.equals(oldClean, ignoreCase = true)) newClean else st.currentWorkspace
+            )
+        }
+        maybeSync()
+    }
+
+    fun deleteWorkspace(name: String) = viewModelScope.launch {
+        val clean = name.trim()
+        val currentList = parseWorkspaceList(settings.value.availableWorkspaces)
+        if (clean.equals("Pessoal", ignoreCase = true) || currentList.size <= 1) return@launch
+        val remaining = currentList.filterNot { it.equals(clean, ignoreCase = true) }
+        if (remaining.size == currentList.size) return@launch
+        val fallback = remaining.firstOrNull { it.equals("Pessoal", ignoreCase = true) } ?: remaining.first()
+        val now = System.currentTimeMillis()
+        db.folders().all().filter { it.workspace.equals(clean, ignoreCase = true) }.forEach { f ->
+            db.folders().upsert(f.copy(workspace = fallback, updatedAt = now))
+        }
+        db.notes().all().filter { it.workspace.equals(clean, ignoreCase = true) }.forEach { n ->
+            db.notes().upsert(n.copy(workspace = fallback, updatedAt = now))
+        }
+        updateSettings { st ->
+            st.copy(
+                availableWorkspaces = remaining.joinToString(","),
+                currentWorkspace = if (st.currentWorkspace.equals(clean, ignoreCase = true)) fallback else st.currentWorkspace
+            )
+        }
+        folderFilter.value = null
+        maybeSync()
+    }
+
+    fun moveFolderTreeToWorkspace(folderId: String, targetWorkspace: String) = viewModelScope.launch {
+        val target = targetWorkspace.trim()
+        if (target.isBlank()) return@launch
+        val allFolders = db.folders().all()
+        val rootFolder = allFolders.firstOrNull { it.id == folderId } ?: return@launch
+        if (rootFolder.workspace.equals(target, ignoreCase = true)) return@launch
+
+        // Coleta recursivamente a pasta raiz e todas as subpastas
+        val treeIds = linkedSetOf(rootFolder.id)
+        var added = true
+        while (added) {
+            added = false
+            allFolders.forEach { f ->
+                if (f.parentId != null && f.parentId in treeIds && treeIds.add(f.id)) {
+                    added = true
+                }
+            }
+        }
+        val now = System.currentTimeMillis()
+        allFolders.filter { it.id in treeIds }.forEach { f ->
+            db.folders().upsert(
+                f.copy(
+                    workspace = target,
+                    parentId = if (f.id == rootFolder.id) null else f.parentId,
+                    updatedAt = now
+                )
+            )
+        }
+        db.notes().all().filter { it.folderId != null && it.folderId in treeIds }.forEach { n ->
+            db.notes().upsert(n.copy(workspace = target, updatedAt = now))
+        }
+        if (folderFilter.value in treeIds) {
+            folderFilter.value = null
+        }
+        maybeSync()
+    }
+
     fun exportDlNote(note: Note): java.io.File {
         return DlNotePackageHelper.exportToDlNote(getApplication(), note)
     }
@@ -571,3 +655,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         return note
     }
 }
+
+internal fun parseWorkspaceList(raw: String): List<String> =
+    raw.split(",")
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinctBy { it.lowercase() }
+        .ifEmpty { listOf("Pessoal") }

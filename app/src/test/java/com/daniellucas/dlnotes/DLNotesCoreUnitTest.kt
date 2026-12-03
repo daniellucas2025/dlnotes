@@ -80,4 +80,57 @@ class DLNotesCoreUnitTest {
         assertEquals(listOf("Artigo", "Prazo"), parsed[0])
         assertEquals(listOf("Art. 37", "30 dias"), parsed[1])
     }
+
+    @Test
+    fun mindMapTreeOps_addChildAddSiblingAndDeleteWorkProperly() {
+        val root = com.daniellucas.dlnotes.mindmap.MindMapNode(id = "root", text = "Direito")
+        val child1 = com.daniellucas.dlnotes.mindmap.MindMapNode(id = "c1", text = "Constitucional")
+        val withChild = com.daniellucas.dlnotes.mindmap.MindMapTreeOps.addChild(root, "root", child1)
+        assertEquals(1, withChild.children.size)
+
+        val sibling = com.daniellucas.dlnotes.mindmap.MindMapNode(id = "c2", text = "Administrativo")
+        val withSibling = com.daniellucas.dlnotes.mindmap.MindMapTreeOps.addSibling(withChild, "c1", sibling)
+        assertEquals(2, withSibling.children.size)
+        assertEquals("Administrativo", withSibling.children[1].text)
+
+        val afterDelete = com.daniellucas.dlnotes.mindmap.MindMapTreeOps.deleteNodes(withSibling, setOf("c1"))
+        assertEquals(1, afterDelete.children.size)
+        assertEquals("c2", afterDelete.children[0].id)
+    }
+
+    @Test
+    fun mindMapFlashcards_generatesCardsFromTopicsAndNotes() {
+        val leaf = com.daniellucas.dlnotes.mindmap.MindMapNode(id = "n2", text = "Art. 5º", noteBody = "Direitos e garantias fundamentais")
+        val branch = com.daniellucas.dlnotes.mindmap.MindMapNode(id = "n1", text = "Constitucional", children = listOf(leaf))
+        val root = com.daniellucas.dlnotes.mindmap.MindMapNode(id = "r", text = "Estudos", children = listOf(branch))
+
+        val cards = buildMindMapFlashcards(root)
+        assertEquals(3, cards.size)
+        assertEquals("Mapa Mental", cards[0].category)
+        assertTrue(cards[0].answer.contains("Constitucional"))
+        assertTrue(cards[2].answer.contains("Direitos e garantias fundamentais"))
+    }
+
+    @Test
+    fun workspaceList_parsesDeduplicatesAndFallsBackToPessoal() {
+        assertEquals(listOf("Pessoal", "Estudos", "Trabalho"), parseWorkspaceList("Pessoal, Estudos, pessoal, , Trabalho"))
+        assertEquals(listOf("Pessoal"), parseWorkspaceList("   ,  "))
+    }
+
+    @Test
+    fun attachments_studyTapeAndTableRoundTripSerialization() {
+        val original: List<NoteAttachment> = listOf(
+            NoteAttachment.StudyTapeItem(pageIndex = 2, xNorm = 0.2f, yNorm = 0.4f, widthNorm = 0.35f, heightDp = 28f, revealed = false),
+            NoteAttachment.TableItem(pageIndex = 1, rows = listOf(listOf("Tema", "Resumo"), listOf("Atos", "Autoexecutoriedade")))
+        )
+        val raw = serializeAttachments(original)
+        val restored = deserializeAttachments(raw)
+        assertEquals(2, restored.size)
+        val tape = restored[0] as NoteAttachment.StudyTapeItem
+        assertEquals(2, tape.pageIndex)
+        assertFalse(tape.revealed)
+        val table = restored[1] as NoteAttachment.TableItem
+        assertEquals(2, table.rows.size)
+        assertEquals("Autoexecutoriedade", table.rows[1][1])
+    }
 }

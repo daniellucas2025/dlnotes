@@ -138,6 +138,7 @@ fun MindMapEditorScreen(
     var searchPanelOpen by remember { mutableStateOf(false) }
     var exportDialogOpen by remember { mutableStateOf(false) }
     var statsVersionsOpen by remember { mutableStateOf(false) }
+    var showMindMapFlashcards by remember { mutableStateOf(false) }
     var aiProposalDialog by remember { mutableStateOf<MindMapAiProposal?>(null) }
     var moreMenu by remember { mutableStateOf(false) }
     var crossRelationStartId by remember { mutableStateOf<String?>(null) }
@@ -499,6 +500,9 @@ fun MindMapEditorScreen(
                                 tint = if (outlineView) MaterialTheme.colorScheme.primary else LocalContentColor.current,
                             )
                         }
+                        IconButton(onClick = { showMindMapFlashcards = true }) {
+                            Icon(Icons.Default.Style, "Revisão Ativa (Flashcards)")
+                        }
                         IconButton(onClick = { fitMapToScreen() }) {
                             Icon(Icons.Default.CenterFocusStrong, "Ajustar à tela")
                         }
@@ -517,6 +521,11 @@ fun MindMapEditorScreen(
                                 Icon(Icons.Default.MoreVert, "Mais opções")
                             }
                             DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Revisão Ativa (Flashcards)") },
+                                    leadingIcon = { Icon(Icons.Default.Style, null) },
+                                    onClick = { moreMenu = false; showMindMapFlashcards = true },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Estruturas e Temas") },
                                     leadingIcon = { Icon(Icons.Default.Palette, null) },
@@ -1932,6 +1941,18 @@ fun MindMapEditorScreen(
                 }
             },
             confirmButton = { TextButton({ previewImagePath = null }) { Text("Fechar") } }
+        )
+    }
+
+    if (showMindMapFlashcards) {
+        val mmCards = remember(currentDoc.root) {
+            com.daniellucas.dlnotes.ui.buildMindMapFlashcards(currentDoc.root)
+        }
+        com.daniellucas.dlnotes.ui.FlashcardsReviewDialog(
+            cards = mmCards,
+            onJumpToPage = {},
+            onDismiss = { showMindMapFlashcards = false },
+            title = "Flashcards do Mapa Mental",
         )
     }
 

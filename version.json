@@ -1,7 +1,7 @@
 {
-  "versionCode": 85,
-  "versionName": "1.0.1",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.1-Teste.apk",
+  "versionCode": 86,
+  "versionName": "1.0.2",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.2-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.1\n• Configurações reorganizadas por temas (6 categorias) + barra de busca rápida\n• Mover e Duplicar notas entre Perfis/Espaços (individual e seleção múltipla)\n• Corrigido o bug visual na tela de Pastas ao deslizar para baixo (barra superior fixa sem espaço em branco)\n• Corrigida a inversão dos 2 primeiros botões da barra móvel dos Mapas Mentais (1º cria tópicos irmãos; 2º cria subtópicos/filhos)"
+  "changelog": "DL Notes v1.0.2\n• Revisão Ativa (Flashcards) turbinada com repetição espaçada ('Lembrei' / 'Rever'), embaralhar, barra de progresso, estatísticas e suporte a Mapas Mentais, Grifos, Tabelas, Marcadores e Fitas de Estudo\n• Gerenciamento completo de Perfis/Espaços (Renomear e Excluir com proteção das notas) + Mover pastas inteiras com subpastas entre Perfis\n• Até 5 Canetas Favoritas em 1 toque + Fita de Estudo unificada (ocultar/revelar todas em 1 toque)\n• Guia de boas-vindas em 3 telas no primeiro acesso (e revisto em Configurações > Sobre)\n• Suíte ampliada de testes automatizados (10 testes)"
 }

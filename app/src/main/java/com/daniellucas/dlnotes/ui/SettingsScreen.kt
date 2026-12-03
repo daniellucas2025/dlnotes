@@ -427,7 +427,59 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                 when (selectedCategory!!) {
                     SettingsCategory.PROFILES_CLOUD -> {
                         Section("Perfis & Workspaces (Múltiplos Usuários)")
-                        val wsList = s.availableWorkspaces.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                        val wsList = parseWorkspaceList(s.availableWorkspaces)
+                        var renameWsTarget by remember { mutableStateOf<String?>(null) }
+                        var renameWsInput by remember { mutableStateOf("") }
+                        var deleteWsTarget by remember { mutableStateOf<String?>(null) }
+
+                        renameWsTarget?.let { oldWs ->
+                            AlertDialog(
+                                onDismissRequest = { renameWsTarget = null },
+                                title = { Text("Renomear Perfil") },
+                                text = {
+                                    OutlinedTextField(
+                                        value = renameWsInput,
+                                        onValueChange = { renameWsInput = it },
+                                        label = { Text("Novo nome para \"$oldWs\"") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                },
+                                confirmButton = {
+                                    Button(onClick = {
+                                        val clean = renameWsInput.trim()
+                                        if (clean.isNotBlank()) {
+                                            vm.renameWorkspace(oldWs, clean)
+                                            android.widget.Toast.makeText(ctx, "Perfil renomeado para \"$clean\"", android.widget.Toast.LENGTH_SHORT).show()
+                                            renameWsTarget = null
+                                        }
+                                    }) { Text("Salvar") }
+                                },
+                                dismissButton = { TextButton(onClick = { renameWsTarget = null }) { Text("Cancelar") } }
+                            )
+                        }
+
+                        deleteWsTarget?.let { targetWs ->
+                            AlertDialog(
+                                onDismissRequest = { deleteWsTarget = null },
+                                title = { Text("Excluir Perfil \"$targetWs\"?") },
+                                text = {
+                                    Text("Nenhuma nota será perdida: todas as notas e pastas deste perfil serão movidas automaticamente para o perfil Pessoal.")
+                                },
+                                confirmButton = {
+                                    Button(
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                        onClick = {
+                                            vm.deleteWorkspace(targetWs)
+                                            android.widget.Toast.makeText(ctx, "Perfil \"$targetWs\" removido (notas movidas para Pessoal)", android.widget.Toast.LENGTH_LONG).show()
+                                            deleteWsTarget = null
+                                        }
+                                    ) { Text("Excluir") }
+                                },
+                                dismissButton = { TextButton(onClick = { deleteWsTarget = null }) { Text("Cancelar") } }
+                            )
+                        }
+
                         Choice(
                             title = "Perfil Ativo",
                             value = s.currentWorkspace,
@@ -440,6 +492,45 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                             leadingContent = { Icon(Icons.Default.Add, null) },
                             modifier = Modifier.clickable { showNewWorkspaceDialog = true }
                         )
+                        wsList.forEach { ws ->
+                            val isActive = ws.equals(s.currentWorkspace, ignoreCase = true)
+                            val isDefault = ws.equals("Pessoal", ignoreCase = true)
+                            ListItem(
+                                headlineContent = { Text(ws, fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal) },
+                                supportingContent = {
+                                    Text(
+                                        when {
+                                            isActive && isDefault -> "Perfil principal • ativo"
+                                            isActive -> "Perfil ativo"
+                                            isDefault -> "Perfil principal"
+                                            else -> "Toque para ativar"
+                                        }
+                                    )
+                                },
+                                leadingContent = {
+                                    Icon(
+                                        Icons.Default.AccountCircle,
+                                        null,
+                                        tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                trailingContent = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (!isDefault) {
+                                            IconButton(onClick = { renameWsTarget = ws; renameWsInput = ws }) {
+                                                Icon(Icons.Default.Edit, "Renomear perfil", Modifier.size(19.dp))
+                                            }
+                                            if (wsList.size > 1) {
+                                                IconButton(onClick = { deleteWsTarget = ws }) {
+                                                    Icon(Icons.Default.DeleteOutline, "Excluir perfil", Modifier.size(19.dp), tint = MaterialTheme.colorScheme.error)
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.clickable { if (!isActive) vm.switchWorkspace(ws) }
+                            )
+                        }
 
                         Section("Sincronização (Google Drive)")
                         val syncPct by DriveSync.syncProgress.collectAsStateWithLifecycle()
@@ -750,6 +841,16 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                             else -> "Versão ${BuildConfig.VERSION_NAME} • Versão de Testes"
                         }
                         ListItem({ Text("DL Notes") }, supportingContent = { Text(aboutStatus) })
+                        ListItem(
+                            headlineContent = { Text("Ver guia de boas-vindas") },
+                            supportingContent = { Text("Reveja os principais recursos do DL Notes (PDF de Revisão, Mapas Mentais e Perfis)") },
+                            leadingContent = { Icon(Icons.Default.AutoAwesome, null) },
+                            modifier = Modifier.clickable {
+                                setSeenOnboardingPref(ctx, false)
+                                set { it.copy(hasSeenOnboarding = false) }
+                                onBack()
+                            }
+                        )
                         ListItem({ Text("Licenças de código aberto") }, supportingContent = { Text("compose-rich-editor (Apache-2.0), AndroidX (Apache-2.0)") })
                         val lastCrash = remember { com.daniellucas.dlnotes.CrashLogger.readLastCrash(ctx) }
                         ListItem(

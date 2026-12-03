@@ -1,22 +1,33 @@
 package com.daniellucas.dlnotes.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -349,77 +360,319 @@ fun PdfExportRangeDialog(
     )
 }
 
-data class FlashcardItem(val pageIndex: Int, val prompt: String, val answer: String)
+data class FlashcardItem(
+    val pageIndex: Int,
+    val prompt: String,
+    val answer: String,
+    val category: String = "Nota",
+)
+
+fun buildMindMapFlashcards(root: com.daniellucas.dlnotes.mindmap.MindMapNode): List<FlashcardItem> {
+    val result = mutableListOf<FlashcardItem>()
+    fun walk(node: com.daniellucas.dlnotes.mindmap.MindMapNode, path: List<String>) {
+        val label = node.text.trim().ifBlank { "Tópico" }
+        val childTexts = node.children.map { it.text.trim() }.filter { it.isNotBlank() }
+        val noteBody = node.noteBody.trim()
+        if (childTexts.isNotEmpty() || noteBody.isNotBlank()) {
+            val contextPrefix = if (path.isNotEmpty()) "${path.joinToString(" › ")}\n" else ""
+            val answerText = buildString {
+                if (childTexts.isNotEmpty()) {
+                    append(childTexts.joinToString("\n") { "• $it" })
+                }
+                if (noteBody.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(noteBody)
+                }
+            }
+            result.add(
+                FlashcardItem(
+                    pageIndex = -1,
+                    prompt = "$contextPrefix$label",
+                    answer = answerText,
+                    category = "Mapa Mental",
+                )
+            )
+        }
+        node.children.forEach { child -> walk(child, path + label) }
+    }
+    walk(root, emptyList())
+    return result
+}
 
 @Composable
 fun FlashcardsReviewDialog(
     cards: List<FlashcardItem>,
     onJumpToPage: (Int) -> Unit,
     onDismiss: () -> Unit,
+    title: String = "Revisão Ativa (Flashcards)",
 ) {
-    var idx by remember { mutableIntStateOf(0) }
-    var revealed by remember { mutableStateOf(false) }
-    val cur = cards.getOrNull(idx)
+    var queue by remember(cards) { mutableStateOf(cards) }
+    var revealed by remember(cards) { mutableStateOf(false) }
+    var masteredCount by remember(cards) { mutableIntStateOf(0) }
+    var requeuedIds by remember(cards) { mutableStateOf(emptySet<Int>()) }
+    var firstTryMastered by remember(cards) { mutableIntStateOf(0) }
+    val totalInitial = cards.size.coerceAtLeast(1)
+    val cur = queue.firstOrNull()
+
+    fun restart(shuffled: Boolean = false) {
+        queue = if (shuffled) cards.shuffled() else cards
+        revealed = false
+        masteredCount = 0
+        requeuedIds = emptySet()
+        firstTryMastered = 0
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
-                if (cards.isEmpty()) "Revisão Ativa" else "Flashcard ${idx + 1} de ${cards.size}",
-                fontWeight = FontWeight.SemiBold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Style, null, tint = MaterialTheme.colorScheme.primary)
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+                if (cards.size > 1 && cur != null) {
+                    IconButton(onClick = { queue = queue.shuffled(); revealed = false }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Shuffle, "Embaralhar cartões", Modifier.size(18.dp))
+                    }
+                }
+            }
         },
         text = {
-            if (cur == null) {
-                Text("Adicione caixas de texto ou fitas de estudo nas páginas para revisar aqui como flashcards.")
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Página ${cur.pageIndex + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            if (cards.isEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Nenhum cartão encontrado ainda.",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Adicione caixas de texto, fitas de estudo, tabelas, marcadores nomeados, grifos ou tópicos no Mapa Mental para revisar aqui como Flashcards.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (cur == null) {
+                val pct = ((firstTryMastered * 100f) / totalInitial).toInt().coerceIn(0, 100)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Default.EmojiEvents,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(48.dp)
+                    )
+                    Text("Revisão concluída!", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Você dominou todos os ${cards.size} cartões desta sessão.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        tonalElevation = 2.dp,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(cur.prompt, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            if (revealed) {
-                                HorizontalDivider()
-                                Text(cur.answer, style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("${cards.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("Cartões", style = MaterialTheme.typography.labelSmall)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("$pct%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text("De 1ª tentativa", style = MaterialTheme.typography.labelSmall)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("${requeuedIds.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("Reforçados", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        OutlinedButton(onClick = { revealed = !revealed }) {
-                            Text(if (revealed) "Ocultar resposta" else "Revelar resposta")
+                    OutlinedButton(onClick = { restart(shuffled = true) }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Revisar novamente (embaralhado)")
+                    }
+                }
+            } else {
+                val progress = (masteredCount.toFloat() / totalInitial.toFloat()).coerceIn(0f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Dominados: $masteredCount / ${cards.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                "Restam ${queue.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        TextButton(onClick = { onJumpToPage(cur.pageIndex) }) {
-                            Text("Ver página")
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(6.dp),
+                            strokeCap = androidx.compose.ui.graphics.StrokeCap.Round
+                        )
+                    }
+
+                    ElevatedCard(
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 160.dp, max = 320.dp)
+                            .animateContentSize()
+                            .clickable { revealed = !revealed }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        cur.category,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    )
+                                }
+                                if (cur.pageIndex >= 0) {
+                                    Text(
+                                        "Página ${cur.pageIndex + 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+
+                            Text(
+                                cur.prompt,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+
+                            if (revealed) {
+                                HorizontalDivider()
+                                Text(
+                                    "Resposta",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(cur.answer, style = MaterialTheme.typography.bodyMedium)
+                            } else {
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Visibility,
+                                        null,
+                                        Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        "Toque no cartão para revelar a resposta",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (revealed) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val cardHash = cur.hashCode()
+                                    requeuedIds = requeuedIds + cardHash
+                                    queue = queue.drop(1) + cur
+                                    revealed = false
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Rever")
+                            }
+                            Button(
+                                onClick = {
+                                    val cardHash = cur.hashCode()
+                                    if (cardHash !in requeuedIds) firstTryMastered++
+                                    masteredCount++
+                                    queue = queue.drop(1)
+                                    revealed = false
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Check, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Lembrei")
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = { revealed = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Visibility, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Revelar resposta")
+                        }
+                    }
+
+                    if (cur.pageIndex >= 0) {
+                        TextButton(
+                            onClick = { onJumpToPage(cur.pageIndex) },
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Text("Ir para página ${cur.pageIndex + 1}")
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            if (cur != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (idx > 0) {
-                        TextButton(onClick = { idx--; revealed = false }) { Text("Anterior") }
-                    }
-                    Button(onClick = {
-                        if (idx < cards.lastIndex) {
-                            idx++
-                            revealed = false
-                        } else {
-                            onDismiss()
-                        }
-                    }) {
-                        Text(if (idx < cards.lastIndex) "Próximo" else "Concluir")
-                    }
-                }
-            } else {
-                Button(onClick = onDismiss) { Text("Fechar") }
+            if (cur == null) {
+                Button(onClick = onDismiss) { Text("Concluir") }
             }
         },
-        dismissButton = { if (cur != null) TextButton(onClick = onDismiss) { Text("Sair") } }
+        dismissButton = {
+            if (cur != null) {
+                TextButton(onClick = onDismiss) { Text("Sair") }
+            }
+        }
     )
 }
 
