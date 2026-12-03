@@ -495,6 +495,50 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         folderFilter.value = null
     }
 
+    fun moveNotesToWorkspace(noteIds: List<String>, targetWorkspace: String) = viewModelScope.launch {
+        val target = targetWorkspace.trim()
+        if (target.isBlank() || noteIds.isEmpty()) return@launch
+        val now = System.currentTimeMillis()
+        for (id in noteIds) {
+            val n = db.notes().get(id) ?: continue
+            if (!n.workspace.equals(target, ignoreCase = true)) {
+                db.notes().upsert(
+                    n.copy(
+                        workspace = target,
+                        folderId = null,
+                        updatedAt = now
+                    )
+                )
+            }
+        }
+        maybeSync()
+    }
+
+    fun duplicateNotesToWorkspace(noteIds: List<String>, targetWorkspace: String) = viewModelScope.launch {
+        val target = targetWorkspace.trim()
+        if (target.isBlank() || noteIds.isEmpty()) return@launch
+        val now = System.currentTimeMillis()
+        for (id in noteIds) {
+            val n = db.notes().get(id) ?: continue
+            val copyTitle = if (n.workspace.equals(target, ignoreCase = true)) {
+                "${n.title.ifBlank { "Sem título" }} (Cópia)"
+            } else {
+                n.title
+            }
+            db.notes().upsert(
+                n.copy(
+                    id = java.util.UUID.randomUUID().toString(),
+                    title = copyTitle,
+                    workspace = target,
+                    folderId = null,
+                    pinned = false,
+                    updatedAt = now
+                )
+            )
+        }
+        maybeSync()
+    }
+
     fun exportDlNote(note: Note): java.io.File {
         return DlNotePackageHelper.exportToDlNote(getApplication(), note)
     }

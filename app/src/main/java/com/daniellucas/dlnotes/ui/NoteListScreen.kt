@@ -103,6 +103,8 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     var moveFolderTarget by remember { mutableStateOf<Folder?>(null) }
     var menuNote by remember { mutableStateOf<Note?>(null) }
     var moveNotesIds by remember { mutableStateOf<List<String>?>(null) }
+    var workspaceActionIds by remember { mutableStateOf<List<String>?>(null) }
+    var workspaceActionDuplicate by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedNoteIds by remember { mutableStateOf(emptySet<String>()) }
     var showSearchBar by remember { mutableStateOf(false) }
@@ -564,9 +566,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                 "${notes.size} $nLabel"
             }
         }
-        val topBarScroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
         Scaffold(
-            modifier = Modifier.nestedScroll(topBarScroll.nestedScrollConnection),
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
@@ -587,22 +587,20 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         }
                     )
                 } else {
-                    LargeTopAppBar(
+                    TopAppBar(
                         navigationIcon = {
                             IconButton({ scope.launch { drawerState.open() } }) { Icon(Icons.Default.Menu, "Pastas") }
                         },
                         title = {
-                            val expandedFraction = 1f - topBarScroll.state.collapsedFraction
-                            Column(
-                                modifier = if (expandedFraction > 0.5f) Modifier.fillMaxWidth().padding(end = 40.dp) else Modifier,
-                                horizontalAlignment = if (expandedFraction > 0.5f) Alignment.CenterHorizontally else Alignment.Start
-                            ) {
-                                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                if ((notes.isNotEmpty() || childFolders.isNotEmpty() || folder == "__PASTAS_ROOT__") && topBarScroll.state.collapsedFraction < 0.5f) {
+                            Column {
+                                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                                if (notes.isNotEmpty() || childFolders.isNotEmpty() || folder == "__PASTAS_ROOT__") {
                                     Text(
                                         subtitleText,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -740,11 +738,10 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                 }
                             }
                         },
-                        colors = TopAppBarDefaults.largeTopAppBarColors(
+                        colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.background,
                             scrolledContainerColor = MaterialTheme.colorScheme.background
-                        ),
-                        scrollBehavior = topBarScroll
+                        )
                     )
                 }
             },
@@ -759,7 +756,16 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             TextButton(onClick = { moveNotesIds = selectedNoteIds.toList() }) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Icon(Icons.AutoMirrored.Filled.DriveFileMove, null)
-                                    Text("Mover", style = MaterialTheme.typography.labelSmall)
+                                    Text("Pasta", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            TextButton(onClick = {
+                                workspaceActionIds = selectedNoteIds.toList()
+                                workspaceActionDuplicate = false
+                            }) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Default.SwapHoriz, null)
+                                    Text("Perfil", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                             TextButton(onClick = {
@@ -975,6 +981,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                     }
                 } else if (settings.listLayout == ListLayout.GRID) LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Adaptive(160.dp),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(12.dp),
                     verticalItemSpacing = 8.dp, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1007,6 +1014,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         }
                     }
                 } else LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1087,6 +1095,10 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                 modifier = Modifier.clickable { coverNoteTarget = n; menuNote = null })
             ListItem({ Text("Mover para pasta") }, leadingContent = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null) },
                 modifier = Modifier.clickable { moveNotesIds = listOf(n.id); menuNote = null })
+            ListItem({ Text("Mover para outro Perfil") }, leadingContent = { Icon(Icons.Default.SwapHoriz, null) },
+                modifier = Modifier.clickable { workspaceActionIds = listOf(n.id); workspaceActionDuplicate = false; menuNote = null })
+            ListItem({ Text("Duplicar para outro Perfil") }, leadingContent = { Icon(Icons.Default.ContentCopy, null) },
+                modifier = Modifier.clickable { workspaceActionIds = listOf(n.id); workspaceActionDuplicate = true; menuNote = null })
             ListItem({ Text("Selecionar vários") }, leadingContent = { Icon(Icons.Default.Checklist, null) },
                 modifier = Modifier.clickable { selectionMode = true; selectedNoteIds = setOf(n.id); menuNote = null })
             ListItem({ Text("Mover para a lixeira") }, leadingContent = { Icon(Icons.Default.Delete, null) },
@@ -1253,6 +1265,96 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
             },
             onDismiss = { moveNotesIds = null }
         )
+    }
+
+    workspaceActionIds?.let { targetIds ->
+        val wsList = settings.availableWorkspaces.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        ModalBottomSheet(onDismissRequest = { workspaceActionIds = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = if (targetIds.size > 1) "${targetIds.size} notas • Perfil / Espaço" else "Transferir entre Perfis",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !workspaceActionDuplicate,
+                        onClick = { workspaceActionDuplicate = false },
+                        label = { Text("Mover") },
+                        leadingIcon = { Icon(Icons.Default.SwapHoriz, null, Modifier.size(18.dp)) }
+                    )
+                    FilterChip(
+                        selected = workspaceActionDuplicate,
+                        onClick = { workspaceActionDuplicate = true },
+                        label = { Text("Duplicar") },
+                        leadingIcon = { Icon(Icons.Default.ContentCopy, null, Modifier.size(18.dp)) }
+                    )
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                wsList.forEach { ws ->
+                    val isCurrent = ws.equals(settings.currentWorkspace, ignoreCase = true)
+                    val enabled = workspaceActionDuplicate || !isCurrent
+                    ListItem(
+                        headlineContent = { Text(ws, fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal) },
+                        supportingContent = {
+                            Text(
+                                when {
+                                    isCurrent && !workspaceActionDuplicate -> "Perfil atual"
+                                    isCurrent && workspaceActionDuplicate -> "Duplicar neste mesmo perfil"
+                                    workspaceActionDuplicate -> "Criar cópia independente em $ws"
+                                    else -> "Mover nota(s) para $ws"
+                                }
+                            )
+                        },
+                        leadingContent = {
+                            Icon(
+                                Icons.Default.AccountCircle,
+                                null,
+                                tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            )
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = enabled) {
+                                if (workspaceActionDuplicate) {
+                                    vm.duplicateNotesToWorkspace(targetIds, ws)
+                                } else {
+                                    vm.moveNotesToWorkspace(targetIds, ws)
+                                }
+                                val verb = if (workspaceActionDuplicate) {
+                                    if (targetIds.size > 1) "${targetIds.size} notas duplicadas" else "Nota duplicada"
+                                } else {
+                                    if (targetIds.size > 1) "${targetIds.size} notas movidas" else "Nota movida"
+                                }
+                                workspaceActionIds = null
+                                selectionMode = false
+                                selectedNoteIds = emptySet()
+                                scope.launch { snackbarHostState.showSnackbar("$verb para $ws") }
+                            }
+                    )
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                ListItem(
+                    headlineContent = { Text("Criar novo Perfil / Espaço") },
+                    leadingContent = { Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            workspaceActionIds = null
+                            showNewWorkspaceDialog = true
+                        }
+                )
+            }
+        }
     }
 
     folderDialog?.let { st ->
