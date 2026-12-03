@@ -183,6 +183,9 @@ fun EditorScreen(
     var stabilizerEnabled by remember { mutableStateOf(false) }
     var zoomBoxEnabled by remember { mutableStateOf(false) }
     var flashcardsDialog by remember { mutableStateOf(false) }
+    var saveAsTemplateDialog by remember { mutableStateOf(false) }
+    var versionHistoryDialog by remember { mutableStateOf(false) }
+    var pdfRegionCropDialog by remember { mutableStateOf(false) }
     var handwritingSearchOpen by remember { mutableStateOf(false) }
     var handwritingText by remember { mutableStateOf<String?>(null) }
     var handwritingScanning by remember { mutableStateOf(false) }
@@ -1378,6 +1381,10 @@ fun EditorScreen(
                                     HorizontalDivider()
                                     DropdownMenuItem({ Text("Modelos de página") }, leadingIcon = { Icon(Icons.Default.GridOn, null) },
                                         onClick = { moreMenu = false; moreSubmenu = null; paperMenu = true })
+                                    DropdownMenuItem({ Text("Salvar como \"Meu Modelo\"") }, leadingIcon = { Icon(Icons.Default.BookmarkAdd, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; saveAsTemplateDialog = true })
+                                    DropdownMenuItem({ Text("Histórico de versões") }, leadingIcon = { Icon(Icons.Default.History, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; versionHistoryDialog = true })
                                     DropdownMenuItem({ Text("Capa da nota") }, leadingIcon = { Icon(Icons.Default.PhotoLibrary, null) },
                                         onClick = { moreMenu = false; moreSubmenu = null; coverDialog = true })
                                     if (hasPdf) {
@@ -1437,6 +1444,13 @@ fun EditorScreen(
                                         leadingIcon = { Icon(Icons.Default.Style, null) },
                                         onClick = { moreMenu = false; moreSubmenu = null; flashcardsDialog = true }
                                     )
+                                    if (hasPdf) {
+                                        DropdownMenuItem(
+                                            text = { Text("Recortar região do PDF (Print)") },
+                                            leadingIcon = { Icon(Icons.Default.Crop, null) },
+                                            onClick = { moreMenu = false; moreSubmenu = null; pdfRegionCropDialog = true }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("Buscar na escrita à mão (OCR)") },
                                         leadingIcon = { Icon(Icons.Default.TextFields, null) },
@@ -4111,6 +4125,105 @@ fun EditorScreen(
                         },
                         onDismiss = { flashcardsDialog = false }
                     )
+                }
+                if (saveAsTemplateDialog) {
+                    SaveAsMyTemplateDialog(
+                        defaultName = n.title,
+                        onSave = { tplName ->
+                            val curHtml = rich.toHtml()
+                            val snapshotNote = n.copy(
+                                content = curHtml,
+                                plain = htmlToPlain(curHtml),
+                                strokes = serializeStrokes(strokes),
+                                attachments = serializeAttachments(attachments),
+                            )
+                            com.daniellucas.dlnotes.data.UserNoteTemplatesStore.saveFromNote(ctx, tplName, snapshotNote)
+                            saveAsTemplateDialog = false
+                            android.widget.Toast.makeText(ctx, "Modelo \"$tplName\" salvo em Meus Modelos!", android.widget.Toast.LENGTH_LONG).show()
+                        },
+                        onDismiss = { saveAsTemplateDialog = false }
+                    )
+                }
+                if (versionHistoryDialog) {
+                    val snapshots = remember(n.id, versionHistoryDialog) {
+                        com.daniellucas.dlnotes.data.NoteVersionHistoryStore.load(ctx, n.id)
+                    }
+                    NoteVersionHistoryDialog(
+                        snapshots = snapshots,
+                        onRestore = { snap ->
+                            val curHtml = rich.toHtml()
+                            val currentBackup = n.copy(
+                                content = curHtml,
+                                plain = htmlToPlain(curHtml),
+                                strokes = serializeStrokes(strokes),
+                                attachments = serializeAttachments(attachments),
+                            )
+                            com.daniellucas.dlnotes.data.NoteVersionHistoryStore.recordIfChanged(ctx, currentBackup, force = true)
+                            rich.setHtml(snap.content)
+                            strokes.clear()
+                            strokes.addAll(deserializeStrokes(snap.strokes))
+                            attachments.clear()
+                            attachments.addAll(deserializeAttachments(snap.attachments))
+                            redoStack.clear()
+                            val restored = n.copy(
+                                title = snap.title,
+                                content = snap.content,
+                                plain = snap.plain,
+                                strokes = snap.strokes,
+                                attachments = snap.attachments,
+                                paper = snap.paper,
+                            )
+                            note = restored
+                            vm.save(restored)
+                            versionHistoryDialog = false
+                            android.widget.Toast.makeText(ctx, "Versão restaurada com sucesso!", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        onDismiss = { versionHistoryDialog = false }
+                    )
+                }
+                if (pdfRegionCropDialog && hasPdf) {
+                    val entry = pdfPageEntries.getOrNull(currentVisiblePdfPage) ?: pdfPageEntries.firstOrNull()
+                    if (entry != null) {
+                        val (pdfItem, spec, _) = entry
+                        PdfRegionCropDialog(
+                            pdfPath = pdfItem.path,
+                            srcPageIndex = spec.srcPage,
+                            rotationDeg = spec.rotation,
+                            currentNoteId = n.id,
+                            allNotes = allNotes,
+                            onSendToCurrentNote = { imgPath ->
+                                attachments.add(NoteAttachment.ImageItem(path = imgPath, pageIndex = currentVisiblePdfPage))
+                                pdfRegionCropDialog = false
+                                android.widget.Toast.makeText(ctx, "Recorte inserido na página ${currentVisiblePdfPage + 1}!", android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                            onSendToExistingNote = { targetId, imgPath ->
+                                pdfRegionCropDialog = false
+                                scope.launch {
+                                    val ok = vm.appendImageToNote(targetId, imgPath)
+                                    val msg = if (ok) "Recorte enviado para a nota!" else "Não foi possível enviar o recorte."
+                                    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onCreateNewNote = { cropTitle, imgPath ->
+                                pdfRegionCropDialog = false
+                                scope.launch {
+                                    vm.createNoteWithImage(cropTitle, imgPath)
+                                    android.widget.Toast.makeText(ctx, "Nova nota criada com o recorte!", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onSendToMindMap = { mmId, cropTitle, imgPath ->
+                                pdfRegionCropDialog = false
+                                scope.launch {
+                                    val ok = vm.appendImageToMindMap(mmId, cropTitle, imgPath)
+                                    val msg = if (ok) "Recorte adicionado ao Mapa Mental!" else "Não foi possível adicionar ao Mapa Mental."
+                                    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onDismiss = { pdfRegionCropDialog = false }
+                        )
+                    } else {
+                        pdfRegionCropDialog = false
+                    }
                 }
                 if (createLockPassDialog) {
                     CreateNotePasswordDialog(

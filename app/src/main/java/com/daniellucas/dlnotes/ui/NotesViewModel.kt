@@ -276,7 +276,13 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         ) {
             return@launch
         }
-        db.notes().upsert(note.copy(plain = plain, tags = extractTags(plain), updatedAt = System.currentTimeMillis()))
+        val saved = note.copy(plain = plain, tags = extractTags(plain), updatedAt = System.currentTimeMillis())
+        db.notes().upsert(saved)
+        if (saved.docType != "MINDMAP") {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                NoteVersionHistoryStore.recordIfChanged(getApplication(), saved)
+            }
+        }
         maybeSync()
     }
 
@@ -653,6 +659,81 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             maybeSync()
         }
         return note
+    }
+
+    suspend fun createNoteFromUserTemplate(tpl: UserNoteTemplate): String {
+        val s = settings.value
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+        val n = Note(
+            title = tpl.name,
+            content = tpl.content,
+            plain = tpl.plain,
+            paper = tpl.paper,
+            strokes = tpl.strokes,
+            attachments = tpl.attachments,
+            folderId = activeFolder ?: s.defaultFolderId,
+            color = tpl.color,
+            cover = tpl.cover,
+            workspace = s.currentWorkspace,
+            updatedAt = System.currentTimeMillis(),
+        )
+        db.notes().upsert(n)
+        maybeSync()
+        return n.id
+    }
+
+    suspend fun createNoteWithImage(title: String, imagePath: String): String {
+        val s = settings.value
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+        val attJson = serializeAttachments(listOf(NoteAttachment.ImageItem(path = imagePath)))
+        val n = Note(
+            title = title.ifBlank { "Recorte de PDF" },
+            paper = s.defaultPaperSpec.ifBlank { s.paper.name },
+            attachments = attJson,
+            folderId = activeFolder ?: s.defaultFolderId,
+            color = s.defaultColor,
+            workspace = s.currentWorkspace,
+            updatedAt = System.currentTimeMillis(),
+        )
+        db.notes().upsert(n)
+        maybeSync()
+        return n.id
+    }
+
+    suspend fun appendImageToNote(noteId: String, imagePath: String): Boolean {
+        val n = db.notes().get(noteId) ?: return false
+        val list = deserializeAttachments(n.attachments) + NoteAttachment.ImageItem(path = imagePath)
+        db.notes().upsert(n.copy(attachments = serializeAttachments(list), updatedAt = System.currentTimeMillis()))
+        maybeSync()
+        return true
+    }
+
+    suspend fun appendImageToMindMap(noteId: String, topicTitle: String, imagePath: String): Boolean {
+        val n = db.notes().get(noteId) ?: return false
+        val mmDoc = com.daniellucas.dlnotes.mindmap.MindMapStorage.fromJson(n.mindMapData) ?: return false
+        val newNode = com.daniellucas.dlnotes.mindmap.MindMapNode(
+            text = topicTitle.ifBlank { "Recorte PDF" },
+            attachments = listOf(
+                com.daniellucas.dlnotes.mindmap.NodeAttachmentRef(
+                    kind = "IMAGE",
+                    label = topicTitle.ifBlank { "Recorte PDF" },
+                    uriOrPath = imagePath,
+                )
+            ),
+        )
+        val nextDoc = mmDoc.copy(
+            root = com.daniellucas.dlnotes.mindmap.MindMapTreeOps.addChild(
+                mmDoc.root,
+                mmDoc.root.id,
+                newNode,
+                mmDoc.theme.paletteColors
+            )
+        )
+        val json = com.daniellucas.dlnotes.mindmap.MindMapStorage.toJson(nextDoc)
+        val plain = com.daniellucas.dlnotes.mindmap.MindMapTreeOps.extractPlainSearchText(nextDoc)
+        db.notes().upsert(n.copy(mindMapData = json, plain = plain, updatedAt = System.currentTimeMillis()))
+        maybeSync()
+        return true
     }
 }
 

@@ -116,7 +116,8 @@ fun MindMapEditorScreen(
     var inkColor by remember { mutableIntStateOf(0xFF2563EB.toInt()) }
     var inkWidth by remember { mutableFloatStateOf(3.5f) }
     val inkRedoStack = remember { mutableStateListOf<MindMapInkStroke>() }
-    var showMiniMap by remember { mutableStateOf(true) }
+    val mindMapPrefs = remember(ctx) { ctx.getSharedPreferences("dlnotes_mindmap_prefs", android.content.Context.MODE_PRIVATE) }
+    var showMiniMap by remember { mutableStateOf(mindMapPrefs.getBoolean("show_minimap", true)) }
     var fullscreen by remember { mutableStateOf(false) }
     var outlineView by remember { mutableStateOf(false) }
     var presentationMode by remember { mutableStateOf(false) }
@@ -148,7 +149,6 @@ fun MindMapEditorScreen(
     var editingCrossConnection by remember { mutableStateOf<CrossConnection?>(null) }
     var previewImagePath by remember { mutableStateOf<String?>(null) }
     var metaInspectNodeId by remember { mutableStateOf<String?>(null) }
-    val mindMapPrefs = remember(ctx) { ctx.getSharedPreferences("dlnotes_mindmap_prefs", android.content.Context.MODE_PRIVATE) }
     var toolbarOffset by remember { mutableStateOf(Offset.Zero) }
     var toolbarDock by remember {
         mutableStateOf(
@@ -463,18 +463,36 @@ fun MindMapEditorScreen(
         },
         topBar = {
             if (!fullscreen) {
+                val topBtnMod = Modifier.size(36.dp)
+                val topIcoMod = Modifier.size(20.dp)
                 TopAppBar(
                     navigationIcon = {
-                        IconButton(onClick = {
-                            persistToDb(saveSnapshot = true)
-                            onBack()
-                        }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                modifier = topBtnMod,
+                                onClick = {
+                                    persistToDb(saveSnapshot = true)
+                                    onBack()
+                                }
+                            ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", topIcoMod) }
+                            IconButton(
+                                modifier = topBtnMod,
+                                enabled = history.canUndo,
+                                onClick = { history.undo(currentDoc)?.let { doc = it } },
+                            ) { Icon(Icons.AutoMirrored.Filled.Undo, "Desfazer", topIcoMod) }
+                            IconButton(
+                                modifier = topBtnMod,
+                                enabled = history.canRedo,
+                                onClick = { history.redo(currentDoc)?.let { doc = it } },
+                            ) { Icon(Icons.AutoMirrored.Filled.Redo, "Refazer", topIcoMod) }
+                        }
                     },
                     title = {
                         Text(
                             text = currentDoc.title.ifBlank { currentDoc.root.text },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.clickable {
                                 editingNodeId = currentDoc.root.id
                                 editingTextDraft = currentDoc.root.text
@@ -482,43 +500,40 @@ fun MindMapEditorScreen(
                         )
                     },
                     actions = {
-                        IconButton(
-                            enabled = history.canUndo,
-                            onClick = { history.undo(currentDoc)?.let { doc = it } },
-                        ) { Icon(Icons.AutoMirrored.Filled.Undo, "Desfazer") }
-                        IconButton(
-                            enabled = history.canRedo,
-                            onClick = { history.redo(currentDoc)?.let { doc = it } },
-                        ) { Icon(Icons.AutoMirrored.Filled.Redo, "Refazer") }
-                        IconButton(onClick = { searchPanelOpen = !searchPanelOpen }) {
-                            Icon(Icons.Default.Search, "Pesquisar tópicos")
+                        IconButton(modifier = topBtnMod, onClick = { searchPanelOpen = !searchPanelOpen }) {
+                            Icon(Icons.Default.Search, "Pesquisar tópicos", topIcoMod)
                         }
-                        IconButton(onClick = { outlineView = !outlineView }) {
+                        IconButton(modifier = topBtnMod, onClick = { outlineView = !outlineView }) {
                             Icon(
                                 imageVector = if (outlineView) Icons.Default.AccountTree else Icons.AutoMirrored.Filled.FormatListBulleted,
                                 contentDescription = if (outlineView) "Modo Mapa" else "Modo Contorno (Lista)",
                                 tint = if (outlineView) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                modifier = topIcoMod,
                             )
                         }
-                        IconButton(onClick = { showMindMapFlashcards = true }) {
-                            Icon(Icons.Default.Style, "Revisão Ativa (Flashcards)")
+                        IconButton(modifier = topBtnMod, onClick = { showMindMapFlashcards = true }) {
+                            Icon(Icons.Default.Style, "Revisão Ativa (Flashcards)", topIcoMod)
                         }
-                        IconButton(onClick = { fitMapToScreen() }) {
-                            Icon(Icons.Default.CenterFocusStrong, "Ajustar à tela")
+                        IconButton(modifier = topBtnMod, onClick = { fitMapToScreen() }) {
+                            Icon(Icons.Default.CenterFocusStrong, "Ajustar à tela", topIcoMod)
                         }
-                        IconButton(onClick = {
-                            if (selectedIds.isEmpty()) selectedIds = setOf(currentDoc.root.id)
-                            showPropertiesSidebar = !showPropertiesSidebar
-                        }) {
+                        IconButton(
+                            modifier = topBtnMod,
+                            onClick = {
+                                if (selectedIds.isEmpty()) selectedIds = setOf(currentDoc.root.id)
+                                showPropertiesSidebar = !showPropertiesSidebar
+                            }
+                        ) {
                             Icon(
                                 Icons.Default.Tune,
                                 "Propriedades do tópico",
                                 tint = if (showPropertiesSidebar) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                modifier = topIcoMod,
                             )
                         }
                         Box {
-                            IconButton(onClick = { moreMenu = true }) {
-                                Icon(Icons.Default.MoreVert, "Mais opções")
+                            IconButton(modifier = topBtnMod, onClick = { moreMenu = true }) {
+                                Icon(Icons.Default.MoreVert, "Mais opções", topIcoMod)
                             }
                             DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
                                 DropdownMenuItem(
@@ -599,7 +614,12 @@ fun MindMapEditorScreen(
                                 DropdownMenuItem(
                                     text = { Text(if (showMiniMap) "Ocultar mini-mapa" else "Mostrar mini-mapa") },
                                     leadingIcon = { Icon(Icons.Default.Map, null) },
-                                    onClick = { moreMenu = false; showMiniMap = !showMiniMap },
+                                    onClick = {
+                                        moreMenu = false
+                                        val next = !showMiniMap
+                                        showMiniMap = next
+                                        mindMapPrefs.edit().putBoolean("show_minimap", next).apply()
+                                    },
                                 )
                                 DropdownMenuItem(
                                     text = { Text(if (focusedBranchId != null) "Sair do foco no ramo" else "Focar no tópico selecionado") },

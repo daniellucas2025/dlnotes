@@ -8,8 +8,14 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -106,6 +112,8 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     var moveNotesIds by remember { mutableStateOf<List<String>?>(null) }
     var workspaceActionIds by remember { mutableStateOf<List<String>?>(null) }
     var workspaceActionDuplicate by remember { mutableStateOf(false) }
+    var pendingLockToggleNote by remember { mutableStateOf<Note?>(null) }
+    var showCreatePassForNote by remember { mutableStateOf<Note?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedNoteIds by remember { mutableStateOf(emptySet<String>()) }
     var showSearchBar by remember { mutableStateOf(false) }
@@ -116,6 +124,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     var coverNoteTarget by remember { mutableStateOf<Note?>(null) }
     var newMindMapDialog by remember { mutableStateOf(false) }
     var newPlannerDialog by remember { mutableStateOf(false) }
+    var showMyTemplatesDialog by remember { mutableStateOf(false) }
     var showLimitedTestDialog by remember { mutableStateOf(false) }
     var showActivateLicenseDialog by remember { mutableStateOf(false) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
@@ -457,6 +466,13 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                     modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                 )
                 NavigationDrawerItem(
+                    label = { Text("Meus Modelos Salvos") },
+                    icon = { Icon(Icons.Default.Bookmarks, null, tint = MaterialTheme.colorScheme.tertiary) },
+                    selected = false,
+                    onClick = { closeDrawer(); showMyTemplatesDialog = true },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                )
+                NavigationDrawerItem(
                     label = { Text("Importar Caderno (.dlnote)") },
                     icon = { Icon(Icons.Default.FileOpen, null, tint = Color(0xFF10B981)) },
                     selected = false,
@@ -574,6 +590,11 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                 "${notes.size} $nLabel"
             }
         }
+        BackHandler(enabled = selectionMode) {
+            selectionMode = false
+            selectedNoteIds = emptySet()
+        }
+        val allVisibleSelected = displayedNotes.isNotEmpty() && displayedNotes.all { it.id in selectedNoteIds }
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -585,14 +606,32 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                 Icon(Icons.Default.Close, "Cancelar seleção")
                             }
                         },
-                        title = { Text("${selectedNoteIds.size} selecionado(s)") },
+                        title = {
+                            Text(
+                                if (selectedNoteIds.size == 1) "1 selecionado" else "${selectedNoteIds.size} selecionados",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
                         actions = {
-                            IconButton({
-                                selectedNoteIds = if (selectedNoteIds.size == notes.size) emptySet() else notes.map { it.id }.toSet()
-                            }) {
-                                Icon(Icons.Default.SelectAll, "Selecionar tudo")
+                            TextButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedNoteIds = if (allVisibleSelected) emptySet() else displayedNotes.map { it.id }.toSet()
+                                    if (selectedNoteIds.isEmpty()) selectionMode = false
+                                }
+                            ) {
+                                Icon(
+                                    if (allVisibleSelected) Icons.Default.CheckCircle else Icons.Default.SelectAll,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (allVisibleSelected) "Limpar" else "Todos")
                             }
-                        }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        )
                     )
                 } else {
                     TopAppBar(
@@ -754,53 +793,159 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                 }
             },
             bottomBar = {
-                if (selectionMode && selectedNoteIds.isNotEmpty()) {
-                    Surface(tonalElevation = 6.dp) {
+                AnimatedVisibility(
+                    visible = selectionMode && selectedNoteIds.isNotEmpty(),
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                ) {
+                    val selectedList = displayedNotes.filter { it.id in selectedNoteIds }
+                    val allPinned = selectedList.isNotEmpty() && selectedList.all { it.pinned }
+                    val allLocked = selectedList.isNotEmpty() && selectedList.all { it.isLocked }
+                    val singleSelected = selectedList.singleOrNull()
+                    var selectionMoreMenu by remember { mutableStateOf(false) }
+
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        tonalElevation = 8.dp,
+                        shadowElevation = 10.dp,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
                         Row(
-                            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(onClick = { moveNotesIds = selectedNoteIds.toList() }) {
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                onClick = { moveNotesIds = selectedNoteIds.toList() }
+                            ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.AutoMirrored.Filled.DriveFileMove, null)
+                                    Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, Modifier.size(20.dp))
                                     Text("Pasta", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
-                            TextButton(onClick = {
-                                workspaceActionIds = selectedNoteIds.toList()
-                                workspaceActionDuplicate = false
-                            }) {
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                onClick = {
+                                    workspaceActionIds = selectedNoteIds.toList()
+                                    workspaceActionDuplicate = false
+                                }
+                            ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Default.SwapHoriz, null)
+                                    Icon(Icons.Default.SwapHoriz, null, Modifier.size(20.dp))
                                     Text("Perfil", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
-                            TextButton(onClick = {
-                                notes.filter { it.id in selectedNoteIds }.forEach { vm.togglePin(it) }
-                                selectionMode = false; selectedNoteIds = emptySet()
-                            }) {
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                onClick = {
+                                    selectedList.forEach { n ->
+                                        if (allPinned || !n.pinned) vm.togglePin(n)
+                                    }
+                                    selectionMode = false; selectedNoteIds = emptySet()
+                                }
+                            ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Default.PushPin, null)
-                                    Text("Fixar", style = MaterialTheme.typography.labelSmall)
+                                    Icon(Icons.Default.PushPin, null, Modifier.size(20.dp))
+                                    Text(if (allPinned) "Desafixar" else "Fixar", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
-                            TextButton(onClick = {
-                                notes.filter { it.id in selectedNoteIds }.forEach { vm.toggleLock(it) }
-                                selectionMode = false; selectedNoteIds = emptySet()
-                            }) {
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                onClick = {
+                                    if (singleSelected != null) {
+                                        if (singleSelected.isLocked) {
+                                            if (hasNoteLockPassword(ctx)) pendingLockToggleNote = singleSelected else vm.toggleLock(singleSelected)
+                                        } else {
+                                            if (hasNoteLockPassword(ctx)) vm.toggleLock(singleSelected) else showCreatePassForNote = singleSelected
+                                        }
+                                    } else {
+                                        selectedList.forEach { vm.toggleLock(it) }
+                                    }
+                                    selectionMode = false; selectedNoteIds = emptySet()
+                                }
+                            ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Default.Lock, null)
-                                    Text("Bloquear", style = MaterialTheme.typography.labelSmall)
+                                    Icon(if (allLocked) Icons.Default.LockOpen else Icons.Default.Lock, null, Modifier.size(20.dp))
+                                    Text(if (allLocked) "Abrir" else "Bloquear", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
-                            TextButton(onClick = {
-                                notes.filter { it.id in selectedNoteIds }.forEach { vm.moveToTrash(it) }
-                                selectionMode = false; selectedNoteIds = emptySet()
-                            }) {
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                onClick = {
+                                    val trashed = selectedList.toList()
+                                    trashed.forEach { vm.moveToTrash(it) }
+                                    selectionMode = false; selectedNoteIds = emptySet()
+                                    scope.launch {
+                                        val res = snackbarHostState.showSnackbar(
+                                            message = if (trashed.size == 1) "Nota movida para a lixeira" else "${trashed.size} notas movidas para a lixeira",
+                                            actionLabel = "Desfazer",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (res == SnackbarResult.ActionPerformed) {
+                                            trashed.forEach { vm.restore(it) }
+                                        }
+                                    }
+                                }
+                            ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
+                                    Icon(Icons.Default.Delete, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
                                     Text("Excluir", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                            Box {
+                                TextButton(
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                    onClick = { selectionMoreMenu = true }
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(Icons.Default.MoreVert, null, Modifier.size(20.dp))
+                                        Text("Mais", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = selectionMoreMenu,
+                                    onDismissRequest = { selectionMoreMenu = false },
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    if (singleSelected != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Capa da nota") },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, null) },
+                                            onClick = {
+                                                selectionMoreMenu = false
+                                                coverNoteTarget = singleSelected
+                                                selectionMode = false; selectedNoteIds = emptySet()
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Duplicar nota(s)") },
+                                        leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                                        onClick = {
+                                            selectionMoreMenu = false
+                                            val ids = selectedNoteIds.toList()
+                                            vm.duplicateNotesToWorkspace(ids, settings.currentWorkspace)
+                                            selectionMode = false; selectedNoteIds = emptySet()
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    if (ids.size == 1) "Nota duplicada!" else "${ids.size} notas duplicadas!"
+                                                )
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Selecionar todas da pasta") },
+                                        leadingIcon = { Icon(Icons.Default.SelectAll, null) },
+                                        onClick = {
+                                            selectionMoreMenu = false
+                                            selectedNoteIds = displayedNotes.map { it.id }.toSet()
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -1006,10 +1151,15 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                 .let { m -> if (isSel) m.border(2.5.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else m }
                                 .dragAndDropSource(transferData = { DragAndDropTransferData(ClipData.newPlainText("dlnotes", "note:${n.id}")) })
                                 .combinedClickable(
-                                    onClick = { if (selectionMode) { selectedNoteIds = if (isSel) selectedNoteIds - n.id else selectedNoteIds + n.id } else openNoteSafely(n) },
+                                    onClick = { if (selectionMode) toggleSelect(n.id) else openNoteSafely(n) },
                                     onLongClick = {
-                                        if (!selectionMode) menuNote = n
-                                        else selectedNoteIds = if (isSel) selectedNoteIds - n.id else selectedNoteIds + n.id
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (!selectionMode) {
+                                            selectionMode = true
+                                            selectedNoteIds = setOf(n.id)
+                                        } else {
+                                            toggleSelect(n.id)
+                                        }
                                     }
                                 ))
                             if (selectionMode) {
@@ -1039,10 +1189,15 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                 .let { m -> if (isSel) m.border(2.5.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else m }
                                 .dragAndDropSource(transferData = { DragAndDropTransferData(ClipData.newPlainText("dlnotes", "note:${n.id}")) })
                                 .combinedClickable(
-                                    onClick = { if (selectionMode) { selectedNoteIds = if (isSel) selectedNoteIds - n.id else selectedNoteIds + n.id } else openNoteSafely(n) },
+                                    onClick = { if (selectionMode) toggleSelect(n.id) else openNoteSafely(n) },
                                     onLongClick = {
-                                        if (!selectionMode) menuNote = n
-                                        else selectedNoteIds = if (isSel) selectedNoteIds - n.id else selectedNoteIds + n.id
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (!selectionMode) {
+                                            selectionMode = true
+                                            selectedNoteIds = setOf(n.id)
+                                        } else {
+                                            toggleSelect(n.id)
+                                        }
                                     }
                                 ),
                                 simple = settings.listLayout == ListLayout.SIMPLE)
@@ -1064,8 +1219,6 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     // Sidebar retrátil tanto no celular quanto no tablet
     ModalNavigationDrawer(drawerState = drawerState, gesturesEnabled = draggingFolder == null && sidebarMenuFolder == null, drawerContent = { SidebarContent() }) { MainScaffold() }
 
-    var pendingLockToggleNote by remember { mutableStateOf<Note?>(null) }
-    var showCreatePassForNote by remember { mutableStateOf<Note?>(null) }
     pendingLockToggleNote?.let { target ->
         VerifyNotePasswordDialog(
             title = "Desbloquear nota",
@@ -1172,6 +1325,77 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                 }
             },
             onDismiss = { newPlannerDialog = false }
+        )
+    }
+
+    if (showMyTemplatesDialog) {
+        var myTemplates by remember { mutableStateOf(com.daniellucas.dlnotes.data.UserNoteTemplatesStore.load(ctx)) }
+        AlertDialog(
+            onDismissRequest = { showMyTemplatesDialog = false },
+            title = { Text("Meus Modelos Salvos", fontWeight = FontWeight.SemiBold) },
+            text = {
+                if (myTemplates.isEmpty()) {
+                    Text(
+                        "Você ainda não salvou nenhum modelo próprio.\n\nAbra qualquer nota personalizada (com cabeçalho, tabela ou layout) e toque em ⋮ → Salvar como Meu Modelo.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        myTemplates.forEach { tpl ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                tonalElevation = 2.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showMyTemplatesDialog = false
+                                        if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
+                                            showLimitedTestDialog = true
+                                        } else {
+                                            scope.launch {
+                                                val newId = vm.createNoteFromUserTemplate(tpl)
+                                                onOpen(newId)
+                                            }
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Description, null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(tpl.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            tpl.plain.take(50).ifBlank { "Modelo personalizado" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            com.daniellucas.dlnotes.data.UserNoteTemplatesStore.delete(ctx, tpl.id)
+                                            myTemplates = com.daniellucas.dlnotes.data.UserNoteTemplatesStore.load(ctx)
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.DeleteOutline, "Remover modelo", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMyTemplatesDialog = false }) { Text("Fechar") } }
         )
     }
 

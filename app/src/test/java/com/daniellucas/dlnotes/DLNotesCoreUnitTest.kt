@@ -133,4 +133,41 @@ class DLNotesCoreUnitTest {
         assertEquals(2, table.rows.size)
         assertEquals("Autoexecutoriedade", table.rows[1][1])
     }
+
+    @Test
+    fun noteVersionHistory_roundTripsSnapshotsProperly() {
+        val snaps = listOf(
+            com.daniellucas.dlnotes.data.NoteVersionSnapshot(
+                id = "s1",
+                savedAt = 1700000000000L,
+                title = "Resumo Aula 01",
+                content = "<p>Texto inicial</p>",
+                plain = "Texto inicial",
+                paper = "RULED"
+            )
+        )
+        val raw = com.daniellucas.dlnotes.data.NoteVersionHistoryStore.serializeSnapshots(snaps)
+        val restored = com.daniellucas.dlnotes.data.NoteVersionHistoryStore.parseSnapshots(raw)
+        assertEquals(1, restored.size)
+        assertEquals("Resumo Aula 01", restored[0].title)
+        assertEquals("RULED", restored[0].paper)
+    }
+
+    @Test
+    fun userNoteTemplates_roundTripsTemplatesProperly() {
+        val list = listOf(
+            com.daniellucas.dlnotes.data.UserNoteTemplate(
+                id = "t1",
+                name = "Ficha de Jurisprudência",
+                content = "<p>Tema / Julgado</p>",
+                plain = "Tema / Julgado",
+                paper = "GRID"
+            )
+        )
+        val raw = com.daniellucas.dlnotes.data.UserNoteTemplatesStore.serializeTemplates(list)
+        val restored = com.daniellucas.dlnotes.data.UserNoteTemplatesStore.parseTemplates(raw)
+        assertEquals(1, restored.size)
+        assertEquals("Ficha de Jurisprudência", restored[0].name)
+        assertEquals("GRID", restored[0].paper)
+    }
 }

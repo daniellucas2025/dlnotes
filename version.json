@@ -1,7 +1,7 @@
 {
-  "versionCode": 86,
-  "versionName": "1.0.2",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.2-Teste.apk",
+  "versionCode": 88,
+  "versionName": "1.0.4",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.4-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.2\n• Revisão Ativa (Flashcards) turbinada com repetição espaçada ('Lembrei' / 'Rever'), embaralhar, barra de progresso, estatísticas e suporte a Mapas Mentais, Grifos, Tabelas, Marcadores e Fitas de Estudo\n• Gerenciamento completo de Perfis/Espaços (Renomear e Excluir com proteção das notas) + Mover pastas inteiras com subpastas entre Perfis\n• Até 5 Canetas Favoritas em 1 toque + Fita de Estudo unificada (ocultar/revelar todas em 1 toque)\n• Guia de boas-vindas em 3 telas no primeiro acesso (e revisto em Configurações > Sobre)\n• Suíte ampliada de testes automatizados (10 testes)"
+  "changelog": "DL Notes v1.0.4\n• Modo Seleção estilo Samsung Notes: segurar uma nota dá vibração tátil suave, marca a nota direto e abre uma barra inferior flutuante com Pasta, Perfil, Fixar, Bloquear, Excluir (com Desfazer), Mais (Capa/Duplicar) e 'Selecionar tudo' da pasta\n• Recorte de Região do PDF (Print): recorte gráficos, questões ou esquemas e envie para outra nota, nova nota ou Mapa Mental\n• Salvar Nota como \"Meu Modelo\" + \"Meus Modelos Salvos\" no menu lateral\n• Histórico de Versões da Nota (Voltar no tempo — até 15 pontos de restauração)\n• Mapa Mental: corrigida sobreposição Voltar/Desfazer na barra superior e ocultação permanente do mini-mapa"
 }
