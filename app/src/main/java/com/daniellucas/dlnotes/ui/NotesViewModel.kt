@@ -571,7 +571,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteWorkspace(name: String) = viewModelScope.launch {
         val clean = name.trim()
         val currentList = parseWorkspaceList(settings.value.availableWorkspaces)
-        if (clean.equals("Pessoal", ignoreCase = true) || currentList.size <= 1) return@launch
+        if (currentList.size <= 1) return@launch
         val remaining = currentList.filterNot { it.equals(clean, ignoreCase = true) }
         if (remaining.size == currentList.size) return@launch
         val fallback = remaining.firstOrNull { it.equals("Pessoal", ignoreCase = true) } ?: remaining.first()

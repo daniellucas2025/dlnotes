@@ -250,12 +250,23 @@ fun MindMapEditorScreen(
                 } else 0f
                 val taskPx = if (node.task != null) with(density) { m.TASK_ICON.dp.toPx() } else 0f
                 val imgPx = if (m.hasImageAttachment(node)) with(density) { (m.IMAGE_THUMB_H + 4f).dp.toPx() } else 0f
+                val tableRows = com.daniellucas.dlnotes.ui.parseMarkdownTable(node.noteBody)
+                val tableWPx = if (tableRows != null) {
+                    val tc = tableRows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+                    with(density) { (tc * 68f).coerceIn(170f, 320f).dp.toPx() }
+                } else 0f
+                val tableHPx = if (tableRows != null) {
+                    with(density) { (tableRows.size * 24f + 10f).coerceAtLeast(52f).dp.toPx() }
+                } else 0f
                 val rowH = max(textH, taskPx)
                 val autoW = max(
-                    textW + badgesPx + padHPx * 2f + slackPx,
-                    if (m.hasImageAttachment(node)) with(density) { 120.dp.toPx() } else 0f,
+                    max(
+                        textW + badgesPx + padHPx * 2f + slackPx,
+                        if (m.hasImageAttachment(node)) with(density) { 120.dp.toPx() } else 0f,
+                    ),
+                    tableWPx + padHPx * 2f,
                 )
-                val autoH = rowH + metaH + imgPx + padVPx * 2f + with(density) { 4.dp.toPx() }
+                val autoH = rowH + metaH + imgPx + tableHPx + padVPx * 2f + with(density) { 4.dp.toPx() }
                 val minWPx = with(density) { m.MIN_W.dp.toPx() }
                 val minHPx = with(density) { m.MIN_H.dp.toPx() }
                 val w = max(fixedWPx ?: 0f, autoW).coerceAtLeast(minWPx)
@@ -463,29 +474,17 @@ fun MindMapEditorScreen(
         },
         topBar = {
             if (!fullscreen) {
-                val topBtnMod = Modifier.size(36.dp)
-                val topIcoMod = Modifier.size(20.dp)
+                val topBtnMod = Modifier.size(32.dp)
+                val topIcoMod = Modifier.size(19.dp)
                 TopAppBar(
                     navigationIcon = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                modifier = topBtnMod,
-                                onClick = {
-                                    persistToDb(saveSnapshot = true)
-                                    onBack()
-                                }
-                            ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", topIcoMod) }
-                            IconButton(
-                                modifier = topBtnMod,
-                                enabled = history.canUndo,
-                                onClick = { history.undo(currentDoc)?.let { doc = it } },
-                            ) { Icon(Icons.AutoMirrored.Filled.Undo, "Desfazer", topIcoMod) }
-                            IconButton(
-                                modifier = topBtnMod,
-                                enabled = history.canRedo,
-                                onClick = { history.redo(currentDoc)?.let { doc = it } },
-                            ) { Icon(Icons.AutoMirrored.Filled.Redo, "Refazer", topIcoMod) }
-                        }
+                        IconButton(
+                            modifier = Modifier.size(36.dp),
+                            onClick = {
+                                persistToDb(saveSnapshot = true)
+                                onBack()
+                            }
+                        ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", Modifier.size(20.dp)) }
                     },
                     title = {
                         Text(
@@ -500,6 +499,16 @@ fun MindMapEditorScreen(
                         )
                     },
                     actions = {
+                        IconButton(
+                            modifier = topBtnMod,
+                            enabled = history.canUndo,
+                            onClick = { history.undo(currentDoc)?.let { doc = it } },
+                        ) { Icon(Icons.AutoMirrored.Filled.Undo, "Desfazer", topIcoMod) }
+                        IconButton(
+                            modifier = topBtnMod,
+                            enabled = history.canRedo,
+                            onClick = { history.redo(currentDoc)?.let { doc = it } },
+                        ) { Icon(Icons.AutoMirrored.Filled.Redo, "Refazer", topIcoMod) }
                         IconButton(modifier = topBtnMod, onClick = { searchPanelOpen = !searchPanelOpen }) {
                             Icon(Icons.Default.Search, "Pesquisar tópicos", topIcoMod)
                         }
@@ -1440,19 +1449,32 @@ fun MindMapEditorScreen(
 
                     var showMapInsertTable by remember { mutableStateOf(false) }
                     var editingMapTableRows by remember { mutableStateOf<List<List<String>>?>(null) }
+                    var editingMapTableTargetId by remember { mutableStateOf<String?>(null) }
                     IconButton(
                         modifier = btnMod,
                         onClick = {
                             val selNode = MindMapTreeOps.findNode(latestDoc.root, primarySelectedId)
                             val existing = selNode?.noteBody?.let { com.daniellucas.dlnotes.ui.parseMarkdownTable(it) }
-                            if (existing != null) editingMapTableRows = existing else showMapInsertTable = true
+                            if (existing != null && selNode != null) {
+                                editingMapTableTargetId = selNode.id
+                                editingMapTableRows = existing
+                            } else {
+                                showMapInsertTable = true
+                            }
                         },
                     ) { Icon(Icons.Default.TableChart, "Inserir / editar tabela", icoMod) }
                     if (showMapInsertTable) {
                         com.daniellucas.dlnotes.ui.InsertTableDialog(
                             onConfirm = { r, c ->
                                 showMapInsertTable = false
-                                editingMapTableRows = List(r) { ri -> List(c) { ci -> if (ri == 0) "Coluna ${ci + 1}" else "" } }
+                                val initRows = List(r) { ri -> List(c) { ci -> if (ri == 0) "Coluna ${ci + 1}" else "" } }
+                                val md = com.daniellucas.dlnotes.ui.tableToMarkdown(initRows)
+                                val cur = latestDoc
+                                val newNode = MindMapNode(text = "Tabela", noteBody = md)
+                                commitDoc(cur.copy(root = MindMapTreeOps.addChild(cur.root, primarySelectedId, newNode, cur.theme.paletteColors)))
+                                selectedIds = setOf(newNode.id)
+                                editingMapTableTargetId = newNode.id
+                                editingMapTableRows = initRows
                             },
                             onDismiss = { showMapInsertTable = false }
                         )
@@ -1463,12 +1485,17 @@ fun MindMapEditorScreen(
                             onSave = { savedRows ->
                                 val md = com.daniellucas.dlnotes.ui.tableToMarkdown(savedRows)
                                 val cur = latestDoc
-                                commitDoc(cur.copy(root = MindMapTreeOps.updateNode(cur.root, primarySelectedId) { nd ->
+                                val targetId = editingMapTableTargetId ?: primarySelectedId
+                                commitDoc(cur.copy(root = MindMapTreeOps.updateNode(cur.root, targetId) { nd ->
                                     nd.copy(noteBody = md)
                                 }))
                                 editingMapTableRows = null
+                                editingMapTableTargetId = null
                             },
-                            onDismiss = { editingMapTableRows = null }
+                            onDismiss = {
+                                editingMapTableRows = null
+                                editingMapTableTargetId = null
+                            }
                         )
                     }
 

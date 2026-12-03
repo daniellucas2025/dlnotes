@@ -130,6 +130,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     var showWorkspaceMenu by remember { mutableStateOf(false) }
     var showNewWorkspaceDialog by remember { mutableStateOf(false) }
     var newWorkspaceInput by remember { mutableStateOf("") }
+    var manageWorkspaceTarget by remember { mutableStateOf<String?>(null) }
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -690,27 +691,43 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                     expanded = showWorkspaceMenu,
                                     onDismissRequest = { showWorkspaceMenu = false }
                                 ) {
-                                    val wsList = settings.availableWorkspaces.split(",")
-                                        .map { it.trim() }
-                                        .filter { it.isNotBlank() }
-                                        .distinct()
+                                    val wsList = parseWorkspaceList(settings.availableWorkspaces)
                                     wsList.forEach { ws ->
-                                        DropdownMenuItem(
-                                            text = { Text(ws) },
-                                            trailingIcon = {
-                                                if (ws.equals(settings.currentWorkspace, ignoreCase = true)) {
-                                                    Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
-                                                }
-                                            },
-                                            onClick = {
-                                                showWorkspaceMenu = false
-                                                vm.switchWorkspace(ws)
+                                        val isCur = ws.equals(settings.currentWorkspace, ignoreCase = true)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .widthIn(min = 180.dp)
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        showWorkspaceMenu = false
+                                                        vm.switchWorkspace(ws)
+                                                    },
+                                                    onLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        showWorkspaceMenu = false
+                                                        manageWorkspaceTarget = ws
+                                                    }
+                                                )
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                ws,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isCur) FontWeight.SemiBold else FontWeight.Normal,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (isCur) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                                             }
-                                        )
+                                        }
                                     }
                                     HorizontalDivider()
                                     DropdownMenuItem(
-                                        text = { Text("+ Novo Perfil...") },
+                                        text = { Text("Novo Perfil...") },
                                         leadingIcon = { Icon(Icons.Default.Add, null) },
                                         onClick = {
                                             showWorkspaceMenu = false
@@ -1473,6 +1490,70 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                 }
             },
             confirmButton = { TextButton({ moveFolderTarget = null }) { Text("Fechar") } }
+        )
+    }
+
+    manageWorkspaceTarget?.let { targetWs ->
+        val wsList = parseWorkspaceList(settings.availableWorkspaces)
+        var renameDraft by remember(targetWs) { mutableStateOf(targetWs) }
+        var confirmDelete by remember(targetWs) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { manageWorkspaceTarget = null },
+            title = { Text(if (confirmDelete) "Excluir Perfil \"$targetWs\"?" else "Editar Perfil") },
+            text = {
+                if (confirmDelete) {
+                    val fallback = wsList.firstOrNull { !it.equals(targetWs, ignoreCase = true) } ?: "Pessoal"
+                    Text("Todas as notas e pastas de \"$targetWs\" serão movidas com segurança para \"$fallback\" antes de remover este perfil.")
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = renameDraft,
+                            onValueChange = { renameDraft = it },
+                            label = { Text("Nome do perfil") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (wsList.size > 1) {
+                            OutlinedButton(
+                                onClick = { confirmDelete = true },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Remover este perfil")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (confirmDelete) {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        onClick = {
+                            vm.deleteWorkspace(targetWs)
+                            manageWorkspaceTarget = null
+                            scope.launch { snackbarHostState.showSnackbar("Perfil \"$targetWs\" removido") }
+                        }
+                    ) { Text("Excluir") }
+                } else {
+                    Button(
+                        enabled = renameDraft.trim().isNotBlank() && !renameDraft.trim().equals(targetWs, ignoreCase = true),
+                        onClick = {
+                            val clean = renameDraft.trim()
+                            vm.renameWorkspace(targetWs, clean)
+                            manageWorkspaceTarget = null
+                            scope.launch { snackbarHostState.showSnackbar("Perfil renomeado para \"$clean\"") }
+                        }
+                    ) { Text("Salvar") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { if (confirmDelete) confirmDelete = false else manageWorkspaceTarget = null }) {
+                    Text("Cancelar")
+                }
+            }
         )
     }
 

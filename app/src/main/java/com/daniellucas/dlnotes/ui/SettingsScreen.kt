@@ -516,14 +516,12 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                                 },
                                 trailingContent = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (!isDefault) {
-                                            IconButton(onClick = { renameWsTarget = ws; renameWsInput = ws }) {
-                                                Icon(Icons.Default.Edit, "Renomear perfil", Modifier.size(19.dp))
-                                            }
-                                            if (wsList.size > 1) {
-                                                IconButton(onClick = { deleteWsTarget = ws }) {
-                                                    Icon(Icons.Default.DeleteOutline, "Excluir perfil", Modifier.size(19.dp), tint = MaterialTheme.colorScheme.error)
-                                                }
+                                        IconButton(onClick = { renameWsTarget = ws; renameWsInput = ws }) {
+                                            Icon(Icons.Default.Edit, "Renomear perfil", Modifier.size(19.dp))
+                                        }
+                                        if (wsList.size > 1) {
+                                            IconButton(onClick = { deleteWsTarget = ws }) {
+                                                Icon(Icons.Default.DeleteOutline, "Excluir perfil", Modifier.size(19.dp), tint = MaterialTheme.colorScheme.error)
                                             }
                                         }
                                     }

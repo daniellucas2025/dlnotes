@@ -644,7 +644,8 @@ fun InkCanvas(
         onSelectionBoundsChange(selectionBounds?.translate(0f, -scrollOffsetY))
     }
 
-    val baseModifier = if (!enabled) modifier else modifier.pointerInteropFilter { ev ->
+    val hasAnyTape = strokes.any { it.pen == PenType.TAPE }
+    val baseModifier = if (!enabled && !hasAnyTape) modifier else modifier.pointerInteropFilter { ev ->
         var stylusIdx = -1
         for (i in 0 until ev.pointerCount) {
             val t = ev.getToolType(i)
@@ -654,14 +655,15 @@ fun InkCanvas(
             }
         }
         val isStylus = stylusIdx >= 0
-        if (penOnly && !isStylus) {
-            // Toque com o DEDO sobre uma fita de estudo: oculta/revela (estilo Samsung Notes / GoodNotes)
+        if (!enabled || (penOnly && !isStylus)) {
+            // Toque com o DEDO ou S Pen (mesmo em modo leitura/pan) sobre uma Fita de Estudo: oculta/revela
+            val idx0 = if (stylusIdx >= 0) stylusIdx else 0
             val fz = zoom.coerceAtLeast(0.1f)
-            val fx = (ev.getX(0) - pan.x) / fz
-            val fy = (ev.getY(0) - pan.y) / fz + curScrollY
+            val fx = (ev.getX(idx0) - pan.x) / fz
+            val fy = (ev.getY(idx0) - pan.y) / fz + curScrollY
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    val hit = strokes.any { s -> s.pen == PenType.TAPE && s.points.any { p -> hypot(p.x - fx, p.y - fy) <= (s.width * 0.7f + 22f) } }
+                    val hit = strokes.any { s -> isPointNearTapeStroke(s, fx, fy) }
                     if (!hit) return@pointerInteropFilter false
                     fingerTapeDown = Offset(fx, fy); fingerTapeAt = System.currentTimeMillis()
                     return@pointerInteropFilter true
@@ -669,7 +671,7 @@ fun InkCanvas(
                 MotionEvent.ACTION_UP -> {
                     val d = fingerTapeDown
                     fingerTapeDown = null
-                    if (d != null && hypot(fx - d.x, fy - d.y) < 24f && System.currentTimeMillis() - fingerTapeAt < 600L) {
+                    if (d != null && hypot(fx - d.x, fy - d.y) < 28f && System.currentTimeMillis() - fingerTapeAt < 650L) {
                         onToggleTapeAt(d.x, d.y)
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
@@ -677,7 +679,7 @@ fun InkCanvas(
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val d = fingerTapeDown ?: return@pointerInteropFilter false
-                    if (ev.pointerCount > 1 || hypot(fx - d.x, fy - d.y) > 24f) { fingerTapeDown = null; return@pointerInteropFilter false }
+                    if (ev.pointerCount > 1 || hypot(fx - d.x, fy - d.y) > 28f) { fingerTapeDown = null; return@pointerInteropFilter false }
                     return@pointerInteropFilter true
                 }
                 else -> { fingerTapeDown = null; return@pointerInteropFilter false }
@@ -862,13 +864,14 @@ fun InkCanvas(
                         val shouldFill = (effectiveShape == DrawShape.RECT || effectiveShape == DrawShape.OVAL) &&
                             (shapeFill || activePen == PenType.HIGHLIGHTER)
                         onAddStroke(InkStroke(activePen, color, width, pts, alpha, filled = shouldFill, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle))
-                    } else if (s0 != null && activePen == PenType.TAPE) {
-                        onToggleTapeAt(s0.x, s0.y)
+                    } else if (s0 != null && onToggleTapeAt(s0.x, s0.y)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                     shapeStart = null; shapeEnd = null
                 } else if (activePen != PenType.ERASER && active.isNotEmpty()) {
-                    val isTap = active.size <= 3 && hypot(active.last().x - active.first().x, active.last().y - active.first().y) < 10f
-                    if (isTap && activePen == PenType.TAPE && onToggleTapeAt(active.first().x, active.first().y)) {
+                    val isTap = active.size <= 3 && hypot(active.last().x - active.first().x, active.last().y - active.first().y) < 14f
+                    if (isTap && onToggleTapeAt(active.first().x, active.first().y)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         active.clear()
                     } else if (isTap && onTapAudioStroke != null && active.isNotEmpty()) {
                         val tx = active.first().x; val ty = active.first().y
@@ -970,6 +973,14 @@ fun InkCanvas(
                 drawPath(cachedPath, c.copy(alpha = (c.alpha * 0.28f).coerceIn(0.08f, 0.34f)))
             }
             drawPath(cachedPath, c, style = strokeStyle)
+            if (s.pen == PenType.TAPE && s.revealed) {
+                val guide = Stroke(
+                    width = 2.2f,
+                    cap = StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                )
+                drawPath(cachedPath, Color(s.color).copy(alpha = 0.55f), style = guide)
+            }
             return
         }
         if (s.pen.pressureGain <= 0.15f || pts.size <= 5 || s.lineStyle != StrokeLineStyle.SOLID) {
@@ -1095,6 +1106,26 @@ fun InkCanvas(
  * - areaMode = true (Borracha de área): remove o traço/objeto inteiro que encostar na área da borracha.
  * - highlighterOnly = true: apaga somente traços de Marca-texto (PenType.HIGHLIGHTER).
  */
+internal fun isPointNearTapeStroke(s: InkStroke, x: Float, y: Float, extraMargin: Float = 20f): Boolean {
+    if (s.pen != PenType.TAPE || s.points.isEmpty()) return false
+    val threshold = s.width * 0.65f + extraMargin
+    if (s.points.size == 1) {
+        return hypot(s.points[0].x - x, s.points[0].y - y) <= threshold
+    }
+    for (i in 1 until s.points.size) {
+        val a = s.points[i - 1]
+        val b = s.points[i]
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val len2 = dx * dx + dy * dy
+        val t = if (len2 <= 0.0001f) 0f else (((x - a.x) * dx + (y - a.y) * dy) / len2).coerceIn(0f, 1f)
+        val px = a.x + t * dx
+        val py = a.y + t * dy
+        if (hypot(x - px, y - py) <= threshold) return true
+    }
+    return false
+}
+
 fun eraseHitTest(
     strokes: List<InkStroke>,
     x: Float,

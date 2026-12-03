@@ -3,9 +3,11 @@ package com.daniellucas.dlnotes.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -30,7 +32,7 @@ fun InsertTableDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Inserir tabela") },
+        title = { Text("Inserir tabela", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
@@ -65,11 +67,10 @@ fun InsertTableDialog(
                         }
                     }
                 }
-                // Pré-visualização compacta estilo Samsung Notes
                 val previewRows = rows.coerceAtMost(6)
                 val previewCols = cols.coerceAtMost(6)
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
@@ -84,7 +85,7 @@ fun InsertTableDialog(
                                             .height(14.dp)
                                             .clip(RoundedCornerShape(3.dp))
                                             .background(
-                                                if (r == 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                                if (r == 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
                                                 else MaterialTheme.colorScheme.surfaceVariant
                                             )
                                     )
@@ -115,109 +116,218 @@ fun EditableTableCard(
     val rows = table.rows.ifEmpty { listOf(listOf("", "")) }
     val colCount = rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
     val normalized = rows.map { r -> if (r.size < colCount) r + List(colCount - r.size) { "" } else r.take(colCount) }
+    val fillWidthCols = colCount <= 5
+    var menuOpen by remember { mutableStateOf(false) }
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 1.dp,
-        modifier = modifier.fillMaxWidth().padding(vertical = 6.dp)
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            if (editable) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+    Box(modifier = modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 1.dp,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Default.TableChart, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text("Tabela ${normalized.size}×$colCount", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.width(6.dp))
-                    TextButton(
-                        onClick = { onUpdate(table.copy(rows = normalized + listOf(List(colCount) { "" }))) },
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(26.dp)
-                    ) { Text("+ Linha", style = MaterialTheme.typography.labelSmall) }
-                    if (normalized.size > 1) {
-                        TextButton(
-                            onClick = { onUpdate(table.copy(rows = normalized.dropLast(1))) },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) { Text("- Linha", style = MaterialTheme.typography.labelSmall) }
+                    val gridModifier = if (fillWidthCols) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
                     }
-                    if (colCount < 8) {
-                        TextButton(
-                            onClick = { onUpdate(table.copy(rows = normalized.map { it + "" })) },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) { Text("+ Coluna", style = MaterialTheme.typography.labelSmall) }
-                    }
-                    if (colCount > 1) {
-                        TextButton(
-                            onClick = { onUpdate(table.copy(rows = normalized.map { it.dropLast(1) })) },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.height(26.dp)
-                        ) { Text("- Coluna", style = MaterialTheme.typography.labelSmall) }
-                    }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Default.Delete, "Excluir tabela", Modifier.size(15.dp), tint = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-            Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                val cellWidth = if (colCount <= 3) 118.dp else 96.dp
-                normalized.forEachIndexed { rIdx, row ->
-                    Row(Modifier.intrinsicSizeWidthSafe()) {
-                        row.forEachIndexed { cIdx, cellText ->
+                    Column(modifier = gridModifier) {
+                        normalized.forEachIndexed { rIdx, row ->
                             val isHeader = rIdx == 0
-                            Box(
-                                Modifier
-                                    .width(cellWidth)
-                                    .heightIn(min = 36.dp)
-                                    .background(
-                                        if (isHeader) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                        else MaterialTheme.colorScheme.surface
-                                    )
-                                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.CenterStart
+                            val rowBg = when {
+                                isHeader -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f)
+                                rIdx % 2 == 1 -> MaterialTheme.colorScheme.surface
+                                else -> MaterialTheme.colorScheme.surfaceContainerLowest
+                            }
+                            Row(
+                                modifier = if (fillWidthCols) Modifier.fillMaxWidth().height(IntrinsicSize.Min) else Modifier.height(IntrinsicSize.Min)
                             ) {
-                                if (editable) {
-                                    BasicTextField(
-                                        value = cellText,
-                                        onValueChange = { nv ->
-                                            val updated = normalized.mapIndexed { ri, r ->
-                                                if (ri != rIdx) r else r.mapIndexed { ci, v -> if (ci == cIdx) nv else v }
-                                            }
-                                            onUpdate(table.copy(rows = updated))
-                                        },
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                                            fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                } else {
-                                    Text(
-                                        cellText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal
-                                    )
+                                row.forEachIndexed { cIdx, cellText ->
+                                    val cellMod = if (fillWidthCols) {
+                                        Modifier.weight(1f).fillMaxHeight()
+                                    } else {
+                                        Modifier.width(108.dp).fillMaxHeight()
+                                    }
+                                    Box(
+                                        modifier = cellMod
+                                            .heightIn(min = 38.dp)
+                                            .background(rowBg)
+                                            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                                            .padding(
+                                                start = 10.dp,
+                                                end = if (editable && isHeader && cIdx == row.lastIndex) 30.dp else 10.dp,
+                                                top = 8.dp,
+                                                bottom = 8.dp
+                                            ),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (editable) {
+                                            BasicTextField(
+                                                value = cellText,
+                                                onValueChange = { nv ->
+                                                    val updated = normalized.mapIndexed { ri, r ->
+                                                        if (ri != rIdx) r else r.mapIndexed { ci, v -> if (ci == cIdx) nv else v }
+                                                    }
+                                                    onUpdate(table.copy(rows = updated))
+                                                },
+                                                textStyle = MaterialTheme.typography.bodySmall.copy(
+                                                    fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (isHeader) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        } else {
+                                            Text(
+                                                cellText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (isHeader) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
+                // Faixa sutil na borda inferior para adicionar linha em 1 toque (sem texto poluído)
+                if (editable && normalized.size < 20) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 3.dp, start = 12.dp, end = 12.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f))
+                            .clickable {
+                                onUpdate(table.copy(rows = normalized + listOf(List(colCount) { "" })))
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Adicionar linha",
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Faixa sutil na borda direita para adicionar coluna em 1 toque
+            if (editable && colCount < 8) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 3.dp, top = 8.dp)
+                        .width(18.dp)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f))
+                        .clickable {
+                            onUpdate(table.copy(rows = normalized.map { it + "" }))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = "Adicionar coluna",
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Botão discreto de opções da tabela no canto superior direito
+        if (editable) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 5.dp, end = if (colCount < 8) 26.dp else 5.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .clickable { menuOpen = true }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.MoreHoriz,
+                            contentDescription = "Opções da tabela",
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Adicionar linha") },
+                        leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) },
+                        onClick = {
+                            menuOpen = false
+                            onUpdate(table.copy(rows = normalized + listOf(List(colCount) { "" })))
+                        }
+                    )
+                    if (normalized.size > 1) {
+                        DropdownMenuItem(
+                            text = { Text("Remover última linha") },
+                            leadingIcon = { Icon(Icons.Default.Remove, null, Modifier.size(18.dp)) },
+                            onClick = {
+                                menuOpen = false
+                                onUpdate(table.copy(rows = normalized.dropLast(1)))
+                            }
+                        )
+                    }
+                    if (colCount < 8) {
+                        DropdownMenuItem(
+                            text = { Text("Adicionar coluna") },
+                            leadingIcon = { Icon(Icons.Default.ViewColumn, null, Modifier.size(18.dp)) },
+                            onClick = {
+                                menuOpen = false
+                                onUpdate(table.copy(rows = normalized.map { it + "" }))
+                            }
+                        )
+                    }
+                    if (colCount > 1) {
+                        DropdownMenuItem(
+                            text = { Text("Remover última coluna") },
+                            leadingIcon = { Icon(Icons.Default.Remove, null, Modifier.size(18.dp)) },
+                            onClick = {
+                                menuOpen = false
+                                onUpdate(table.copy(rows = normalized.map { it.dropLast(1) }))
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Excluir tabela", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        }
+                    )
+                }
             }
         }
     }
 }
-
-private fun Modifier.intrinsicSizeWidthSafe(): Modifier = this
 
 fun tableToMarkdown(rows: List<List<String>>): String {
     if (rows.isEmpty()) return ""
@@ -251,9 +361,9 @@ fun MindMapTableEditorDialog(
     var table by remember { mutableStateOf(NoteAttachment.TableItem(rows = initialRows)) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Tabela do Tópico") },
+        title = { Text("Editar Tabela", fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                 EditableTableCard(
                     table = table,
                     editable = true,
@@ -263,7 +373,7 @@ fun MindMapTableEditorDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(table.rows) }) { Text("Salvar no tópico") }
+            Button(onClick = { onSave(table.rows) }) { Text("Salvar tabela") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancelar") }

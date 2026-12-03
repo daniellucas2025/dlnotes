@@ -1032,10 +1032,6 @@ fun EditorScreen(
                                         )
                                     })
                             }
-                            if (hasPdf) {
-                                DropdownMenuItem({ Text("Recortar trecho do PDF (Snapshot)") }, leadingIcon = { Icon(Icons.Default.Crop, null) },
-                                    onClick = { insertMenu = false; snapshotMode = true })
-                            }
                             if (vm.copiedSnapshotPath.value != null) {
                                 DropdownMenuItem({ Text("Colar recorte copiado") }, leadingIcon = { Icon(Icons.Default.ContentPaste, null) },
                                     onClick = {
@@ -1598,13 +1594,35 @@ fun EditorScreen(
                 currentVisiblePdfPage = (targetPdfSearchPage ?: activePageIndex).coerceAtLeast(0)
             }
             val itemHeights = remember { mutableStateMapOf<Int, Int>() }
+            LaunchedEffect(listState) {
+                snapshotFlow {
+                    listState.layoutInfo.visibleItemsInfo.map { it.index to it.size }
+                }.collect { visibleSizes ->
+                    for ((idx, sz) in visibleSizes) {
+                        if (sz > 0 && itemHeights[idx] != sz) {
+                            itemHeights[idx] = sz
+                        }
+                    }
+                }
+            }
             val scrollOffsetY by remember {
                 derivedStateOf {
-                    var sum = 0f
-                    for (i in 0 until listState.firstVisibleItemIndex) {
-                        sum += (itemHeights[i] ?: 0)
+                    val spacing = listState.layoutInfo.mainAxisItemSpacing.toFloat()
+                    val avgH = if (itemHeights.isNotEmpty()) {
+                        itemHeights.values.average().toFloat()
+                    } else {
+                        1528f
                     }
-                    sum + listState.firstVisibleItemScrollOffset
+                    if (hasPdf && (pdfScrollHorizontal || twoPageSpread)) {
+                        currentVisiblePdfPage * avgH
+                    } else {
+                        var sum = 0f
+                        val firstIdx = listState.firstVisibleItemIndex
+                        for (i in 0 until firstIdx) {
+                            sum += (itemHeights[i]?.toFloat() ?: avgH) + spacing
+                        }
+                        sum + listState.firstVisibleItemScrollOffset + (bottomPullPx * 0.45f)
+                    }
                 }
             }
             // Monta lista plana de páginas de todos os PDFs para renderização sob demanda (evita estouro de Constraints/OOM)
@@ -2994,7 +3012,6 @@ fun EditorScreen(
                                 }
                             var headerPageSize by remember { mutableStateOf(IntSize(800, 1100)) }
                             Box(pagedModifier.fillMaxWidth().onSizeChanged {
-                                itemHeights[0] = it.height
                                 if (it.width > 0 && it.height > 0) headerPageSize = it
                             }) {
                                 if (!hasPdf) {
@@ -3474,7 +3491,6 @@ fun EditorScreen(
                                         .padding(vertical = if (settings.pageStyle == PageStyle.PAGES) 6.dp else 4.dp)
                                         .aspectRatio(pageAspect)
                                         .onSizeChanged {
-                                            itemHeights[realPageIdx] = it.height
                                             if (it.width > 0 && it.height > 0) subPageSize = it
                                         }
                                 ) {
@@ -3537,9 +3553,7 @@ fun EditorScreen(
                             }
                         } else {
                             lazyItemsIndexed(pdfPageEntries, key = { idx, e -> "${e.first.id}_${e.second.srcPage}_${e.second.rotation}_$idx" }) { idx, (pdf, spec, pageNum) ->
-                                PdfPageOverlayContent(idx, pdf, spec, pageNum) { measured ->
-                                    itemHeights[idx] = measured.height
-                                }
+                                PdfPageOverlayContent(idx, pdf, spec, pageNum) { _ -> }
                             }
                         }
                     }
@@ -3574,9 +3588,7 @@ fun EditorScreen(
                         if (kept.size != strokes.size) { strokes.clear(); strokes.addAll(kept) }
                     },
                     onToggleTapeAt = { tx, ty ->
-                        val hitIdx = strokes.indexOfLast { s ->
-                            s.pen == PenType.TAPE && s.points.any { p -> hypot(p.x - tx, p.y - ty) <= (s.width * 0.7f + 16f) }
-                        }
+                        val hitIdx = strokes.indexOfLast { s -> isPointNearTapeStroke(s, tx, ty) }
                         if (hitIdx >= 0) {
                             strokes[hitIdx] = strokes[hitIdx].copy(revealed = !strokes[hitIdx].revealed)
                             true

@@ -634,6 +634,52 @@ fun MindMapCanvas(
                             )
                         }
                     }
+                    val tableRows = remember(p.node.noteBody) {
+                        com.daniellucas.dlnotes.ui.parseMarkdownTable(p.node.noteBody)
+                    }
+                    if (tableRows != null && tableRows.isNotEmpty()) {
+                        val tCols = tableRows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+                        val tBorder = textColor.copy(alpha = 0.28f)
+                        val tHeaderBg = textColor.copy(alpha = 0.14f)
+                        val tCellFontSp = (9.5f * scale).coerceIn(6f, 16f).sp
+                        Column(
+                            modifier = Modifier
+                                .padding(top = (5f * scale).dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape((6f * scale).coerceAtLeast(3f).dp))
+                                .border((0.8f * scale).coerceAtLeast(0.5f).dp, tBorder, RoundedCornerShape((6f * scale).coerceAtLeast(3f).dp))
+                                .clickable { onInspectNodeMeta(p.node.id) }
+                        ) {
+                            tableRows.forEachIndexed { rIdx, row ->
+                                val normRow = if (row.size < tCols) row + List(tCols - row.size) { "" } else row.take(tCols)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (rIdx == 0) tHeaderBg else Color.Transparent)
+                                ) {
+                                    normRow.forEach { cell ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .border(0.5.dp, tBorder)
+                                                .padding(horizontal = (4f * scale).coerceAtLeast(2f).dp, vertical = (3f * scale).coerceAtLeast(1.5f).dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Text(
+                                                text = cell.ifBlank { " " },
+                                                color = textColor,
+                                                fontSize = tCellFontSp,
+                                                lineHeight = (11.5f * scale).coerceIn(7.5f, 19f).sp,
+                                                fontWeight = if (rIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

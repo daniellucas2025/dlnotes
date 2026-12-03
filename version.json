@@ -1,7 +1,7 @@
 {
-  "versionCode": 88,
-  "versionName": "1.0.4",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.4-Teste.apk",
+  "versionCode": 89,
+  "versionName": "1.0.5",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.5-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.4\n• Modo Seleção estilo Samsung Notes: segurar uma nota dá vibração tátil suave, marca a nota direto e abre uma barra inferior flutuante com Pasta, Perfil, Fixar, Bloquear, Excluir (com Desfazer), Mais (Capa/Duplicar) e 'Selecionar tudo' da pasta\n• Recorte de Região do PDF (Print): recorte gráficos, questões ou esquemas e envie para outra nota, nova nota ou Mapa Mental\n• Salvar Nota como \"Meu Modelo\" + \"Meus Modelos Salvos\" no menu lateral\n• Histórico de Versões da Nota (Voltar no tempo — até 15 pontos de restauração)\n• Mapa Mental: corrigida sobreposição Voltar/Desfazer na barra superior e ocultação permanente do mini-mapa"
+  "changelog": "DL Notes v1.0.5\n• Corrigido o deslocamento de traços (escrita, marca-texto e fita) ao rolar ou mudar de página\n• Fita de Estudo aprimorada: crie arrastando com a S Pen e revele/oculte tocando com o dedo ou clicando com a S Pen (em qualquer modo), com guia tracejada quando revelada\n• Tabelas redesenhadas em todo o app: 100% da largura, visual limpo, botão ••• e faixas '+' sutis + no Mapa Mental aparece como tópico filho já aberto\n• Mapa Mental: Desfazer/Refazer reposicionados após o título, antes da lupa\n• Perfis: segure qualquer perfil no seletor do topo para Renomear/Remover + corrigido '+' duplicado e removida duplicação do recorte no clipe"
 }
