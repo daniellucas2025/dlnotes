@@ -5,7 +5,13 @@ import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
-@Entity(tableName = "notes")
+@Entity(
+    tableName = "notes",
+    indices = [
+        Index(name = "idx_notes_workspace_deleted", value = ["workspace", "deletedAt"]),
+        Index(name = "idx_notes_folder", value = ["folderId"]),
+    ]
+)
 data class Note(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
     val title: String = "",
@@ -44,7 +50,13 @@ data class Note(
     val deletedAt: Long? = null,
 )
 
-@Entity(tableName = "folders")
+@Entity(
+    tableName = "folders",
+    indices = [
+        Index(name = "idx_folders_workspace_deleted", value = ["workspace", "deletedAt"]),
+        Index(name = "idx_folders_parent", value = ["parentId"]),
+    ]
+)
 data class Folder(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -98,7 +110,7 @@ interface FolderDao {
     suspend fun purgeTrash(before: Long, now: Long = System.currentTimeMillis())
 }
 
-@Database(entities = [Note::class, Folder::class], version = 10, exportSchema = false)
+@Database(entities = [Note::class, Folder::class], version = 11, exportSchema = false)
 abstract class NotesDb : RoomDatabase() {
     abstract fun notes(): NoteDao
     abstract fun folders(): FolderDao
@@ -152,11 +164,19 @@ abstract class NotesDb : RoomDatabase() {
                 db.execSQL("ALTER TABLE folders ADD COLUMN workspace TEXT NOT NULL DEFAULT 'Pessoal'")
             }
         }
+        private val MIGRATION_10_11 = object : androidx.room.migration.Migration(10, 11) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_notes_workspace_deleted` ON `notes` (`workspace`, `deletedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_notes_folder` ON `notes` (`folderId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_folders_workspace_deleted` ON `folders` (`workspace`, `deletedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_folders_parent` ON `folders` (`parentId`)")
+            }
+        }
 
         @Volatile private var instance: NotesDb? = null
         fun get(ctx: Context): NotesDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(ctx.applicationContext, NotesDb::class.java, "dlnotes.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build().also { instance = it }
         }
     }
 }

@@ -151,6 +151,7 @@ class MainActivity : ComponentActivity() {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 var pendingUpdate by remember { mutableStateOf<com.daniellucas.dlnotes.sync.AppUpdateInfo?>(null) }
                 androidx.compose.runtime.LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay(1500L)
                     pendingUpdate = com.daniellucas.dlnotes.sync.AppUpdater.checkForUpdate(ctx)
                 }
                 pendingUpdate?.let { upd ->
