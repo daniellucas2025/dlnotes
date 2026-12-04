@@ -33,10 +33,19 @@ private fun ensurePdfBoxInit(ctx: Context) {
     }
 }
 
-private fun normalizeForSearch(s: String): String =
+internal fun normalizeForSearch(s: String): String =
     Normalizer.normalize(s, Normalizer.Form.NFD)
         .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
         .lowercase()
+
+private data class CachedPdfPageText(
+    val chars: List<Pair<Char, RectF?>>,
+    val rawText: String,
+    val normText: String,
+    val normToRawIdx: IntArray,
+)
+
+private val pdfPageTextCache = android.util.LruCache<String, CachedPdfPageText>(160)
 
 private fun rotateNormalizedRect(r: RectF, rotationDeg: Int): RectF = when (((rotationDeg % 360) + 360) % 360) {
     90 -> RectF(1f - r.bottom, r.left, 1f - r.top, r.right)
@@ -64,92 +73,138 @@ suspend fun searchPdfOccurrences(
     for (pdf in pdfItems) {
         val file = File(pdf.path)
         if (!file.exists()) continue
+        val fileStamp = "${file.absolutePath}#${file.lastModified()}"
         runCatching {
-            PDDocument.load(file).use { doc ->
-                val specs = if (pdf.pages.isNotEmpty()) pdf.pages
-                else (0 until doc.numberOfPages).map { PdfPageSpec(it, 0) }
-
-                for (spec in specs) {
-                    val srcPageIdx = spec.srcPage
-                    if (srcPageIdx in 0 until doc.numberOfPages) {
-                        val pdPage = doc.getPage(srcPageIdx)
-                        val crop = pdPage.cropBox ?: pdPage.mediaBox
-                        val pageW = crop.width.coerceAtLeast(1f)
-                        val pageH = crop.height.coerceAtLeast(1f)
-
-                        val chars = mutableListOf<Pair<Char, RectF?>>()
-                        val stripper = object : PDFTextStripper() {
-                            init {
-                                sortByPosition = true
-                            }
-                            override fun writeWordSeparator() {
-                                chars += ' ' to null
-                            }
-                            override fun writeLineSeparator() {
-                                chars += ' ' to null
-                            }
-                            override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
-                                if (textPositions != null && textPositions.isNotEmpty()) {
-                                    for (tp in textPositions) {
-                                        val uni = tp.unicode ?: continue
-                                        val left = (tp.xDirAdj / pageW).coerceIn(0f, 1f)
-                                        val top = ((tp.yDirAdj - tp.heightDir) / pageH).coerceIn(0f, 1f)
-                                        val right = ((tp.xDirAdj + tp.widthDirAdj) / pageW).coerceIn(0f, 1f)
-                                        val bottom = ((tp.yDirAdj + tp.heightDir * 0.2f) / pageH).coerceIn(0f, 1f)
-                                        val rect = RectF(left, top, right, bottom)
-                                        for (ch in uni) {
-                                            chars += ch to rect
-                                        }
-                                    }
-                                } else if (!text.isNullOrEmpty()) {
-                                    for (ch in text) chars += ch to null
-                                }
-                            }
-                        }
-                        stripper.startPage = srcPageIdx + 1
-                        stripper.endPage = srcPageIdx + 1
-                        stripper.getText(doc)
-
-                        val rawText = buildString(chars.size) { chars.forEach { append(it.first) } }
-                        val normBuilder = StringBuilder(rawText.length)
-                        val normToRawIdx = mutableListOf<Int>()
-                        for (i in rawText.indices) {
-                            val normChar = normalizeForSearch(rawText[i].toString())
-                            for (nc in normChar) {
-                                normBuilder.append(nc)
-                                normToRawIdx.add(i)
-                            }
-                        }
-                        val normText = normBuilder.toString()
-
+            val cachedSpecs = pdf.pages.takeIf { it.isNotEmpty() }
+            val allCached = cachedSpecs != null && cachedSpecs.all { spec ->
+                pdfPageTextCache.get("$fileStamp#${spec.srcPage}") != null
+            }
+            if (allCached) {
+                for (spec in cachedSpecs!!) {
+                    val entry = pdfPageTextCache.get("$fileStamp#${spec.srcPage}")
+                    if (entry != null) {
                         var searchFrom = 0
-                        while (searchFrom < normText.length) {
-                            val hit = normText.indexOf(qNorm, searchFrom)
+                        while (searchFrom < entry.normText.length) {
+                            val hit = entry.normText.indexOf(qNorm, searchFrom)
                             if (hit < 0) break
-                            val rawStart = normToRawIdx[hit]
-                            val rawEnd = normToRawIdx[(hit + qNorm.length - 1).coerceAtMost(normToRawIdx.lastIndex)]
+                            val rawStart = entry.normToRawIdx[hit]
+                            val rawEnd = entry.normToRawIdx[(hit + qNorm.length - 1).coerceAtMost(entry.normToRawIdx.lastIndex)]
                             val lineRects = mutableListOf<RectF>()
                             var curRect: RectF? = null
                             for (ri in rawStart..rawEnd) {
-                                val r = chars.getOrNull(ri)?.second ?: continue
-                                if (curRect == null) {
-                                    curRect = RectF(r)
-                                } else if (kotlin.math.abs(r.centerY() - curRect.centerY()) < 0.025f) {
-                                    curRect.union(r)
-                                } else {
+                                val r = entry.chars.getOrNull(ri)?.second ?: continue
+                                if (curRect == null) curRect = RectF(r)
+                                else if (kotlin.math.abs(r.centerY() - curRect.centerY()) < 0.025f) curRect.union(r)
+                                else {
                                     lineRects += rotateNormalizedRect(curRect, spec.rotation)
                                     curRect = RectF(r)
                                 }
                             }
                             if (curRect != null) lineRects += rotateNormalizedRect(curRect, spec.rotation)
                             val snipStart = (rawStart - 18).coerceAtLeast(0)
-                            val snipEnd = (rawEnd + 24).coerceAtMost(rawText.length)
-                            val snippet = rawText.substring(snipStart, snipEnd).trim()
+                            val snipEnd = (rawEnd + 24).coerceAtMost(entry.rawText.length)
+                            val snippet = entry.rawText.substring(snipStart, snipEnd).trim()
                             results += PdfSearchMatch(globalPageIdx, lineRects, snippet)
                             searchFrom = hit + qNorm.length
                         }
                     }
                     globalPageIdx++
+                }
+            } else {
+                PDDocument.load(file).use { doc ->
+                    val specs = if (pdf.pages.isNotEmpty()) pdf.pages
+                    else (0 until doc.numberOfPages).map { PdfPageSpec(it, 0) }
+
+                    for (spec in specs) {
+                        val srcPageIdx = spec.srcPage
+                        if (srcPageIdx in 0 until doc.numberOfPages) {
+                            val cacheKey = "$fileStamp#$srcPageIdx"
+                            val entry = pdfPageTextCache.get(cacheKey) ?: run {
+                                val pdPage = doc.getPage(srcPageIdx)
+                                val crop = pdPage.cropBox ?: pdPage.mediaBox
+                                val pageW = crop.width.coerceAtLeast(1f)
+                                val pageH = crop.height.coerceAtLeast(1f)
+
+                                val chars = mutableListOf<Pair<Char, RectF?>>()
+                                val stripper = object : PDFTextStripper() {
+                                    init {
+                                        sortByPosition = true
+                                    }
+                                    override fun writeWordSeparator() {
+                                        chars += ' ' to null
+                                    }
+                                    override fun writeLineSeparator() {
+                                        chars += ' ' to null
+                                    }
+                                    override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+                                        if (textPositions != null && textPositions.isNotEmpty()) {
+                                            for (tp in textPositions) {
+                                                val uni = tp.unicode ?: continue
+                                                val left = (tp.xDirAdj / pageW).coerceIn(0f, 1f)
+                                                val top = ((tp.yDirAdj - tp.heightDir) / pageH).coerceIn(0f, 1f)
+                                                val right = ((tp.xDirAdj + tp.widthDirAdj) / pageW).coerceIn(0f, 1f)
+                                                val bottom = ((tp.yDirAdj + tp.heightDir * 0.2f) / pageH).coerceIn(0f, 1f)
+                                                val rect = RectF(left, top, right, bottom)
+                                                for (ch in uni) {
+                                                    chars += ch to rect
+                                                }
+                                            }
+                                        } else if (!text.isNullOrEmpty()) {
+                                            for (ch in text) chars += ch to null
+                                        }
+                                    }
+                                }
+                                stripper.startPage = srcPageIdx + 1
+                                stripper.endPage = srcPageIdx + 1
+                                stripper.getText(doc)
+
+                                val rawText = buildString(chars.size) { chars.forEach { append(it.first) } }
+                                val normBuilder = StringBuilder(rawText.length)
+                                val normIdxList = ArrayList<Int>(rawText.length)
+                                for (i in rawText.indices) {
+                                    val normChar = normalizeForSearch(rawText[i].toString())
+                                    for (nc in normChar) {
+                                        normBuilder.append(nc)
+                                        normIdxList.add(i)
+                                    }
+                                }
+                                CachedPdfPageText(
+                                    chars = chars,
+                                    rawText = rawText,
+                                    normText = normBuilder.toString(),
+                                    normToRawIdx = normIdxList.toIntArray(),
+                                ).also { pdfPageTextCache.put(cacheKey, it) }
+                            }
+
+                            var searchFrom = 0
+                            while (searchFrom < entry.normText.length) {
+                                val hit = entry.normText.indexOf(qNorm, searchFrom)
+                                if (hit < 0) break
+                                val rawStart = entry.normToRawIdx[hit]
+                                val rawEnd = entry.normToRawIdx[(hit + qNorm.length - 1).coerceAtMost(entry.normToRawIdx.lastIndex)]
+                                val lineRects = mutableListOf<RectF>()
+                                var curRect: RectF? = null
+                                for (ri in rawStart..rawEnd) {
+                                    val r = entry.chars.getOrNull(ri)?.second ?: continue
+                                    if (curRect == null) {
+                                        curRect = RectF(r)
+                                    } else if (kotlin.math.abs(r.centerY() - curRect.centerY()) < 0.025f) {
+                                        curRect.union(r)
+                                    } else {
+                                        lineRects += rotateNormalizedRect(curRect, spec.rotation)
+                                        curRect = RectF(r)
+                                    }
+                                }
+                                if (curRect != null) lineRects += rotateNormalizedRect(curRect, spec.rotation)
+                                val snipStart = (rawStart - 18).coerceAtLeast(0)
+                                val snipEnd = (rawEnd + 24).coerceAtMost(entry.rawText.length)
+                                val snippet = entry.rawText.substring(snipStart, snipEnd).trim()
+                                results += PdfSearchMatch(globalPageIdx, lineRects, snippet)
+                                searchFrom = hit + qNorm.length
+                            }
+                        }
+                        globalPageIdx++
+                    }
                 }
             }
         }

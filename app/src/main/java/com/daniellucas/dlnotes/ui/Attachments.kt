@@ -385,8 +385,14 @@ fun startVoiceRecording(ctx: Context): Pair<MediaRecorder, File> {
     return rec to file
 }
 
-private val pdfImageCache = object : android.util.LruCache<String, ImageBitmap>(40) {}
-private val pdfAspectCache = object : android.util.LruCache<String, Float>(256) {}
+private val pdfImageCacheMaxKb: Int = (Runtime.getRuntime().maxMemory() / 1024L / 6L).toInt().coerceIn(24 * 1024, 96 * 1024)
+private val pdfImageCache = object : android.util.LruCache<String, ImageBitmap>(pdfImageCacheMaxKb) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int {
+        val kb = (value.width.toLong() * value.height.toLong() * 4L) / 1024L
+        return kb.toInt().coerceAtLeast(1)
+    }
+}
+private val pdfAspectCache = object : android.util.LruCache<String, Float>(512) {}
 
 object AudioBookmarkBus {
     val seekRequestMs = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
