@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -582,7 +583,7 @@ fun MindMapEditorScreen(
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Importar nota como subtópicos") },
-                                    leadingIcon = { Icon(Icons.Default.NoteAdd, null) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.NoteAdd, null) },
                                     onClick = { moreMenu = false; importNotePickerOpen = true },
                                 )
                                 DropdownMenuItem(
@@ -1445,7 +1446,7 @@ fun MindMapEditorScreen(
                             val cur = latestDoc
                             commitDoc(cur.copy(floatingBoxes = cur.floatingBoxes + FloatingTextBox()))
                         },
-                    ) { Icon(Icons.Default.StickyNote2, "Caixa flutuante", icoMod) }
+                    ) { Icon(Icons.AutoMirrored.Filled.StickyNote2, "Caixa flutuante", icoMod) }
 
                     var showMapInsertTable by remember { mutableStateOf(false) }
                     var editingMapTableRows by remember { mutableStateOf<List<List<String>>?>(null) }
@@ -1455,7 +1456,7 @@ fun MindMapEditorScreen(
                         onClick = {
                             val selNode = MindMapTreeOps.findNode(latestDoc.root, primarySelectedId)
                             val existing = selNode?.noteBody?.let { com.daniellucas.dlnotes.ui.parseMarkdownTable(it) }
-                            if (existing != null && selNode != null) {
+                            if (existing != null) {
                                 editingMapTableTargetId = selNode.id
                                 editingMapTableRows = existing
                             } else {
