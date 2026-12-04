@@ -170,4 +170,34 @@ class DLNotesCoreUnitTest {
         assertEquals("Ficha de Jurisprudência", restored[0].name)
         assertEquals("GRID", restored[0].paper)
     }
+
+    @Test
+    fun studyTapeHitTest_detectsMiddleOfStraightLineAndRejectsFarPoints() {
+        val tape = InkStroke(
+            pen = PenType.TAPE,
+            color = 0xFFEC4899.toInt(),
+            width = 24f,
+            points = listOf(InkPoint(100f, 200f, 0.5f), InkPoint(500f, 200f, 0.5f)),
+            alpha = 0.96f
+        )
+        assertTrue(isPointNearTapeStroke(tape, 300f, 205f))
+        assertFalse(isPointNearTapeStroke(tape, 300f, 290f))
+        val nonTape = tape.copy(pen = PenType.BALLPOINT)
+        assertFalse(isPointNearTapeStroke(nonTape, 300f, 200f))
+    }
+
+    @Test
+    fun pdfSearchNormalization_handlesAccentsAndCaseInsensitivity() {
+        assertEquals("constituicao federal", normalizeForSearch("Constituição Federal"))
+        assertEquals("acao direta", normalizeForSearch("Ação Direta"))
+    }
+
+    @Test
+    fun mindMapFlashcards_skipsLeafNodesWithoutNotes() {
+        val leafEmpty = com.daniellucas.dlnotes.mindmap.MindMapNode(id = "l1", text = "Sem nota")
+        val root = com.daniellucas.dlnotes.mindmap.MindMapNode(id = "r", text = "Raiz", children = listOf(leafEmpty))
+        val cards = buildMindMapFlashcards(root)
+        assertEquals(1, cards.size)
+        assertEquals("Raiz", cards[0].prompt)
+    }
 }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 89,
-  "versionName": "1.0.5",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.5-Teste.apk",
+  "versionCode": 90,
+  "versionName": "1.0.6",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.6-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.5\n• Corrigido o deslocamento de traços (escrita, marca-texto e fita) ao rolar ou mudar de página\n• Fita de Estudo aprimorada: crie arrastando com a S Pen e revele/oculte tocando com o dedo ou clicando com a S Pen (em qualquer modo), com guia tracejada quando revelada\n• Tabelas redesenhadas em todo o app: 100% da largura, visual limpo, botão ••• e faixas '+' sutis + no Mapa Mental aparece como tópico filho já aberto\n• Mapa Mental: Desfazer/Refazer reposicionados após o título, antes da lupa\n• Perfis: segure qualquer perfil no seletor do topo para Renomear/Remover + corrigido '+' duplicado e removida duplicação do recorte no clipe"
+  "changelog": "DL Notes v1.0.6 — Pacote Completo de Otimização & Desempenho\n• Escrita S Pen mais fluida: cache incremental O(1) de traços no InkCanvas e carregamento assíncrono de traços/anexos fora da Main Thread\n• PDFs gigantes mais leves e rápidos: orçamento dinâmico de RAM no cache de páginas (evita travamentos/OOM) + cache de texto para buscas instantâneas repetidas\n• Banco de dados Room v11 com índices SQLite em Perfis e Pastas + abertura inicial mais rápida\n• Mapas Mentais otimizados, limpeza geral de warnings de compilação e 15 testes unitários automatizados"
 }
