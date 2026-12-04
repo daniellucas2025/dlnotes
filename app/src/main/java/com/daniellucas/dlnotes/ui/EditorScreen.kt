@@ -44,13 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
-import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.*
@@ -477,8 +471,11 @@ fun EditorScreen(
         val n = noteId?.let { vm.load(it) } ?: vm.newNote(initialText)
         note = n
         rich.setHtml(autoLinkHtml(n.content.ifBlank { n.plain.replace("\n", "<br>") }))
-        strokes.clear(); strokes.addAll(deserializeStrokes(n.strokes))
-        attachments.clear(); attachments.addAll(deserializeAttachments(n.attachments))
+        val (loadedStrokes, loadedAttachments) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            deserializeStrokes(n.strokes) to deserializeAttachments(n.attachments)
+        }
+        strokes.clear(); strokes.addAll(loadedStrokes)
+        attachments.clear(); attachments.addAll(loadedAttachments)
         val firstPdfCfg = attachments.filterIsInstance<NoteAttachment.PdfItem>().firstOrNull()
         if (firstPdfCfg != null) {
             twoPageSpread = firstPdfCfg.twoPageSpread
@@ -993,7 +990,7 @@ fun EditorScreen(
                                         attachments.add(NoteAttachment.CheckItem(text = ""))
                                     }
                                 })
-                            DropdownMenuItem({ Text("Nota adesiva / Texto na página") }, leadingIcon = { Icon(Icons.Default.StickyNote2, null) },
+                            DropdownMenuItem({ Text("Nota adesiva / Texto na página") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.StickyNote2, null) },
                                 onClick = {
                                     insertMenu = false
                                     val tb = NoteAttachment.TextBoxItem(pageIndex = 0, text = "")
@@ -1060,7 +1057,7 @@ fun EditorScreen(
                     }
                     TipIconButton(if (firstPdf != null) "Miniaturas, páginas e sumário" else "Miniaturas e páginas", { pdfSidebarOpen = !pdfSidebarOpen }, modifier = Modifier.size(actionBtnSize)) {
                         Icon(
-                            Icons.Default.ViewSidebar,
+                            Icons.AutoMirrored.Filled.ViewSidebar,
                             if (firstPdf != null) "Miniaturas, páginas e sumário" else "Miniaturas e páginas",
                             modifier = Modifier.size(actionIconSize),
                             tint = if (pdfSidebarOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current
@@ -1333,7 +1330,7 @@ fun EditorScreen(
                                             "Mover para pasta",
                                             { moreMenu = false; moreSubmenu = null; folderMenu = true }
                                         ) {
-                                            Icon(Icons.Default.DriveFileMove, "Mover para pasta")
+                                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, "Mover para pasta")
                                         }
                                         TipIconButton(
                                             if (n.isLocked) "Desbloquear nota" else "Bloquear nota",
@@ -1938,7 +1935,7 @@ fun EditorScreen(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                     modifier = Modifier.height(28.dp)
                                 ) {
-                                    Icon(Icons.Default.Label, null, Modifier.size(14.dp))
+                                    Icon(Icons.AutoMirrored.Filled.Label, null, Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
                                     val tagCount = n.tags.split(' ', ',').count { it.trim().startsWith("#") }
                                     Text(if (tagCount > 0) "Tags ($tagCount)" else "Tags", style = MaterialTheme.typography.labelSmall)
@@ -2129,7 +2126,7 @@ fun EditorScreen(
                                         },
                                         modifier = Modifier.size(30.dp)
                                     ) {
-                                        Icon(Icons.Default.NoteAdd, "Nova página", Modifier.size(18.dp))
+                                        Icon(Icons.AutoMirrored.Filled.NoteAdd, "Nova página", Modifier.size(18.dp))
                                     }
                                     TipIconButton(
                                         "Modelos de página",
@@ -2341,7 +2338,7 @@ fun EditorScreen(
                                         },
                                         modifier = Modifier.size(30.dp)
                                     ) {
-                                        Icon(Icons.Default.NoteAdd, "Adicionar página em branco abaixo", Modifier.size(18.dp))
+                                        Icon(Icons.AutoMirrored.Filled.NoteAdd, "Adicionar página em branco abaixo", Modifier.size(18.dp))
                                     }
                                     IconButton(
                                         onClick = { pdfSearchOpen = !pdfSearchOpen },
@@ -2585,7 +2582,7 @@ fun EditorScreen(
                                                                     }
                                                                 },
                                                                 modifier = Modifier.size(20.dp)
-                                                            ) { Icon(Icons.Default.RotateRight, "Girar", Modifier.size(13.dp)) }
+                                                            ) { Icon(Icons.AutoMirrored.Filled.RotateRight, "Girar", Modifier.size(13.dp)) }
                                                             IconButton(
                                                                 onClick = {
                                                                     mutatePdfPages { list ->
@@ -3243,7 +3240,7 @@ fun EditorScreen(
                                         },
                                         modifier = Modifier.size(32.dp)
                                     ) {
-                                        Icon(Icons.Default.StickyNote2, "Adicionar nota na página", tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+                                        Icon(Icons.AutoMirrored.Filled.StickyNote2, "Adicionar nota na página", tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
                                     }
                                     IconButton(
                                         onClick = {
@@ -3977,7 +3974,7 @@ fun EditorScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             val readPct = ((indicatorCurPage * 100f) / realTotalNotePages.coerceAtLeast(1)).roundToInt().coerceIn(0, 100)
-                            Icon(Icons.Default.ViewSidebar, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.AutoMirrored.Filled.ViewSidebar, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                             Text(
                                 "Pág. $indicatorCurPage / $realTotalNotePages",
                                 style = MaterialTheme.typography.labelSmall,

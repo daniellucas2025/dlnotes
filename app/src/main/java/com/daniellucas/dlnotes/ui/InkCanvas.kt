@@ -639,7 +639,9 @@ fun InkCanvas(
         }
     }
 
-    val selectionBounds = remember(strokes.toList(), selectedIndices) { strokesBounds(strokes, selectedIndices) }
+    val selectionBounds = remember(selectedIndices, strokes.size) {
+        if (selectedIndices.isEmpty()) null else strokesBounds(strokes, selectedIndices)
+    }
     LaunchedEffect(selectionBounds, scrollOffsetY) {
         onSelectionBoundsChange(selectionBounds?.translate(0f, -scrollOffsetY))
     }
@@ -918,35 +920,50 @@ fun InkCanvas(
         }
     }
 
-    // Cache de Path e limites verticais para os traços já finalizados (culling de viewport e zero alocação por frame)
+    // Cache incremental de Path e limites verticais por traço (culling de viewport e O(1) ao adicionar novo traço)
     data class CachedStroke(val stroke: InkStroke, val path: Path?, val minX: Float, val maxX: Float, val minY: Float, val maxY: Float)
+    val strokeCacheMap = remember { java.util.IdentityHashMap<InkStroke, CachedStroke>() }
     val cachedStrokes = remember(strokes.toList()) {
-        strokes.map { s ->
-            var minX = Float.MAX_VALUE
-            var maxX = -Float.MAX_VALUE
-            var minY = Float.MAX_VALUE
-            var maxY = -Float.MAX_VALUE
-            val pts = s.points
-            for (p in pts) {
-                if (p.x < minX) minX = p.x
-                if (p.x > maxX) maxX = p.x
-                if (p.y < minY) minY = p.y
-                if (p.y > maxY) maxY = p.y
-            }
-            val pad = s.width + 8f
-            val path = if (pts.size >= 2 && (s.pen.pressureGain <= 0.15f || pts.size <= 5)) {
-                Path().apply {
-                    moveTo(pts[0].x, pts[0].y)
-                    for (i in 1 until pts.size) {
-                        val prev = pts[i - 1]; val cur = pts[i]
-                        if (pts.size <= 5) lineTo(cur.x, cur.y)
-                        else quadraticTo(prev.x, prev.y, (prev.x + cur.x) / 2f, (prev.y + cur.y) / 2f)
-                    }
-                    if (pts.size > 5) lineTo(pts.last().x, pts.last().y)
+        val list = ArrayList<CachedStroke>(strokes.size)
+        for (s in strokes) {
+            val existing = strokeCacheMap[s]
+            if (existing != null) {
+                list.add(existing)
+            } else {
+                var minX = Float.MAX_VALUE
+                var maxX = -Float.MAX_VALUE
+                var minY = Float.MAX_VALUE
+                var maxY = -Float.MAX_VALUE
+                val pts = s.points
+                for (p in pts) {
+                    if (p.x < minX) minX = p.x
+                    if (p.x > maxX) maxX = p.x
+                    if (p.y < minY) minY = p.y
+                    if (p.y > maxY) maxY = p.y
                 }
-            } else null
-            CachedStroke(s, path, minX - pad, maxX + pad, minY - pad, maxY + pad)
+                val pad = s.width + 8f
+                val path = if (pts.size >= 2 && (s.pen.pressureGain <= 0.15f || pts.size <= 5)) {
+                    Path().apply {
+                        moveTo(pts[0].x, pts[0].y)
+                        for (i in 1 until pts.size) {
+                            val prev = pts[i - 1]; val cur = pts[i]
+                            if (pts.size <= 5) lineTo(cur.x, cur.y)
+                            else quadraticTo(prev.x, prev.y, (prev.x + cur.x) / 2f, (prev.y + cur.y) / 2f)
+                        }
+                        if (pts.size > 5) lineTo(pts.last().x, pts.last().y)
+                    }
+                } else null
+                val created = CachedStroke(s, path, minX - pad, maxX + pad, minY - pad, maxY + pad)
+                strokeCacheMap[s] = created
+                list.add(created)
+            }
         }
+        if (strokeCacheMap.size > strokes.size + 64) {
+            val activeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<InkStroke, Boolean>())
+            activeSet.addAll(strokes)
+            strokeCacheMap.keys.retainAll(activeSet)
+        }
+        list
     }
 
     fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInkStroke(s: InkStroke, cachedPath: Path? = null) {
