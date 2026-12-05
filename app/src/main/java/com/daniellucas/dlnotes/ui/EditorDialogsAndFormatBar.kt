@@ -44,13 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
-import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.*
@@ -362,6 +356,25 @@ internal fun FormatToolbar(
                     FilterChip(s.fontSize == sp, { rich.toggleSpanStyle(SpanStyle(fontSize = sp)); palette = null }, { Text(lbl) })
                 }
             }
+            "symbols" -> Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    "§", "º", "ª", "Art. ", "Inc. ", "→", "⇒", "•", "✓", "✗", "★", "⚠️",
+                    "±", "≠", "≤", "≥", "×", "÷", "√", "π", "Δ", "∞", "²", "³", "%"
+                ).forEach { sym ->
+                    FilledTonalButton(
+                        onClick = { rich.addTextAfterSelection(sym) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) { Text(sym, style = MaterialTheme.typography.labelLarge) }
+                }
+            }
             "size" -> Surface(
                 shape = MaterialTheme.shapes.medium,
                 tonalElevation = 6.dp,
@@ -474,6 +487,17 @@ internal fun FormatToolbar(
         ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignRight, "Alinhar à direita", p.textAlign == TextAlign.End) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.End)) }
         ToggleIcon(Icons.AutoMirrored.Filled.FormatListBulleted, "Marcadores", rich.isUnorderedList) { rich.toggleUnorderedList() }
         ToggleIcon(Icons.Default.FormatListNumbered, "Numeração", rich.isOrderedList) { rich.toggleOrderedList() }
+        IconButton(
+            onClick = { rich.addTextAfterSelection("☐ ") },
+            modifier = Modifier.size(32.dp)
+        ) { Icon(Icons.Default.CheckBox, "Inserir item de checklist", Modifier.size(18.dp)) }
+        IconButton(
+            onClick = { rich.addTextAfterSelection("    ") },
+            modifier = Modifier.size(32.dp)
+        ) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Aumentar recuo", Modifier.size(18.dp)) }
+        ToggleIcon(Icons.Default.Functions, "Símbolos jurídicos e matemáticos (§, ±, √)", palette == "symbols") {
+            palette = if (palette == "symbols") null else "symbols"
+        }
         IconButton({ linkDialog = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.AddLink, "Inserir link", Modifier.size(18.dp)) }
         ToggleIcon(Icons.Default.Palette, "Cor da nota", palette == "note") { palette = if (palette == "note") null else "note" }
         IconButton(

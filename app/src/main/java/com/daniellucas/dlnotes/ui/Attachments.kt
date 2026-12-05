@@ -1444,6 +1444,8 @@ suspend fun exportAndSharePdf(
                     if (bmp != null) {
                         c.drawBitmap(bmp, 0f, 0f, null)
                         bmp.recycle()
+                    } else if (spec.srcPage < 0) {
+                        drawVirtualPaperOnCanvas(c, virtualPaperTemplateFor(spec.srcPage), curW, curH)
                     }
                     val yStart = globalIdx * curH.toFloat()
                     val yEnd = yStart + curH
@@ -1662,4 +1664,178 @@ suspend fun printNoteAsPdf(ctx: Context, title: String, plain: String, attachmen
         Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
         "Imprimir / Salvar PDF"
     ))
+}
+
+fun virtualPaperTemplateFor(srcPage: Int, fallback: com.daniellucas.dlnotes.data.PaperTemplate = com.daniellucas.dlnotes.data.PaperTemplate.BLANK): com.daniellucas.dlnotes.data.PaperTemplate =
+    when (srcPage) {
+        -1 -> com.daniellucas.dlnotes.data.PaperTemplate.BLANK
+        -2 -> com.daniellucas.dlnotes.data.PaperTemplate.LINED
+        -3 -> com.daniellucas.dlnotes.data.PaperTemplate.GRID
+        -4 -> com.daniellucas.dlnotes.data.PaperTemplate.DOTTED
+        -5 -> com.daniellucas.dlnotes.data.PaperTemplate.CORNELL
+        else -> fallback
+    }
+
+internal fun drawVirtualPaperOnCanvas(c: android.graphics.Canvas, template: com.daniellucas.dlnotes.data.PaperTemplate, w: Int, h: Int) {
+    val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(55, 100, 116, 139)
+        strokeWidth = 1.6f
+    }
+    val marginPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(95, 239, 68, 68)
+        strokeWidth = 2f
+    }
+    when (template) {
+        com.daniellucas.dlnotes.data.PaperTemplate.LINED -> {
+            val step = (h / 28f).coerceAtLeast(36f)
+            var y = step * 2f
+            while (y < h - 30f) {
+                c.drawLine(40f, y, w - 40f, y, linePaint)
+                y += step
+            }
+            c.drawLine(w * 0.12f, 0f, w * 0.12f, h.toFloat(), marginPaint)
+        }
+        com.daniellucas.dlnotes.data.PaperTemplate.GRID -> {
+            val step = (w / 24f).coerceAtLeast(32f)
+            var x = step
+            while (x < w) { c.drawLine(x, 0f, x, h.toFloat(), linePaint); x += step }
+            var y = step
+            while (y < h) { c.drawLine(0f, y, w.toFloat(), y, linePaint); y += step }
+        }
+        com.daniellucas.dlnotes.data.PaperTemplate.DOTTED -> {
+            val step = (w / 22f).coerceAtLeast(36f)
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.argb(90, 100, 116, 139) }
+            var y = step
+            while (y < h) {
+                var x = step
+                while (x < w) {
+                    c.drawCircle(x, y, 2.5f, dotPaint)
+                    x += step
+                }
+                y += step
+            }
+        }
+        com.daniellucas.dlnotes.data.PaperTemplate.CORNELL -> {
+            val topY = h * 0.11f
+            val botY = h * 0.84f
+            val colX = w * 0.28f
+            c.drawLine(40f, topY, w - 40f, topY, marginPaint)
+            c.drawLine(40f, botY, w - 40f, botY, marginPaint)
+            c.drawLine(colX, topY, colX, botY, marginPaint)
+            val step = (h / 28f).coerceAtLeast(36f)
+            var y = topY + step
+            while (y < botY - 12f) {
+                c.drawLine(colX + 12f, y, w - 40f, y, linePaint)
+                y += step
+            }
+        }
+        else -> {}
+    }
+}
+
+/**
+ * Exporta a nota ou PDF como 1 única imagem PNG contínua (Long Screenshot), ideal para WhatsApp/Telegram.
+ */
+suspend fun exportAndShareLongImage(
+    ctx: Context,
+    title: String,
+    plain: String,
+    attachments: List<NoteAttachment>,
+    strokes: List<InkStroke>,
+    paperTemplate: com.daniellucas.dlnotes.data.PaperTemplate = com.daniellucas.dlnotes.data.PaperTemplate.BLANK,
+    pageBgArgb: Int = android.graphics.Color.WHITE,
+) {
+    val file = withContext(Dispatchers.IO) {
+        val pageW = 1080
+        val pageH = 1528
+        val pdfItems = attachments.filterIsInstance<NoteAttachment.PdfItem>()
+        val pageList = mutableListOf<Pair<String?, PdfPageSpec?>>()
+        if (pdfItems.isNotEmpty()) {
+            for (pdf in pdfItems) {
+                val specs = if (pdf.pages.isNotEmpty()) pdf.pages else (0 until getPdfPageCount(pdf.path).coerceAtLeast(1)).map { PdfPageSpec(it, 0) }
+                specs.forEach { sp -> pageList += pdf.path to sp }
+            }
+        } else {
+            val maxStrokeY = strokes.maxOfOrNull { s -> s.points.maxOfOrNull { it.y } ?: 0f } ?: 0f
+            val textPages = ((plain.lines().size * 42f + 180f) / pageH).toInt().coerceAtLeast(1)
+            val strokePages = ((maxStrokeY / pageH).toInt() + 1).coerceAtLeast(1)
+            val totalP = maxOf(textPages, strokePages).coerceIn(1, 8)
+            repeat(totalP) { pageList += null to null }
+        }
+        val cappedPages = pageList.take(8)
+        val totalH = (cappedPages.size * pageH).coerceIn(pageH, 12500)
+        val bmp = Bitmap.createBitmap(pageW, totalH, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        c.drawColor(pageBgArgb)
+
+        cappedPages.forEachIndexed { idx, (pdfPath, spec) ->
+            val topY = idx * pageH.toFloat()
+            c.save()
+            c.translate(0f, topY)
+            if (pdfPath != null && spec != null) {
+                if (spec.srcPage >= 0) {
+                    val tile = renderPdfPageThumbnail(pdfPath, spec.srcPage, pageW, spec.rotation)
+                    if (tile != null) {
+                        c.drawBitmap(tile, null, android.graphics.RectF(0f, 0f, pageW.toFloat(), pageH.toFloat()), null)
+                        tile.recycle()
+                    }
+                } else {
+                    c.drawRect(0f, 0f, pageW.toFloat(), pageH.toFloat(), Paint().apply { color = android.graphics.Color.WHITE })
+                    drawVirtualPaperOnCanvas(c, virtualPaperTemplateFor(spec.srcPage), pageW, pageH)
+                }
+            } else {
+                drawVirtualPaperOnCanvas(c, paperTemplate, pageW, pageH)
+                if (idx == 0) {
+                    val isDarkBg = (android.graphics.Color.red(pageBgArgb) * 0.299 + android.graphics.Color.green(pageBgArgb) * 0.587 + android.graphics.Color.blue(pageBgArgb) * 0.114) < 120.0
+                    val textCol = if (isDarkBg) android.graphics.Color.WHITE else android.graphics.Color.DKGRAY
+                    val pTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 44f; isFakeBoldText = true; color = textCol }
+                    val pBody = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 30f; color = textCol }
+                    var y = 84f
+                    if (title.isNotBlank()) { c.drawText(title.take(40), 56f, y, pTitle); y += 64f }
+                    plain.lines().forEach { line ->
+                        if (y < totalH - 60f) { c.drawText(line.take(65), 56f, y, pBody); y += 40f }
+                    }
+                }
+            }
+            c.restore()
+            if (idx > 0) {
+                val sep = Paint().apply { color = android.graphics.Color.argb(70, 128, 128, 128); strokeWidth = 3f }
+                c.drawLine(0f, topY, pageW.toFloat(), topY, sep)
+            }
+        }
+
+        // Desenha todos os traços diretamente no canvas contínuo
+        for (s in strokes) {
+            if (s.points.size < 2) continue
+            val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = s.color
+                strokeWidth = s.width
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                alpha = ((if (s.pen == PenType.TAPE && s.revealed) 0.14f else s.pen.alpha * s.alpha) * 255).toInt().coerceIn(20, 255)
+            }
+            for (i in 1 until s.points.size) {
+                val a = s.points[i - 1]; val b = s.points[i]
+                c.drawLine(a.x, a.y, b.x, b.y, sp)
+            }
+        }
+
+        val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+        val safeName = title.ifBlank { "DLNotes" }.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(36)
+        val out = File(dir, "${safeName}_continuo.png")
+        FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 92, it) }
+        bmp.recycle()
+        out
+    }
+    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+    ctx.startActivity(
+        Intent.createChooser(
+            Intent(Intent.ACTION_SEND)
+                .setType("image/png")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            "Compartilhar imagem contínua"
+        )
+    )
 }

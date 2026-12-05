@@ -182,11 +182,21 @@ fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
         }
     }
 
-    val bg = NoteColors.getOrElse(n.color) { Color.Unspecified }
+    val bg = when {
+        n.color == 0 -> Color.Unspecified
+        (n.color ushr 24) != 0 || n.color in 1..4 -> resolveNotePageBg(n.color, Color.Unspecified)
+        else -> NoteColors.getOrElse(n.color) { Color.Unspecified }
+    }
     val hasColoredBg = bg != Color.Unspecified
-    val secondaryTextCol = if (hasColoredBg) Color(0xFF374151) else MaterialTheme.colorScheme.onSurfaceVariant
+    val isDarkCard = hasColoredBg && (bg.red * 0.299f + bg.green * 0.587f + bg.blue * 0.114f) < 0.45f
+    val primaryTextCol = if (isDarkCard) Color(0xFFF8FAFC) else Color(0xFF111827)
+    val secondaryTextCol = when {
+        isDarkCard -> Color(0xFFCBD5E1)
+        hasColoredBg -> Color(0xFF374151)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     val preview = n.plain.ifBlank { htmlToPlain(n.content) }
-    Card(modifier.fillMaxWidth(), colors = if (hasColoredBg) CardDefaults.cardColors(containerColor = bg, contentColor = Color(0xFF111827)) else CardDefaults.cardColors()) {
+    Card(modifier.fillMaxWidth(), colors = if (hasColoredBg) CardDefaults.cardColors(containerColor = bg, contentColor = primaryTextCol) else CardDefaults.cardColors()) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (n.title.isNotBlank()) Text(n.title, style = MaterialTheme.typography.titleMedium, maxLines = if (simple) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

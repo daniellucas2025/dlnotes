@@ -1123,6 +1123,45 @@ fun InkCanvas(
  * - areaMode = true (Borracha de área): remove o traço/objeto inteiro que encostar na área da borracha.
  * - highlighterOnly = true: apaga somente traços de Marca-texto (PenType.HIGHLIGHTER).
  */
+internal fun straightenSelectedStrokes(strokes: List<InkStroke>, selectedIndices: Set<Int>): List<InkStroke> {
+    if (selectedIndices.isEmpty()) return strokes
+    val pts = mutableListOf<InkPoint>()
+    for (idx in selectedIndices) {
+        strokes.getOrNull(idx)?.points?.let { pts.addAll(it) }
+    }
+    if (pts.size < 2) return strokes
+    val cx = pts.map { it.x.toDouble() }.average()
+    val cy = pts.map { it.y.toDouble() }.average()
+    var sxx = 0.0
+    var sxy = 0.0
+    for (p in pts) {
+        val dx = p.x - cx
+        val dy = p.y - cy
+        sxx += dx * dx
+        sxy += dx * dy
+    }
+    if (sxx < 1.0) return strokes
+    val rawAngle = kotlin.math.atan2(sxy, sxx)
+    val maxRad = Math.toRadians(25.0)
+    val angle = (-rawAngle).coerceIn(-maxRad, maxRad)
+    if (kotlin.math.abs(angle) < 0.005) return strokes
+    val cosA = kotlin.math.cos(angle)
+    val sinA = kotlin.math.sin(angle)
+    return strokes.mapIndexed { idx, s ->
+        if (idx !in selectedIndices) s
+        else s.copy(
+            points = s.points.map { p ->
+                val dx = p.x - cx
+                val dy = p.y - cy
+                p.copy(
+                    x = (cx + dx * cosA - dy * sinA).toFloat(),
+                    y = (cy + dx * sinA + dy * cosA).toFloat(),
+                )
+            }
+        )
+    }
+}
+
 internal fun isPointNearTapeStroke(s: InkStroke, x: Float, y: Float, extraMargin: Float = 20f): Boolean {
     if (s.pen != PenType.TAPE || s.points.isEmpty()) return false
     val threshold = s.width * 0.65f + extraMargin

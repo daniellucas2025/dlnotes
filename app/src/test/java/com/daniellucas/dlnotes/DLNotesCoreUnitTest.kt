@@ -232,4 +232,42 @@ class DLNotesCoreUnitTest {
         assertEquals("Atributos", roots[0].children[0].children[0].text)
         assertEquals("Direito Constitucional", roots[1].text)
     }
+
+    @Test
+    fun findLineStartOffset_returnsStartOfClickedLine() {
+        val sample = "Linha 0\nLinha 1\nLinha 2"
+        assertEquals(0, findLineStartOffset(sample, 0))
+        assertEquals(8, findLineStartOffset(sample, 1))
+        assertEquals(16, findLineStartOffset(sample, 2))
+        assertEquals(sample.length, findLineStartOffset(sample, 10))
+    }
+
+    @Test
+    fun straightenSelectedStrokes_levelsTiltedHandwriting() {
+        val tilted = listOf(
+            InkStroke(
+                pen = PenType.BALLPOINT,
+                color = 0xFF000000.toInt(),
+                width = 4f,
+                points = listOf(
+                    InkPoint(0f, 100f, 0.5f),
+                    InkPoint(100f, 120f, 0.5f),
+                    InkPoint(200f, 140f, 0.5f),
+                )
+            )
+        )
+        val aligned = straightenSelectedStrokes(tilted, setOf(0))
+        val ys = aligned[0].points.map { it.y }
+        val spread = (ys.maxOrNull() ?: 0f) - (ys.minOrNull() ?: 0f)
+        assertTrue("Expected leveled strokes, spread was $spread", spread < 2f)
+    }
+
+    @Test
+    fun virtualPaperTemplateFor_mapsPdfInsertedPageCodesProperly() {
+        assertEquals(com.daniellucas.dlnotes.data.PaperTemplate.BLANK, virtualPaperTemplateFor(-1))
+        assertEquals(com.daniellucas.dlnotes.data.PaperTemplate.LINED, virtualPaperTemplateFor(-2))
+        assertEquals(com.daniellucas.dlnotes.data.PaperTemplate.GRID, virtualPaperTemplateFor(-3))
+        assertEquals(com.daniellucas.dlnotes.data.PaperTemplate.DOTTED, virtualPaperTemplateFor(-4))
+        assertEquals(com.daniellucas.dlnotes.data.PaperTemplate.CORNELL, virtualPaperTemplateFor(-5))
+    }
 }
