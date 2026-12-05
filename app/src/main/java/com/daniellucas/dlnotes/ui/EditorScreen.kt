@@ -210,7 +210,17 @@ fun EditorScreen(
     var ttsRate by remember { mutableFloatStateOf(1.0f) }
     var ttsLabel by remember { mutableStateOf("Leitura em voz alta") }
     var ttsLastText by remember { mutableStateOf("") }
-    val ttsController = remember { TtsReaderController(ctx) { speaking -> ttsSpeaking = speaking } }
+    var ttsReadingPageIdx by remember { mutableIntStateOf(0) }
+    var ttsReadingParagraphIdx by remember { mutableIntStateOf(0) }
+    var ttsPickPageDialog by remember { mutableStateOf(false) }
+    var ttsAutoAdvanceTick by remember { mutableIntStateOf(0) }
+    val ttsController = remember {
+        TtsReaderController(
+            context = ctx,
+            onStateChanged = { speaking -> ttsSpeaking = speaking },
+            onFinished = { ttsAutoAdvanceTick++ }
+        )
+    }
     DisposableEffect(Unit) {
         onDispose {
             ambientEngine.stop()
@@ -1724,46 +1734,57 @@ fun EditorScreen(
                                                 ttsVisible = false
                                             } else {
                                                 ttsVisible = true
-                                                scope.launch {
-                                                    val textToRead = if (hasPdf) {
-                                                        val pIdx = currentVisiblePdfPage.coerceAtLeast(0)
+                                                if (hasPdf) {
+                                                    val startPg = currentVisiblePdfPage.coerceAtLeast(0)
+                                                    ttsReadingPageIdx = startPg
+                                                    scope.launch {
                                                         val pdfs = attachments.filterIsInstance<NoteAttachment.PdfItem>()
-                                                        val extracted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                        val (totalPgs, extracted) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                                             var off = 0
+                                                            var total = 0
                                                             var found = ""
                                                             for (pdf in pdfs) {
                                                                 val specs = if (pdf.pages.isNotEmpty()) pdf.pages else (0 until getPdfPageCount(pdf.path)).map { PdfPageSpec(it, 0) }
-                                                                val local = pIdx - off
+                                                                val local = startPg - off
                                                                 if (local in specs.indices) {
                                                                     val sp = specs[local]
                                                                     if (sp.srcPage >= 0) {
                                                                         found = runCatching {
                                                                             com.tom_roush.pdfbox.pdmodel.PDDocument.load(java.io.File(pdf.path)).use { doc ->
-                                                                                val stripper = com.tom_roush.pdfbox.text.PDFTextStripper().apply {
+                                                                                com.tom_roush.pdfbox.text.PDFTextStripper().apply {
                                                                                     startPage = sp.srcPage + 1
                                                                                     endPage = sp.srcPage + 1
-                                                                                }
-                                                                                stripper.getText(doc)
+                                                                                }.getText(doc)
                                                                             }
                                                                         }.getOrDefault("")
                                                                     }
-                                                                    break
                                                                 }
                                                                 off += specs.size
+                                                                total += specs.size
                                                             }
-                                                            found
+                                                            total to found
                                                         }
-                                                        ttsLabel = "PDF • Pág. ${pIdx + 1}"
-                                                        extracted.ifBlank { htmlToPlain(rich.toHtml()) }
-                                                    } else {
-                                                        ttsLabel = n.title.ifBlank { "Leitura da nota" }
-                                                        htmlToPlain(rich.toHtml())
+                                                        ttsLabel = "PDF • Pág. ${startPg + 1}/${totalPgs.coerceAtLeast(1)}"
+                                                        val textToRead = extracted.ifBlank { htmlToPlain(rich.toHtml()) }
+                                                        ttsLastText = textToRead
+                                                        if (textToRead.isBlank()) {
+                                                            android.widget.Toast.makeText(ctx, "Nenhum texto encontrado na página ${startPg + 1}.", android.widget.Toast.LENGTH_SHORT).show()
+                                                        } else {
+                                                            ttsController.speak(textToRead, ttsRate)
+                                                        }
                                                     }
-                                                    ttsLastText = textToRead
-                                                    if (textToRead.isBlank()) {
-                                                        android.widget.Toast.makeText(ctx, "Nenhum texto encontrado nesta página para ler.", android.widget.Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    val fullPlain = rich.annotatedString.text.ifBlank { htmlToPlain(rich.toHtml()) }
+                                                    val cursorPos = runCatching { rich.selection.start }.getOrDefault(0)
+                                                    val (paraIdx, fromCursor) = extractTextFromCursorParagraph(fullPlain, cursorPos)
+                                                    val totalParas = splitNoteParagraphs(fullPlain).size.coerceAtLeast(1)
+                                                    ttsReadingParagraphIdx = paraIdx
+                                                    ttsLabel = if (paraIdx > 0) "Trecho ${paraIdx + 1}/$totalParas" else n.title.ifBlank { "Leitura da nota" }
+                                                    ttsLastText = fromCursor
+                                                    if (fromCursor.isBlank()) {
+                                                        android.widget.Toast.makeText(ctx, "Nenhum texto encontrado na nota para ler.", android.widget.Toast.LENGTH_SHORT).show()
                                                     } else {
-                                                        ttsController.speak(textToRead, ttsRate)
+                                                        ttsController.speak(fromCursor, ttsRate)
                                                     }
                                                 }
                                             }
@@ -1877,8 +1898,14 @@ fun EditorScreen(
                     (entered ?: visible.first()).index
                 }
             }
-            LaunchedEffect(activePageIndex, targetPdfSearchPage) {
-                currentVisiblePdfPage = (targetPdfSearchPage ?: activePageIndex).coerceAtLeast(0)
+            LaunchedEffect(activePageIndex, targetPdfSearchPage, pdfScrollHorizontal, twoPageSpread) {
+                if (hasPdf && (pdfScrollHorizontal || twoPageSpread)) {
+                    if (targetPdfSearchPage != null) {
+                        currentVisiblePdfPage = targetPdfSearchPage!!.coerceAtLeast(0)
+                    }
+                } else {
+                    currentVisiblePdfPage = (targetPdfSearchPage ?: activePageIndex).coerceAtLeast(0)
+                }
             }
             val itemHeights = remember { mutableStateMapOf<Int, Int>() }
             LaunchedEffect(listState) {
@@ -5084,13 +5111,112 @@ fun EditorScreen(
                     onClose = { virtualRulerState = virtualRulerState.copy(visible = false) }
                 )
                 if (ttsVisible) {
+                    val totalPdfPgs = remember(pdfPageEntries.size) { pdfPageEntries.size.coerceAtLeast(1) }
+                    fun launchPdfPageTts(pageIdx: Int, scrollToPage: Boolean) {
+                        val safeIdx = pageIdx.coerceIn(0, (totalPdfPgs - 1).coerceAtLeast(0))
+                        ttsReadingPageIdx = safeIdx
+                        if (scrollToPage) {
+                            currentVisiblePdfPage = safeIdx
+                            targetPdfSearchPage = safeIdx
+                        }
+                        scope.launch {
+                            val pdfs = attachments.filterIsInstance<NoteAttachment.PdfItem>()
+                            val extracted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                var off = 0
+                                var found = ""
+                                for (pdf in pdfs) {
+                                    val specs = if (pdf.pages.isNotEmpty()) pdf.pages else (0 until getPdfPageCount(pdf.path)).map { PdfPageSpec(it, 0) }
+                                    val local = safeIdx - off
+                                    if (local in specs.indices) {
+                                        val sp = specs[local]
+                                        if (sp.srcPage >= 0) {
+                                            found = runCatching {
+                                                com.tom_roush.pdfbox.pdmodel.PDDocument.load(java.io.File(pdf.path)).use { doc ->
+                                                    com.tom_roush.pdfbox.text.PDFTextStripper().apply {
+                                                        startPage = sp.srcPage + 1
+                                                        endPage = sp.srcPage + 1
+                                                    }.getText(doc)
+                                                }
+                                            }.getOrDefault("")
+                                        }
+                                        break
+                                    }
+                                    off += specs.size
+                                }
+                                found
+                            }
+                            ttsLabel = "PDF • Pág. ${safeIdx + 1}/$totalPdfPgs"
+                            ttsLastText = extracted
+                            if (extracted.isBlank()) {
+                                android.widget.Toast.makeText(ctx, "Página ${safeIdx + 1} sem texto selecionável.", android.widget.Toast.LENGTH_SHORT).show()
+                                ttsController.stop()
+                            } else {
+                                ttsController.speak(extracted, ttsRate)
+                            }
+                        }
+                    }
+                    fun launchNoteParagraphTts(paraIdx: Int) {
+                        val fullPlain = rich.annotatedString.text.ifBlank { htmlToPlain(rich.toHtml()) }
+                        val paras = splitNoteParagraphs(fullPlain)
+                        if (paras.isEmpty()) return
+                        val safeIdx = paraIdx.coerceIn(0, paras.lastIndex)
+                        ttsReadingParagraphIdx = safeIdx
+                        val slice = paras.drop(safeIdx).joinToString(". ")
+                        ttsLabel = "Trecho ${safeIdx + 1}/${paras.size}"
+                        ttsLastText = slice
+                        ttsController.speak(slice, ttsRate)
+                    }
+
+                    // Avanço automático para a próxima página do PDF quando termina a leitura da página atual
+                    LaunchedEffect(ttsAutoAdvanceTick) {
+                        if (ttsAutoAdvanceTick > 0 && ttsVisible && hasPdf) {
+                            val nextIdx = ttsReadingPageIdx + 1
+                            if (nextIdx < totalPdfPgs) {
+                                launchPdfPageTts(nextIdx, scrollToPage = true)
+                            }
+                        }
+                    }
+
+                    val noteParasCount = remember(rich.annotatedString.text) {
+                        if (hasPdf) 0 else splitNoteParagraphs(rich.annotatedString.text.ifBlank { htmlToPlain(rich.toHtml()) }).size
+                    }
+                    val visibleMismatchPrompt = if (hasPdf && currentVisiblePdfPage != ttsReadingPageIdx) {
+                        "Ler a partir da Pág. ${currentVisiblePdfPage + 1}"
+                    } else null
+
                     TtsFloatingBar(
                         label = ttsLabel,
                         isSpeaking = ttsSpeaking,
                         rate = ttsRate,
+                        canPrev = if (hasPdf) ttsReadingPageIdx > 0 else ttsReadingParagraphIdx > 0,
+                        canNext = if (hasPdf) ttsReadingPageIdx < totalPdfPgs - 1 else ttsReadingParagraphIdx < (noteParasCount - 1),
+                        visiblePagePrompt = visibleMismatchPrompt,
+                        onPrev = {
+                            if (hasPdf) launchPdfPageTts(ttsReadingPageIdx - 1, scrollToPage = true)
+                            else launchNoteParagraphTts(ttsReadingParagraphIdx - 1)
+                        },
+                        onNext = {
+                            if (hasPdf) launchPdfPageTts(ttsReadingPageIdx + 1, scrollToPage = true)
+                            else launchNoteParagraphTts(ttsReadingParagraphIdx + 1)
+                        },
+                        onJumpToVisiblePage = {
+                            if (hasPdf) launchPdfPageTts(currentVisiblePdfPage, scrollToPage = false)
+                        },
+                        onPickStartPage = if (hasPdf) { { ttsPickPageDialog = true } } else null,
                         onTogglePlay = {
-                            if (ttsSpeaking) ttsController.stop()
-                            else if (ttsLastText.isNotBlank()) ttsController.speak(ttsLastText, ttsRate)
+                            if (ttsSpeaking) {
+                                ttsController.stop()
+                            } else if (hasPdf) {
+                                // Se o usuário mudou de página enquanto estava parado, já lê a página atual na tela!
+                                launchPdfPageTts(currentVisiblePdfPage, scrollToPage = false)
+                            } else {
+                                val fullPlain = rich.annotatedString.text.ifBlank { htmlToPlain(rich.toHtml()) }
+                                val cursorPos = runCatching { rich.selection.start }.getOrDefault(0)
+                                val (pIdx, slice) = extractTextFromCursorParagraph(fullPlain, cursorPos)
+                                ttsReadingParagraphIdx = pIdx
+                                ttsLastText = slice
+                                if (slice.isNotBlank()) ttsController.speak(slice, ttsRate)
+                            }
                         },
                         onCycleRate = {
                             val rates = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
@@ -5106,6 +5232,32 @@ fun EditorScreen(
                             .align(Alignment.TopCenter)
                             .padding(top = 8.dp)
                     )
+                    if (ttsPickPageDialog && hasPdf) {
+                        var pageInput by remember(ttsPickPageDialog) { mutableStateOf("${currentVisiblePdfPage + 1}") }
+                        AlertDialog(
+                            onDismissRequest = { ttsPickPageDialog = false },
+                            title = { Text("Começar leitura em qual página?") },
+                            text = {
+                                OutlinedTextField(
+                                    value = pageInput,
+                                    onValueChange = { pageInput = it.filter(Char::isDigit).take(4) },
+                                    label = { Text("Página (1 a $totalPdfPgs)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            },
+                            confirmButton = {
+                                Button(onClick = {
+                                    val chosen = ((pageInput.toIntOrNull() ?: 1) - 1).coerceIn(0, (totalPdfPgs - 1).coerceAtLeast(0))
+                                    ttsPickPageDialog = false
+                                    launchPdfPageTts(chosen, scrollToPage = true)
+                                }) { Text("Ler daqui") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { ttsPickPageDialog = false }) { Text("Cancelar") }
+                            }
+                        )
+                    }
                 }
                 if (pdfSidebarOpen && !fullScreenMode) {
                     // Tocar fora da barra lateral de miniaturas fecha ela e mostra o conteúdo em tamanho normal

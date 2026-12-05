@@ -351,4 +351,20 @@ class DLNotesCoreUnitTest {
         val result = findBacklinksForNote(target.id, target.title, listOf(target, refById, refByWiki, trashed, unrelated))
         assertEquals(setOf("note-a", "note-b"), result.map { it.id }.toSet())
     }
+
+    @Test
+    fun extractTextFromCursorParagraph_startsReadingFromCursorParagraph() {
+        val text = "Primeiro parágrafo.\n\nSegundo parágrafo importante.\nTerceiro parágrafo."
+        val cursorInSecond = text.indexOf("importante")
+        val (paraIdx, slice) = extractTextFromCursorParagraph(text, cursorInSecond)
+        assertEquals(1, paraIdx)
+        assertTrue(slice.startsWith("Segundo parágrafo importante."))
+        assertTrue(slice.contains("Terceiro parágrafo."))
+    }
+
+    @Test
+    fun splitNoteParagraphs_ignoresBlankLines() {
+        val paras = splitNoteParagraphs("  Linha 1 \n\n\n Linha 2 \n   \nLinha 3")
+        assertEquals(listOf("Linha 1", "Linha 2", "Linha 3"), paras)
+    }
 }

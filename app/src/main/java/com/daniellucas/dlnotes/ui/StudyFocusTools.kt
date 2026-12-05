@@ -461,14 +461,42 @@ private fun StudyMetricCard(
 // 3. LEITURA EM VOZ ALTA (TTS — Text-to-Speech)
 // ============================================================================
 
+/**
+ * Divide o texto da nota em parágrafos não vazios para navegação por trechos no TTS.
+ * Função pura testável em unit tests.
+ */
+fun splitNoteParagraphs(fullText: String): List<String> =
+    fullText.split(Regex("\\n+"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+
+/**
+ * Dado o texto completo e a posição do cursor (em caracteres), retorna:
+ * (índice do parágrafo 0-based onde está o cursor, texto a partir desse parágrafo).
+ * Função pura testável em unit tests.
+ */
+fun extractTextFromCursorParagraph(fullText: String, cursorOffset: Int): Pair<Int, String> {
+    if (fullText.isBlank()) return 0 to ""
+    val safeOffset = cursorOffset.coerceIn(0, fullText.length)
+    val lineStart = fullText.lastIndexOf('\n', (safeOffset - 1).coerceAtLeast(0))
+        .let { if (it < 0 || safeOffset == 0) 0 else it + 1 }
+    val before = fullText.substring(0, lineStart)
+    val paragraphIdx = splitNoteParagraphs(before).size
+    val remainder = fullText.substring(lineStart).trim()
+    return if (remainder.isNotBlank()) paragraphIdx to remainder else 0 to fullText.trim()
+}
+
 class TtsReaderController(
     context: Context,
-    private val onStateChanged: (isSpeaking: Boolean) -> Unit
+    private val onStateChanged: (isSpeaking: Boolean) -> Unit,
+    private val onFinished: () -> Unit = {}
 ) {
     private var tts: TextToSpeech? = null
     private var ready = false
     private var pendingText: String? = null
     private var speechRate: Float = 1.0f
+    private var manuallyStopped = false
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
@@ -479,14 +507,19 @@ class TtsReaderController(
                 }
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
-                        onStateChanged(true)
+                        mainHandler.post { onStateChanged(true) }
                     }
                     override fun onDone(utteranceId: String?) {
-                        if (utteranceId == "dlnotes_tts_last") onStateChanged(false)
+                        if (utteranceId == "dlnotes_tts_last") {
+                            mainHandler.post {
+                                onStateChanged(false)
+                                if (!manuallyStopped) onFinished()
+                            }
+                        }
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        onStateChanged(false)
+                        mainHandler.post { onStateChanged(false) }
                     }
                 })
                 ready = true
@@ -504,6 +537,7 @@ class TtsReaderController(
             onStateChanged(false)
             return
         }
+        manuallyStopped = false
         speechRate = rate.coerceIn(0.75f, 2.0f)
         if (!ready) {
             pendingText = clean
@@ -541,6 +575,7 @@ class TtsReaderController(
     }
 
     fun stop() {
+        manuallyStopped = true
         pendingText = null
         runCatching { tts?.stop() }
         onStateChanged(false)
@@ -558,6 +593,13 @@ fun TtsFloatingBar(
     label: String,
     isSpeaking: Boolean,
     rate: Float,
+    canPrev: Boolean = false,
+    canNext: Boolean = false,
+    visiblePagePrompt: String? = null,
+    onPrev: () -> Unit = {},
+    onNext: () -> Unit = {},
+    onJumpToVisiblePage: () -> Unit = {},
+    onPickStartPage: (() -> Unit)? = null,
     onTogglePlay: () -> Unit,
     onCycleRate: () -> Unit,
     onClose: () -> Unit,
@@ -570,58 +612,103 @@ fun TtsFloatingBar(
         tonalElevation = 6.dp,
         shadowElevation = 6.dp
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(
-                Icons.Default.RecordVoiceOver,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 140.dp)
-            )
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                modifier = Modifier.clickable(onClick = onCycleRate)
-            ) {
-                Text(
-                    text = String.format(Locale.US, "%.2gx", rate),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-            FilledTonalIconButton(
-                onClick = onTogglePlay,
-                modifier = Modifier.size(32.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow,
-                    contentDescription = if (isSpeaking) "Parar leitura" else "Ouvir",
+                    Icons.Default.RecordVoiceOver,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(18.dp)
                 )
-            }
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    Icons.Default.Close,
-                    contentDescription = "Fechar leitura",
-                    modifier = Modifier.size(16.dp)
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .widthIn(max = 128.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .let { m -> if (onPickStartPage != null) m.clickable(onClick = onPickStartPage) else m }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
+                if (canPrev || canNext) {
+                    IconButton(onClick = onPrev, enabled = canPrev, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.SkipPrevious, "Anterior", modifier = Modifier.size(18.dp))
+                    }
+                }
+                FilledTonalIconButton(
+                    onClick = onTogglePlay,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = if (isSpeaking) "Parar leitura" else "Ouvir",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (canPrev || canNext) {
+                    IconButton(onClick = onNext, enabled = canNext, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.SkipNext, "Próxima", modifier = Modifier.size(18.dp))
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    modifier = Modifier.clickable(onClick = onCycleRate)
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.2gx", rate),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Fechar leitura",
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            if (visiblePagePrompt != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clickable(onClick = onJumpToVisiblePage)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            visiblePagePrompt,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
             }
         }
     }
