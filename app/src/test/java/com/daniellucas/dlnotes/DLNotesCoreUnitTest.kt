@@ -200,4 +200,36 @@ class DLNotesCoreUnitTest {
         assertEquals(1, cards.size)
         assertEquals("Raiz", cards[0].prompt)
     }
+
+    @Test
+    fun outlineHeadings_extractsHtmlAndMarkdownHeadings() {
+        val html = "<h1>Capítulo 1</h1><p>Texto</p><h2>Seção 1.1</h2><h3>Detalhe</h3>"
+        val headings = extractOutlineHeadingsFromHtml(html)
+        assertEquals(3, headings.size)
+        assertEquals(1, headings[0].level)
+        assertEquals("Capítulo 1", headings[0].text)
+        assertEquals(2, headings[1].level)
+        assertEquals(3, headings[2].level)
+
+        val mdHeadings = extractOutlineHeadingsFromHtml("", "# Título\n## Subtítulo")
+        assertEquals(2, mdHeadings.size)
+        assertEquals("Título", mdHeadings[0].text)
+    }
+
+    @Test
+    fun mindMapIndentedList_parsesNestedHierarchyProperly() {
+        val input = """
+            - Direito Administrativo
+              - Atos Administrativos
+                - Atributos
+              - Poderes
+            - Direito Constitucional
+        """.trimIndent()
+        val roots = com.daniellucas.dlnotes.mindmap.MindMapImportExport.parseIndentedTextToNodes(input)
+        assertEquals(2, roots.size)
+        assertEquals("Direito Administrativo", roots[0].text)
+        assertEquals(2, roots[0].children.size)
+        assertEquals("Atributos", roots[0].children[0].children[0].text)
+        assertEquals("Direito Constitucional", roots[1].text)
+    }
 }

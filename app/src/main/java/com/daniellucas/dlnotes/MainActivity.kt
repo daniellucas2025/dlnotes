@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
         val shared = if (pdfUri != null) null
             else intent?.takeIf { it.action == Intent.ACTION_SEND }?.getStringExtra(Intent.EXTRA_TEXT)
         val widgetAction = intent?.getStringExtra("widget_action")
+        val reminderNoteId = intent?.getStringExtra("open_note_id")?.takeIf { it.isNotBlank() }
 
         setContent {
             val vm: NotesViewModel = viewModel()
@@ -170,10 +171,37 @@ class MainActivity : ComponentActivity() {
                     OnboardingTourDialog(
                         onFinish = {
                             setSeenOnboardingPref(ctx, true)
+                            markWhatsNewSeen(ctx)
                             showOnboarding = false
                             vm.updateSettings { it.copy(hasSeenOnboarding = true) }
                         }
                     )
+                }
+                var showWhatsNew by remember { mutableStateOf(shouldShowWhatsNew(ctx)) }
+                if (!showOnboarding && showWhatsNew) {
+                    WhatsNewDialog(
+                        onDismiss = {
+                            markWhatsNewSeen(ctx)
+                            showWhatsNew = false
+                        }
+                    )
+                }
+                androidx.compose.runtime.LaunchedEffect(reminderNoteId) {
+                    if (reminderNoteId != null) {
+                        val target = vm.load(reminderNoteId)
+                        if (target != null) {
+                            if (target.docType == "MINDMAP") nav.navigate("mindmap/${target.id}")
+                            else nav.navigate("editor/${target.id}")
+                        }
+                    }
+                }
+                androidx.compose.runtime.LaunchedEffect(settings.syncEnabled, settings.googleEmail, settings.syncIntervalMinutes) {
+                    if (settings.syncEnabled && !settings.googleEmail.isNullOrBlank() && settings.syncIntervalMinutes == 0) {
+                        while (true) {
+                            kotlinx.coroutines.delay(25_000L)
+                            vm.syncNow()
+                        }
+                    }
                 }
                 androidx.compose.runtime.LaunchedEffect(pdfUri) {
                     if (pdfUri != null) {

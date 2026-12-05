@@ -146,6 +146,8 @@ fun MindMapEditorScreen(
     var crossRelationStartId by remember { mutableStateOf<String?>(null) }
     var editingFloatingBox by remember { mutableStateOf<FloatingTextBox?>(null) }
     var importNotePickerOpen by remember { mutableStateOf(false) }
+    var pasteListToMapOpen by remember { mutableStateOf(false) }
+    var pasteListDraft by remember { mutableStateOf("") }
     var tasksPanelOpen by remember { mutableStateOf(false) }
     var editingCrossConnection by remember { mutableStateOf<CrossConnection?>(null) }
     var previewImagePath by remember { mutableStateOf<String?>(null) }
@@ -470,6 +472,33 @@ fun MindMapEditorScreen(
                         selectedIds = setOf(nextRoot.id)
                     }; true
                 }
+                ev.key == Key.DirectionRight -> {
+                    val sel = MindMapTreeOps.findNode(cur.root, primarySelectedId)
+                    val firstChild = sel?.children?.firstOrNull()
+                    if (firstChild != null) {
+                        if (sel.collapsed) {
+                            commitDoc(cur.copy(root = MindMapTreeOps.updateNode(cur.root, sel.id) { it.copy(collapsed = false) }))
+                        }
+                        selectedIds = setOf(firstChild.id)
+                    }
+                    true
+                }
+                ev.key == Key.DirectionLeft -> {
+                    val parent = MindMapTreeOps.findParent(cur.root, primarySelectedId)
+                    if (parent != null) selectedIds = setOf(parent.id)
+                    true
+                }
+                ev.key == Key.DirectionUp || ev.key == Key.DirectionDown -> {
+                    val parent = MindMapTreeOps.findParent(cur.root, primarySelectedId)
+                    if (parent != null && parent.children.size > 1) {
+                        val idx = parent.children.indexOfFirst { it.id == primarySelectedId }
+                        if (idx >= 0) {
+                            val nextIdx = if (ev.key == Key.DirectionUp) (idx - 1).coerceAtLeast(0) else (idx + 1).coerceAtMost(parent.children.lastIndex)
+                            selectedIds = setOf(parent.children[nextIdx].id)
+                        }
+                    }
+                    true
+                }
                 else -> false
             }
         },
@@ -585,6 +614,31 @@ fun MindMapEditorScreen(
                                     text = { Text("Importar nota como subtópicos") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.NoteAdd, null) },
                                     onClick = { moreMenu = false; importNotePickerOpen = true },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Colar lista → Mapa Mental") },
+                                    leadingIcon = { Icon(Icons.Default.AutoFixHigh, null) },
+                                    onClick = { moreMenu = false; pasteListToMapOpen = true },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Alternar status de estudo (✅ / ⚠️ / ⏳)") },
+                                    leadingIcon = { Icon(Icons.Default.CheckCircleOutline, null) },
+                                    onClick = {
+                                        moreMenu = false
+                                        val cur = latestDoc
+                                        val statusSet = listOf("✅", "⚠️", "⏳")
+                                        commitDoc(cur.copy(root = MindMapTreeOps.updateNode(cur.root, primarySelectedId) { nd ->
+                                            val curIdx = statusSet.indexOfFirst { it in nd.emojis }
+                                            val cleaned = nd.emojis.filterNot { it in statusSet }
+                                            val next = when (curIdx) {
+                                                -1 -> listOf("✅") + cleaned
+                                                0 -> listOf("⚠️") + cleaned
+                                                1 -> listOf("⏳") + cleaned
+                                                else -> cleaned
+                                            }
+                                            nd.copy(emojis = next)
+                                        }))
+                                    },
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Colar texto copiado como subtópicos") },
@@ -899,6 +953,43 @@ fun MindMapEditorScreen(
             }
 
             val topSafeOffset = if (toolbarDock == MindMapDockEdge.TOP) 68.dp else 10.dp
+
+            // Barra compacta de Progresso de Estudo / Edital (aparece quando há tópicos com tarefa ou status ✅/⚠️/⏳)
+            val studyStats = remember(displayDoc.root) {
+                val all = MindMapTreeOps.collectAllNodes(displayDoc.root).drop(1)
+                val tracked = all.filter { n ->
+                    n.task != null || n.emojis.any { it == "✅" || it == "⚠️" || it == "⏳" }
+                }
+                val done = tracked.count { n -> n.task?.completed == true || "✅" in n.emojis }
+                done to tracked.size
+            }
+            if (studyStats.second > 0 && focusedBranchId == null && !searchPanelOpen && !presentationMode) {
+                val pct = ((studyStats.first * 100f) / studyStats.second.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                    tonalElevation = 4.dp,
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = topSafeOffset, start = 12.dp),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Progresso: $pct% (${studyStats.first}/${studyStats.second})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        LinearProgressIndicator(
+                            progress = { (studyStats.first.toFloat() / studyStats.second.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                            modifier = Modifier.width(64.dp).height(5.dp),
+                            strokeCap = androidx.compose.ui.graphics.StrokeCap.Round
+                        )
+                    }
+                }
+            }
 
             if (focusedBranchId != null) {
                 Surface(
@@ -1989,6 +2080,49 @@ fun MindMapEditorScreen(
                 }
             },
             confirmButton = { TextButton({ previewImagePath = null }) { Text("Fechar") } }
+        )
+    }
+
+    if (pasteListToMapOpen) {
+        AlertDialog(
+            onDismissRequest = { pasteListToMapOpen = false },
+            title = { Text("Colar lista → Mapa Mental", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Cole tópicos com marcadores ou indentação (espaços/tabs) para gerar subtópicos automaticamente:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pasteListDraft,
+                        onValueChange = { pasteListDraft = it },
+                        placeholder = { Text("- Direito Administrativo\n  - Atos\n  - Poderes\n- Constitucional") },
+                        minLines = 5,
+                        maxLines = 10,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = pasteListDraft.isNotBlank(),
+                    onClick = {
+                        val nodes = MindMapImportExport.parseIndentedTextToNodes(pasteListDraft)
+                        if (nodes.isNotEmpty()) {
+                            var nextRoot = latestDoc.root
+                            nodes.forEach { n ->
+                                nextRoot = MindMapTreeOps.addChild(nextRoot, primarySelectedId, n, latestDoc.theme.paletteColors)
+                            }
+                            commitDoc(latestDoc.copy(root = nextRoot))
+                            Toast.makeText(ctx, "${nodes.size} ramo(s) adicionado(s) ao mapa!", Toast.LENGTH_SHORT).show()
+                        }
+                        pasteListDraft = ""
+                        pasteListToMapOpen = false
+                    }
+                ) { Text("Gerar tópicos") }
+            },
+            dismissButton = { TextButton(onClick = { pasteListToMapOpen = false }) { Text("Cancelar") } }
         )
     }
 

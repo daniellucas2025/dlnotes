@@ -103,6 +103,9 @@ object DriveSync {
                     val n = rn.getJSONObject(i).toNote()
                     val cur = localNotes[n.id]
                     if (cur == null || n.updatedAt > cur.updatedAt) {
+                        if (cur != null && cur.deletedAt == null && (cur.content != n.content || cur.strokes != n.strokes || cur.attachments != n.attachments)) {
+                            com.daniellucas.dlnotes.data.NoteVersionHistoryStore.recordIfChanged(ctx, cur, force = true)
+                        }
                         db.notes().upsert(n); localNotes[n.id] = n
                     }
                 }

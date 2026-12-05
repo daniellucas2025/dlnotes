@@ -735,6 +735,61 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         maybeSync()
         return true
     }
+
+    suspend fun mergeNotes(noteIds: List<String>): String? {
+        if (noteIds.size < 2) return null
+        val sourceNotes = noteIds.mapNotNull { db.notes().get(it) }.filter { it.docType != "MINDMAP" }
+        if (sourceNotes.size < 2) return null
+        val s = settings.value
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+
+        val mergedTitle = sourceNotes.take(2).joinToString(" + ") { it.title.ifBlank { "Nota" } } +
+            if (sourceNotes.size > 2) " (+${sourceNotes.size - 2})" else ""
+
+        val mergedHtml = buildString {
+            sourceNotes.forEachIndexed { idx, n ->
+                if (idx > 0) append("<br><hr><br>")
+                val header = n.title.ifBlank { "Parte ${idx + 1}" }
+                append("<h2>${android.text.TextUtils.htmlEncode(header)}</h2>")
+                val body = n.content.ifBlank { n.plain.replace("\n", "<br>") }
+                if (body.isNotBlank()) append(body)
+            }
+        }
+        val mergedPlain = htmlToPlain(mergedHtml)
+
+        val mergedAttachments = mutableListOf<NoteAttachment>()
+        val mergedStrokes = mutableListOf<InkStroke>()
+        var yOffset = 0f
+        for (n in sourceNotes) {
+            val atts = deserializeAttachments(n.attachments).filterNot { it is NoteAttachment.PageOrderItem }
+            mergedAttachments.addAll(atts)
+            val sts = deserializeStrokes(n.strokes)
+            if (sts.isNotEmpty()) {
+                val maxY = sts.maxOfOrNull { st -> st.points.maxOfOrNull { it.y } ?: 0f } ?: 0f
+                mergedStrokes.addAll(sts.map { st ->
+                    st.copy(points = st.points.map { pt -> pt.copy(y = pt.y + yOffset) })
+                })
+                yOffset += (maxY + 120f).coerceAtLeast(1528f)
+            }
+        }
+
+        val firstPaper = sourceNotes.first().paper
+        val combined = Note(
+            title = mergedTitle,
+            content = mergedHtml,
+            plain = mergedPlain,
+            paper = firstPaper,
+            strokes = serializeStrokes(mergedStrokes),
+            attachments = serializeAttachments(mergedAttachments),
+            folderId = activeFolder ?: sourceNotes.first().folderId ?: s.defaultFolderId,
+            color = sourceNotes.first().color,
+            workspace = s.currentWorkspace,
+            updatedAt = System.currentTimeMillis(),
+        )
+        db.notes().upsert(combined)
+        maybeSync()
+        return combined.id
+    }
 }
 
 internal fun parseWorkspaceList(raw: String): List<String> =

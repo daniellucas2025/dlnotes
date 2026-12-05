@@ -622,4 +622,36 @@ object MindMapImportExport {
         }
         return out
     }
+
+    /**
+     * Converte um texto com marcadores/indentação (-, *, •, 1.) em uma árvore de subtópicos do Mapa Mental.
+     */
+    fun parseIndentedTextToNodes(raw: String): List<MindMapNode> {
+        val parsedLines = raw.lines().mapNotNull { line ->
+            val expanded = line.replace("\t", "  ")
+            val trimmed = expanded.trim()
+            if (trimmed.isBlank()) return@mapNotNull null
+            val indent = expanded.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+            val cleanText = trimmed
+                .replace(Regex("^([-*•+]\\s+|\\d+[.)]\\s+)"), "")
+                .trim()
+            if (cleanText.isBlank()) null else (indent to cleanText)
+        }
+        if (parsedLines.isEmpty()) return emptyList()
+
+        data class MutableNode(val text: String, val indent: Int, val children: MutableList<MutableNode> = mutableListOf())
+        val roots = mutableListOf<MutableNode>()
+        val stack = ArrayDeque<MutableNode>()
+        for ((indent, text) in parsedLines) {
+            val node = MutableNode(text, indent)
+            while (stack.isNotEmpty() && stack.last().indent >= indent) {
+                stack.removeLast()
+            }
+            if (stack.isEmpty()) roots += node else stack.last().children += node
+            stack.addLast(node)
+        }
+        fun toImmutable(m: MutableNode): MindMapNode =
+            MindMapNode(text = m.text, children = m.children.map(::toImmutable))
+        return roots.map(::toImmutable)
+    }
 }

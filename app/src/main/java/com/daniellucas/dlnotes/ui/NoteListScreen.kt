@@ -940,6 +940,26 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                             }
                                         )
                                     }
+                                    if (selectedNoteIds.size >= 2) {
+                                        DropdownMenuItem(
+                                            text = { Text("Mesclar notas / Unir PDFs") },
+                                            leadingIcon = { Icon(Icons.Default.MergeType, null) },
+                                            onClick = {
+                                                selectionMoreMenu = false
+                                                val ids = selectedNoteIds.toList()
+                                                selectionMode = false; selectedNoteIds = emptySet()
+                                                scope.launch {
+                                                    val mergedId = vm.mergeNotes(ids)
+                                                    if (mergedId != null) {
+                                                        snackbarHostState.showSnackbar("Notas mescladas em um novo caderno!")
+                                                        onOpen(mergedId)
+                                                    } else {
+                                                        snackbarHostState.showSnackbar("Selecione pelo menos 2 notas/PDFs para mesclar.")
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("Duplicar nota(s)") },
                                         leadingIcon = { Icon(Icons.Default.ContentCopy, null) },

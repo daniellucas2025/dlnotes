@@ -262,3 +262,133 @@ suspend fun extractPdfOutline(
     }
     out
 }
+
+data class NoteHeadingItem(val level: Int, val text: String)
+
+fun extractOutlineHeadingsFromHtml(html: String, plain: String = ""): List<NoteHeadingItem> {
+    val result = mutableListOf<NoteHeadingItem>()
+    val hRegex = Regex("<h([1-3])[^>]*>(.*?)</h\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    hRegex.findAll(html).forEach { m ->
+        val lvl = m.groupValues[1].toIntOrNull() ?: 1
+        val clean = m.groupValues[2].replace(Regex("<[^>]+>"), " ").replace("&nbsp;", " ").replace(Regex("\\s+"), " ").trim()
+        if (clean.isNotBlank()) result += NoteHeadingItem(lvl, clean)
+    }
+    if (result.isEmpty() && plain.isNotBlank()) {
+        plain.lines().forEach { line ->
+            val t = line.trim()
+            when {
+                t.startsWith("### ") -> result += NoteHeadingItem(3, t.removePrefix("### ").trim())
+                t.startsWith("## ") -> result += NoteHeadingItem(2, t.removePrefix("## ").trim())
+                t.startsWith("# ") -> result += NoteHeadingItem(1, t.removePrefix("# ").trim())
+            }
+        }
+    }
+    return result
+}
+
+/**
+ * Extrai o texto do PDF posicionado sob os traços de marca-texto (PenType.HIGHLIGHTER),
+ * agrupado por página para gerar um resumo pronto de revisão em 1 toque.
+ */
+suspend fun extractHighlightedPdfText(
+    ctx: Context,
+    pdfItems: List<NoteAttachment.PdfItem>,
+    strokes: List<InkStroke>,
+    avgPageHeightPx: Float = 1528f,
+    pageWidthPx: Float = 1080f,
+): String = withContext(Dispatchers.IO) {
+    val hlStrokes = strokes.filter { it.pen == PenType.HIGHLIGHTER && it.points.isNotEmpty() }
+    if (hlStrokes.isEmpty() || pdfItems.isEmpty()) return@withContext ""
+    ensurePdfBoxInit(ctx)
+
+    val byPage = hlStrokes.groupBy { s ->
+        ((s.points.first().y / avgPageHeightPx).toInt()).coerceAtLeast(0)
+    }.toSortedMap()
+
+    val sb = StringBuilder()
+    var globalPage = 0
+    for (pdf in pdfItems) {
+        val file = File(pdf.path)
+        if (!file.exists()) continue
+        runCatching {
+            PDDocument.load(file).use { doc ->
+                val specs = if (pdf.pages.isNotEmpty()) pdf.pages
+                else (0 until doc.numberOfPages).map { PdfPageSpec(it, 0) }
+                for (spec in specs) {
+                    val pageHighlights = byPage[globalPage]
+                    if (!pageHighlights.isNullOrEmpty() && spec.srcPage in 0 until doc.numberOfPages) {
+                        val pdPage = doc.getPage(spec.srcPage)
+                        val crop = pdPage.cropBox ?: pdPage.mediaBox
+                        val pW = crop.width.coerceAtLeast(1f)
+                        val pH = crop.height.coerceAtLeast(1f)
+                        val chars = mutableListOf<Pair<Char, RectF?>>()
+                        val stripper = object : PDFTextStripper() {
+                            init { sortByPosition = true }
+                            override fun writeWordSeparator() { chars += ' ' to null }
+                            override fun writeLineSeparator() { chars += '\n' to null }
+                            override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+                                if (!textPositions.isNullOrEmpty()) {
+                                    for (tp in textPositions) {
+                                        val uni = tp.unicode ?: continue
+                                        val r = RectF(
+                                            (tp.xDirAdj / pW).coerceIn(0f, 1f),
+                                            ((tp.yDirAdj - tp.heightDir) / pH).coerceIn(0f, 1f),
+                                            ((tp.xDirAdj + tp.widthDirAdj) / pW).coerceIn(0f, 1f),
+                                            ((tp.yDirAdj + tp.heightDir * 0.25f) / pH).coerceIn(0f, 1f),
+                                        )
+                                        for (ch in uni) chars += ch to r
+                                    }
+                                }
+                            }
+                        }
+                        stripper.startPage = spec.srcPage + 1
+                        stripper.endPage = spec.srcPage + 1
+                        stripper.getText(doc)
+
+                        val snippets = mutableListOf<String>()
+                        for (st in pageHighlights) {
+                            var mnX = Float.MAX_VALUE; var mxX = -Float.MAX_VALUE
+                            var mnY = Float.MAX_VALUE; var mxY = -Float.MAX_VALUE
+                            for (pt in st.points) {
+                                val lx = (pt.x / pageWidthPx).coerceIn(0f, 1f)
+                                val ly = ((pt.y - globalPage * avgPageHeightPx) / avgPageHeightPx).coerceIn(0f, 1f)
+                                if (lx < mnX) mnX = lx; if (lx > mxX) mxX = lx
+                                if (ly < mnY) mnY = ly; if (ly > mxY) mxY = ly
+                            }
+                            val padY = (st.width / avgPageHeightPx).coerceAtLeast(0.015f)
+                            val box = RectF((mnX - 0.01f).coerceAtLeast(0f), (mnY - padY).coerceAtLeast(0f), (mxX + 0.01f).coerceAtMost(1f), (mxY + padY).coerceAtMost(1f))
+                            val hitText = buildString {
+                                var prevHit = false
+                                for ((ch, r) in chars) {
+                                    if (r != null) {
+                                        val rr = rotateNormalizedRect(r, spec.rotation)
+                                        val inside = RectF.intersects(box, rr)
+                                        if (inside) {
+                                            append(ch)
+                                            prevHit = true
+                                        } else if (prevHit) {
+                                            append(' ')
+                                            prevHit = false
+                                        }
+                                    } else if (prevHit) {
+                                        append(' ')
+                                    }
+                                }
+                            }.replace(Regex("\\s+"), " ").trim()
+                            if (hitText.length >= 2 && hitText !in snippets) {
+                                snippets += hitText
+                            }
+                        }
+                        if (snippets.isNotEmpty()) {
+                            sb.appendLine("## Página ${globalPage + 1}")
+                            snippets.forEach { sb.appendLine("• $it") }
+                            sb.appendLine()
+                        }
+                    }
+                    globalPage++
+                }
+            }
+        }
+    }
+    sb.toString().trim()
+}

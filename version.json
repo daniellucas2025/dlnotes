@@ -1,7 +1,7 @@
 {
-  "versionCode": 90,
-  "versionName": "1.0.6",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.6-Teste.apk",
+  "versionCode": 91,
+  "versionName": "1.0.7",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.7-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.6 — Pacote Completo de Otimização & Desempenho\n• Escrita S Pen mais fluida: cache incremental O(1) de traços no InkCanvas e carregamento assíncrono de traços/anexos fora da Main Thread\n• PDFs gigantes mais leves e rápidos: orçamento dinâmico de RAM no cache de páginas (evita travamentos/OOM) + cache de texto para buscas instantâneas repetidas\n• Banco de dados Room v11 com índices SQLite em Perfis e Pastas + abertura inicial mais rápida\n• Mapas Mentais otimizados, limpeza geral de warnings de compilação e 15 testes unitários automatizados"
+  "changelog": "DL Notes v1.0.7 — Super Pacote de Estudo, Mapa Mental & Sync Seguro\n• Corrigido bug ao criar nova nota que exibia 2 páginas vazias contabilizando 1 (agora inicia com exatamente 1 página)\n• Extrair texto dos grifos do PDF em 1 toque (copiar ou criar nota de resumo) + Sumário automático (H1–H3) em notas de texto\n• Mesclar Notas / Unir PDFs na seleção múltipla + Lembrete de Revisão Espaçada (1, 3, 7, 15 e 30 dias)\n• Mapa Mental: Progresso de Estudo/Edital (% dominado), Colar lista → Mapa Mental em 1 toque e navegação por setas no teclado\n• Google Drive com proteção contra conflito (salva backup no Histórico antes de sobrescrever) + sincronização contínua em primeiro plano\n• Modal 'Novidades da Versão' e 17 testes unitários automatizados"
 }

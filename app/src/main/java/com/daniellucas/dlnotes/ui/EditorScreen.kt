@@ -180,6 +180,10 @@ fun EditorScreen(
     var saveAsTemplateDialog by remember { mutableStateOf(false) }
     var versionHistoryDialog by remember { mutableStateOf(false) }
     var pdfRegionCropDialog by remember { mutableStateOf(false) }
+    var reviewReminderDialog by remember { mutableStateOf(false) }
+    var extractedHighlightsText by remember { mutableStateOf<String?>(null) }
+    var extractingHighlights by remember { mutableStateOf(false) }
+    var textOutlineDialog by remember { mutableStateOf(false) }
     var handwritingSearchOpen by remember { mutableStateOf(false) }
     var handwritingText by remember { mutableStateOf<String?>(null) }
     var handwritingScanning by remember { mutableStateOf(false) }
@@ -1378,6 +1382,10 @@ fun EditorScreen(
                                         onClick = { moreMenu = false; moreSubmenu = null; saveAsTemplateDialog = true })
                                     DropdownMenuItem({ Text("Histórico de versões") }, leadingIcon = { Icon(Icons.Default.History, null) },
                                         onClick = { moreMenu = false; moreSubmenu = null; versionHistoryDialog = true })
+                                    if (!hasPdf) {
+                                        DropdownMenuItem({ Text("Sumário automático (H1–H3)") }, leadingIcon = { Icon(Icons.Default.Toc, null) },
+                                            onClick = { moreMenu = false; moreSubmenu = null; textOutlineDialog = true })
+                                    }
                                     DropdownMenuItem({ Text("Capa da nota") }, leadingIcon = { Icon(Icons.Default.PhotoLibrary, null) },
                                         onClick = { moreMenu = false; moreSubmenu = null; coverDialog = true })
                                     if (hasPdf) {
@@ -1443,7 +1451,29 @@ fun EditorScreen(
                                             leadingIcon = { Icon(Icons.Default.Crop, null) },
                                             onClick = { moreMenu = false; moreSubmenu = null; pdfRegionCropDialog = true }
                                         )
+                                        DropdownMenuItem(
+                                            text = { Text("Extrair texto dos grifos") },
+                                            leadingIcon = { Icon(Icons.Default.Highlight, null) },
+                                            onClick = {
+                                                moreMenu = false; moreSubmenu = null
+                                                extractingHighlights = true
+                                                scope.launch {
+                                                    val res = extractHighlightedPdfText(
+                                                        ctx = ctx,
+                                                        pdfItems = attachments.filterIsInstance<NoteAttachment.PdfItem>(),
+                                                        strokes = strokes.toList(),
+                                                    )
+                                                    extractingHighlights = false
+                                                    extractedHighlightsText = res
+                                                }
+                                            }
+                                        )
                                     }
+                                    DropdownMenuItem(
+                                        text = { Text("Lembrar de revisar (1 / 7 / 15 / 30d)") },
+                                        leadingIcon = { Icon(Icons.Default.NotificationsActive, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; reviewReminderDialog = true }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("Buscar na escrita à mão (OCR)") },
                                         leadingIcon = { Icon(Icons.Default.TextFields, null) },
@@ -3029,7 +3059,7 @@ fun EditorScreen(
                                             Box(
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .heightIn(min = if (hasMedia || settings.pageStyle == PageStyle.PAGES) 140.dp else 540.dp)
+                                                    .heightIn(min = 140.dp)
                                                     .pointerInput(lineStepPx) {
                                                         detectTapGestures { pos ->
                                                             jumpCursorToClickedLine(pos.y)
@@ -3039,13 +3069,13 @@ fun EditorScreen(
                                                 RichTextEditor(
                                                     state = rich, textStyle = baseStyle, colors = richColors,
                                                     modifier = Modifier.fillMaxWidth().focusRequester(bodyFocus)
-                                                        .heightIn(min = if (hasMedia || settings.pageStyle == PageStyle.PAGES) 140.dp else 540.dp)
+                                                        .heightIn(min = 140.dp)
                                                 )
                                             }
                                         } else {
                                             if (!hasMedia || hasBodyText) {
                                                 RichText(state = rich, style = baseStyle, modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth()
-                                                    .heightIn(min = if (attachments.isEmpty() && settings.pageStyle != PageStyle.PAGES) 520.dp else 32.dp)
+                                                    .heightIn(min = 32.dp)
                                                     .let { m ->
                                                         if (mode == EditorMode.READ) m.clickable {
                                                             lastEditMode = EditorMode.TEXT
@@ -4233,6 +4263,141 @@ fun EditorScreen(
                     } else {
                         pdfRegionCropDialog = false
                     }
+                }
+                if (reviewReminderDialog) {
+                    val intervals = listOf(1 to "Amanhã (1 dia)", 3 to "Em 3 dias", 7 to "Em 7 dias", 15 to "Em 15 dias", 30 to "Em 30 dias")
+                    AlertDialog(
+                        onDismissRequest = { reviewReminderDialog = false },
+                        icon = { Icon(Icons.Default.NotificationsActive, null, tint = MaterialTheme.colorScheme.primary) },
+                        title = { Text("Revisão Espaçada", fontWeight = FontWeight.SemiBold) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "Escolha quando deseja receber uma notificação local para revisar esta nota:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                intervals.forEach { (days, label) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        tonalElevation = 2.dp,
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                                            com.daniellucas.dlnotes.sync.ReviewReminderScheduler.schedule(
+                                                ctx = ctx,
+                                                noteId = n.id,
+                                                noteTitle = n.title.ifBlank { "Nota sem título" },
+                                                days = days
+                                            )
+                                            reviewReminderDialog = false
+                                            android.widget.Toast.makeText(ctx, "Lembrete agendado para $label!", android.widget.Toast.LENGTH_LONG).show()
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                            Icon(Icons.Default.Schedule, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { reviewReminderDialog = false }) { Text("Cancelar") } }
+                    )
+                }
+                if (extractingHighlights || extractedHighlightsText != null) {
+                    AlertDialog(
+                        onDismissRequest = { if (!extractingHighlights) extractedHighlightsText = null },
+                        title = { Text("Texto dos Grifos do PDF", fontWeight = FontWeight.SemiBold) },
+                        text = {
+                            if (extractingHighlights) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                                    Text("Lendo trechos grifados no PDF...", style = MaterialTheme.typography.bodyMedium)
+                                }
+                            } else {
+                                val txt = extractedHighlightsText.orEmpty()
+                                if (txt.isBlank()) {
+                                    Text(
+                                        "Nenhum texto encontrado sob os marca-textos. Verifique se o PDF possui texto selecionável (não apenas imagem escaneada) e grifos com a ferramenta Marca-texto.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                                        Text(txt, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            val txt = extractedHighlightsText.orEmpty()
+                            if (!extractingHighlights && txt.isNotBlank()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(onClick = {
+                                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Grifos PDF", txt))
+                                        android.widget.Toast.makeText(ctx, "Resumo copiado!", android.widget.Toast.LENGTH_SHORT).show()
+                                    }) { Text("Copiar") }
+                                    Button(onClick = {
+                                        extractedHighlightsText = null
+                                        scope.launch {
+                                            val newId = vm.createNoteFromMarkdown("Resumo de Grifos - ${n.title.ifBlank { "PDF" }}", txt)
+                                            android.widget.Toast.makeText(ctx, "Nota de resumo criada!", android.widget.Toast.LENGTH_SHORT).show()
+                                            onOpenNote(newId)
+                                        }
+                                    }) { Text("Criar nota") }
+                                }
+                            } else if (!extractingHighlights) {
+                                TextButton(onClick = { extractedHighlightsText = null }) { Text("Fechar") }
+                            }
+                        },
+                        dismissButton = {
+                            if (!extractingHighlights && !extractedHighlightsText.isNullOrBlank()) {
+                                TextButton(onClick = { extractedHighlightsText = null }) { Text("Fechar") }
+                            }
+                        }
+                    )
+                }
+                if (textOutlineDialog) {
+                    val headings = remember(textOutlineDialog) {
+                        val h = rich.toHtml()
+                        extractOutlineHeadingsFromHtml(h, htmlToPlain(h))
+                    }
+                    AlertDialog(
+                        onDismissRequest = { textOutlineDialog = false },
+                        title = { Text("Sumário da Nota", fontWeight = FontWeight.SemiBold) },
+                        text = {
+                            if (headings.isEmpty()) {
+                                Text(
+                                    "Nenhum título encontrado. Use formatação de Título (H1/H2/H3) ou comece linhas com '# ', '## ' ou '### ' para gerar o sumário automático.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    headings.forEach { item ->
+                                        Text(
+                                            text = item.text,
+                                            style = when (item.level) {
+                                                1 -> MaterialTheme.typography.titleSmall
+                                                2 -> MaterialTheme.typography.bodyMedium
+                                                else -> MaterialTheme.typography.bodySmall
+                                            },
+                                            fontWeight = if (item.level == 1) FontWeight.Bold else FontWeight.Medium,
+                                            modifier = Modifier.padding(start = ((item.level - 1) * 14).dp, top = 2.dp, bottom = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { textOutlineDialog = false }) { Text("Fechar") } }
+                    )
                 }
                 if (createLockPassDialog) {
                     CreateNotePasswordDialog(
