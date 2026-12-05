@@ -605,8 +605,8 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                             set { it.copy(themeMode = themeCodes[i]) }
                         }
                         val paletteCodes = listOf("BLUE", "PURPLE", "GREEN", "GRAPHITE")
-                        val paletteLabels = listOf("Azul Samsung", "Roxo Estudo", "Verde Esmeralda", "Grafite Minimalista")
-                        val curPaletteLabel = paletteLabels.getOrElse(paletteCodes.indexOf(s.themePalette)) { "Azul Samsung" }
+                        val paletteLabels = listOf("Azul Clássico", "Roxo Estudo", "Verde Esmeralda", "Grafite Minimalista")
+                        val curPaletteLabel = paletteLabels.getOrElse(paletteCodes.indexOf(s.themePalette)) { "Azul Clássico" }
                         Choice("Paleta de cores do app", curPaletteLabel, paletteLabels) { i ->
                             set { it.copy(themePalette = paletteCodes[i]) }
                         }

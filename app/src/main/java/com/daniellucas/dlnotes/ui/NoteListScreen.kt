@@ -991,7 +991,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
             },
             floatingActionButton = {
                 if (!selectionMode) {
-                    // Toque curto: nova nota; segurar o lápis: importar PDF (igual ao Samsung Notes)
+                    // Toque curto: nova nota; segurar o lápis: importar PDF
                     Surface(
                         shape = FloatingActionButtonDefaults.shape,
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -1019,7 +1019,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
             }
         ) { pad ->
             Column(Modifier.padding(pad).fillMaxSize()) {
-                // Breadcrumb em pílula estilo Samsung Notes (🏠 > Pasta Pai > Pasta Atual)
+                // Breadcrumb em pílula (🏠 > Pasta Pai > Pasta Atual)
                 if (folder != null && folder != "__PASTAS_ROOT__" && !favOnly) {
                     val pathList = remember(folders, folder) {
                         buildList {
@@ -1153,7 +1153,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                 @Composable
                 fun FoldersGridBlock() {
                     if (childFolders.isNotEmpty()) {
-                        SamsungFoldersGridSection(
+                        FoldersGridSection(
                             folders = childFolders,
                             counts = counts,
                             onOpenFolder = { sf -> vm.folderFilter.value = sf.id },
@@ -1893,7 +1893,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             Text("Importando PDFs…", style = MaterialTheme.typography.bodyMedium)
                         }
                     } else {
-                        // Opções exatamente na ordem solicitada (estilo Samsung Notes):
+                        // Opções na ordem principal de criação:
                         // 1. "Cancelar"
                         // 2. "Unir Notas"
                         // 3. "Criar Notas separadas"
@@ -1959,7 +1959,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SamsungFoldersGridSection(
+private fun FoldersGridSection(
     folders: List<Folder>,
     counts: Map<String, Int>,
     onOpenFolder: (Folder) -> Unit,
@@ -1982,7 +1982,7 @@ private fun SamsungFoldersGridSection(
                 for (i in 0 until 4) {
                     val sf = rowFolders.getOrNull(i)
                     if (sf != null) {
-                        SamsungFolderCard(
+                        StyledFolderCard(
                             folder = sf,
                             count = counts[sf.id] ?: 0,
                             onClick = { onOpenFolder(sf) },
@@ -2004,7 +2004,7 @@ private fun SamsungFoldersGridSection(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SamsungFolderCard(
+private fun StyledFolderCard(
     folder: Folder,
     count: Int,
     onClick: () -> Unit,
@@ -2076,7 +2076,7 @@ private fun SamsungFolderCard(
                     size = androidx.compose.ui.geometry.Size(w * 0.55f, h * 0.28f),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx())
                 )
-                // Bolso frontal com recorte diagonal estilo Samsung Notes (Imagem 2)
+                // Bolso frontal com recorte diagonal na capa da pasta
                 val pocketPath = androidx.compose.ui.graphics.Path().apply {
                     moveTo(0f, h * 0.22f)
                     lineTo(w * 0.40f, h * 0.22f)

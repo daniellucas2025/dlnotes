@@ -20,6 +20,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalConfiguration
@@ -119,6 +120,10 @@ fun EditorScreen(
     vm: NotesViewModel,
     noteId: String?,
     initialText: String?,
+    openTabIds: List<String> = emptyList(),
+    onSelectTab: (String) -> Unit = {},
+    onCloseTab: (String) -> Unit = {},
+    onOpenInNewTab: (String) -> Unit = {},
     onOpenNote: (String) -> Unit = {},
     onOpenMindMap: (String) -> Unit = onOpenNote,
     onBack: () -> Unit,
@@ -186,9 +191,33 @@ fun EditorScreen(
     var textOutlineDialog by remember { mutableStateOf(false) }
     var pageBgColorDialog by remember { mutableStateOf(false) }
     var insertPdfVirtualPageDialog by remember { mutableStateOf(false) }
+    var insertPdfAnchorPage by remember { mutableStateOf<Int?>(null) }
     var pendingInkInvertToWhite by remember { mutableStateOf<Boolean?>(null) }
     var insertSpaceMode by remember { mutableStateOf(false) }
     var insertSpaceLineY by remember { mutableFloatStateOf(360f) }
+    var virtualRulerState by remember { mutableStateOf(VirtualRulerState()) }
+    var elementsLibraryDialog by remember { mutableStateOf(false) }
+    var backlinksDialog by remember { mutableStateOf(false) }
+    var studyProgressDialog by remember { mutableStateOf(false) }
+    var addTabPickerOpen by remember { mutableStateOf(false) }
+    var splitRatio by remember { mutableFloatStateOf(0.55f) }
+    var splitSwapped by remember { mutableStateOf(false) }
+    var ambientSoundType by remember { mutableStateOf(AmbientSoundType.OFF) }
+    var ambientVolume by remember { mutableFloatStateOf(0.45f) }
+    val ambientEngine = remember { AmbientNoiseEngine() }
+    var ttsVisible by remember { mutableStateOf(false) }
+    var ttsSpeaking by remember { mutableStateOf(false) }
+    var ttsRate by remember { mutableFloatStateOf(1.0f) }
+    var ttsLabel by remember { mutableStateOf("Leitura em voz alta") }
+    var ttsLastText by remember { mutableStateOf("") }
+    val ttsController = remember { TtsReaderController(ctx) { speaking -> ttsSpeaking = speaking } }
+    DisposableEffect(Unit) {
+        onDispose {
+            ambientEngine.stop()
+            ttsController.shutdown()
+        }
+    }
+    var pomodoroFocusSecondsAcc by remember { mutableIntStateOf(0) }
     var handwritingSearchOpen by remember { mutableStateOf(false) }
     var handwritingText by remember { mutableStateOf<String?>(null) }
     var handwritingScanning by remember { mutableStateOf(false) }
@@ -217,6 +246,13 @@ fun EditorScreen(
             kotlinx.coroutines.delay(1000L)
             if (pomodoroSecondsLeft > 0) {
                 pomodoroSecondsLeft--
+                if (!pomodoroBreak) {
+                    pomodoroFocusSecondsAcc++
+                    if (pomodoroFocusSecondsAcc >= 60) {
+                        pomodoroFocusSecondsAcc = 0
+                        StudyStatsStore.recordFocusMinutes(ctx, 1)
+                    }
+                }
             } else {
                 playPomodoroAlarm(ctx, pomodoroAlarmSound)
                 pomodoroBreak = !pomodoroBreak
@@ -296,6 +332,19 @@ fun EditorScreen(
         }
     }
     val rich = rememberRichTextState()
+    val voiceDictationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                rich.addTextAfterSelection("$spoken ")
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
 
     // Anexos (PDF, imagens, áudios, checklists) e gravador de voz
@@ -847,6 +896,18 @@ fun EditorScreen(
                     keyboard?.hide()
                     focusManager.clearFocus()
                     mode = EditorMode.PEN
+                },
+                onDictateVoice = {
+                    runCatching {
+                        val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+                            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Fale agora para transcrever na nota…")
+                        }
+                        voiceDictationLauncher.launch(intent)
+                    }.onFailure {
+                        android.widget.Toast.makeText(ctx, "Reconhecimento de voz não disponível neste aparelho.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 },
                 onAddCheck = {
                     if (mode == EditorMode.TEXT) {
@@ -1419,8 +1480,16 @@ fun EditorScreen(
                                     }
                                     if (hasPdf) {
                                         DropdownMenuItem({ Text("Inserir folha no meio do PDF...") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.NoteAdd, null) },
-                                            onClick = { moreMenu = false; moreSubmenu = null; insertPdfVirtualPageDialog = true })
+                                            onClick = { moreMenu = false; moreSubmenu = null; insertPdfAnchorPage = null; insertPdfVirtualPageDialog = true })
                                     }
+                                    DropdownMenuItem({ Text(if (virtualRulerState.visible) "Ocultar régua virtual" else "Régua virtual (0°–90°)") }, leadingIcon = { Icon(Icons.Default.Straighten, null) },
+                                        onClick = {
+                                            moreMenu = false; moreSubmenu = null
+                                            virtualRulerState = virtualRulerState.copy(visible = !virtualRulerState.visible)
+                                            if (virtualRulerState.visible) mode = EditorMode.PEN
+                                        })
+                                    DropdownMenuItem({ Text("Abrir outra nota em aba") }, leadingIcon = { Icon(Icons.Default.Tab, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; addTabPickerOpen = true })
                                     DropdownMenuItem({ Text(if (zoomLocked) "Destravar zoom" else "Travar zoom (${(zoom * 100).roundToInt()}%)") }, leadingIcon = { Icon(if (zoomLocked) Icons.Default.LockOpen else Icons.Default.Lock, null) },
                                         onClick = {
                                             moreMenu = false; moreSubmenu = null
@@ -1644,6 +1713,80 @@ fun EditorScreen(
                                         leadingIcon = { Icon(Icons.Default.Timer, null) },
                                         onClick = { moreMenu = false; moreSubmenu = null; pomodoroOpen = !pomodoroOpen }
                                     )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(if (ttsVisible) "Fechar leitura em voz alta" else "Ouvir nota / PDF (Voz alta)") },
+                                        leadingIcon = { Icon(Icons.Default.RecordVoiceOver, null) },
+                                        onClick = {
+                                            moreMenu = false; moreSubmenu = null
+                                            if (ttsVisible) {
+                                                ttsController.stop()
+                                                ttsVisible = false
+                                            } else {
+                                                ttsVisible = true
+                                                scope.launch {
+                                                    val textToRead = if (hasPdf) {
+                                                        val pIdx = currentVisiblePdfPage.coerceAtLeast(0)
+                                                        val pdfs = attachments.filterIsInstance<NoteAttachment.PdfItem>()
+                                                        val extracted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                            var off = 0
+                                                            var found = ""
+                                                            for (pdf in pdfs) {
+                                                                val specs = if (pdf.pages.isNotEmpty()) pdf.pages else (0 until getPdfPageCount(pdf.path)).map { PdfPageSpec(it, 0) }
+                                                                val local = pIdx - off
+                                                                if (local in specs.indices) {
+                                                                    val sp = specs[local]
+                                                                    if (sp.srcPage >= 0) {
+                                                                        found = runCatching {
+                                                                            com.tom_roush.pdfbox.pdmodel.PDDocument.load(java.io.File(pdf.path)).use { doc ->
+                                                                                val stripper = com.tom_roush.pdfbox.text.PDFTextStripper().apply {
+                                                                                    startPage = sp.srcPage + 1
+                                                                                    endPage = sp.srcPage + 1
+                                                                                }
+                                                                                stripper.getText(doc)
+                                                                            }
+                                                                        }.getOrDefault("")
+                                                                    }
+                                                                    break
+                                                                }
+                                                                off += specs.size
+                                                            }
+                                                            found
+                                                        }
+                                                        ttsLabel = "PDF • Pág. ${pIdx + 1}"
+                                                        extracted.ifBlank { htmlToPlain(rich.toHtml()) }
+                                                    } else {
+                                                        ttsLabel = n.title.ifBlank { "Leitura da nota" }
+                                                        htmlToPlain(rich.toHtml())
+                                                    }
+                                                    ttsLastText = textToRead
+                                                    if (textToRead.isBlank()) {
+                                                        android.widget.Toast.makeText(ctx, "Nenhum texto encontrado nesta página para ler.", android.widget.Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        ttsController.speak(textToRead, ttsRate)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Biblioteca de Elementos") },
+                                        leadingIcon = { Icon(Icons.Default.CollectionsBookmark, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; elementsLibraryDialog = true }
+                                    )
+                                    val backlinkCount = remember(n.id, n.title, allNotes) {
+                                        findBacklinksForNote(n.id, n.title, allNotes).size
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Backlinks ($backlinkCount)") },
+                                        leadingIcon = { Icon(Icons.Default.Link, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; backlinksDialog = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Progresso de Estudo (Streak)") },
+                                        leadingIcon = { Icon(Icons.Default.EmojiEvents, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; studyProgressDialog = true }
+                                    )
                                 }
                                 "present" -> {
                                     DropdownMenuItem(
@@ -1845,7 +1988,7 @@ fun EditorScreen(
                 pan = clampPan((pan - center) * ratio + center, nz)
                 zoom = nz
             }
-            // Sistema de zoom estilo Samsung Notes: centrado nos dedos, com trava de zoom e pan limitado à página
+            // Sistema de zoom avançado: centrado nos dedos, com trava de zoom e pan limitado à página
             val pinchModifier = Modifier
                 .onSizeChanged { boxSize = it }
                 .pointerInput(zoomLocked, mode) {
@@ -1900,6 +2043,16 @@ fun EditorScreen(
                     }
                 }
             Column(Modifier.padding(pad).fillMaxSize()) {
+                if (!presentationMode && !fullScreenMode && openTabIds.size > 1) {
+                    EditorNoteTabsBar(
+                        openTabIds = openTabIds,
+                        currentNoteId = n.id,
+                        allNotes = allNotes,
+                        onSelectTab = onSelectTab,
+                        onCloseTab = onCloseTab,
+                        onAddTab = { addTabPickerOpen = true }
+                    )
+                }
                 if (pdfSearchOpen && hasPdf && !fullScreenMode) {
                     BackHandler(enabled = pdfSearchOpen) {
                         pdfSearchOpen = false
@@ -2689,7 +2842,7 @@ fun EditorScreen(
                                                     horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
                                                     Text(
-                                                        if (spec.srcPage < 0) "Pág. $pageNum • Branco" else "Pág. $pageNum",
+                                                        if (spec.srcPage < 0) "Pág. $pageNum • ${virtualPaperShortLabel(spec.srcPage)}" else "Pág. $pageNum",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.SemiBold,
                                                         maxLines = 1,
@@ -2722,6 +2875,13 @@ fun EditorScreen(
                                                                 enabled = idx < pdfPageEntries.lastIndex,
                                                                 modifier = Modifier.size(20.dp)
                                                             ) { Icon(Icons.Default.KeyboardArrowDown, "Mover abaixo", Modifier.size(14.dp)) }
+                                                            IconButton(
+                                                                onClick = {
+                                                                    insertPdfAnchorPage = idx
+                                                                    insertPdfVirtualPageDialog = true
+                                                                },
+                                                                modifier = Modifier.size(20.dp)
+                                                            ) { Icon(Icons.AutoMirrored.Filled.NoteAdd, "Inserir folha aqui", Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary) }
                                                             IconButton(
                                                                 onClick = {
                                                                     mutatePdfPages { list ->
@@ -2925,9 +3085,45 @@ fun EditorScreen(
                         }
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxHeight().clipToBounds().onGloballyPositioned { editorAreaBounds = it.boundsInRoot() }.then(pinchModifier)) {
+                if (splitSecondNote != null && !presentationMode && splitSwapped) {
+                    SplitSecondNotePane(
+                        note = splitSecondNote!!,
+                        colorFilter = pdfReadingColorFilter(pdfColorFilterMode),
+                        onSwapSides = { splitSwapped = !splitSwapped },
+                        onOpenFull = {
+                            val targetId = splitSecondNoteId
+                            splitSecondNoteId = null
+                            if (targetId != null) onOpenNote(targetId)
+                        },
+                        onClose = { splitSecondNoteId = null },
+                        modifier = Modifier.weight((1f - splitRatio).coerceIn(0.28f, 0.72f)).fillMaxHeight()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(10.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val totalW = boxSize.width.coerceAtLeast(360).toFloat() * 1.6f
+                                    splitRatio = (splitRatio - dragAmount / totalW).coerceIn(0.28f, 0.72f)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .width(3.dp)
+                                .height(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                        )
+                    }
+                }
+                Box(Modifier.weight(if (splitSecondNote != null && !presentationMode) splitRatio.coerceIn(0.28f, 0.72f) else 1f).fillMaxHeight().clipToBounds().onGloballyPositioned { editorAreaBounds = it.boundsInRoot() }.then(pinchModifier)) {
                 Box(Modifier.layout { m, c ->
-                    // Zoom reduzido (60%–100%): a área da nota cresce na vertical para mostrar mais páginas, como no Samsung Notes
+                    // Zoom reduzido (60%–100%): a área da nota cresce na vertical para mostrar mais páginas
                     val w = c.maxWidth
                     val hBase = c.maxHeight
                     val h = if (zoom < 0.999f) (hBase / zoom.coerceAtLeast(0.1f)).toInt() else hBase
@@ -2938,8 +3134,14 @@ fun EditorScreen(
                     scaleX = zoom, scaleY = zoom,
                     translationX = pan.x, translationY = pan.y
                 )) {
+                    val effectivePaperBg = resolveNotePageBg(n.color, MaterialTheme.colorScheme.surface)
+                    val isDarkCustomPaper = (effectivePaperBg.red * 0.299f + effectivePaperBg.green * 0.587f + effectivePaperBg.blue * 0.114f) < 0.42f
+                    val autoContrastTextColor = if (n.color == 0) MaterialTheme.colorScheme.onSurface
+                    else if (isDarkCustomPaper) Color(0xFFF8FAFC) else Color(0xFF111827)
                     val richColors = RichTextEditorDefaults.richTextEditorColors(
                         containerColor = Color.Transparent,
+                        textColor = autoContrastTextColor,
+                        cursorColor = if (isDarkCustomPaper) Color(0xFF60A5FA) else MaterialTheme.colorScheme.primary,
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent
                     )
@@ -3201,14 +3403,14 @@ fun EditorScreen(
                                                     }
                                             ) {
                                                 RichTextEditor(
-                                                    state = rich, textStyle = baseStyle, colors = richColors,
+                                                    state = rich, textStyle = baseStyle.copy(color = autoContrastTextColor), colors = richColors,
                                                     modifier = Modifier.fillMaxWidth().focusRequester(bodyFocus)
                                                         .heightIn(min = 140.dp)
                                                 )
                                             }
                                         } else {
                                             if (!hasMedia || hasBodyText) {
-                                                RichText(state = rich, style = baseStyle, modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth()
+                                                RichText(state = rich, style = baseStyle.copy(color = autoContrastTextColor), modifier = Modifier.padding(horizontal = 12.dp).fillMaxWidth()
                                                     .heightIn(min = 32.dp)
                                                     .let { m ->
                                                         if (mode == EditorMode.READ) m.clickable {
@@ -3378,7 +3580,7 @@ fun EditorScreen(
                                             ) {
                                                 RichTextEditor(
                                                     state = rich,
-                                                    textStyle = baseStyle,
+                                                    textStyle = baseStyle.copy(color = autoContrastTextColor),
                                                     colors = richColors,
                                                     modifier = Modifier.fillMaxSize().focusRequester(bodyFocus)
                                                 )
@@ -3386,13 +3588,13 @@ fun EditorScreen(
                                         } else if (htmlToPlain(rich.toHtml()).isNotBlank()) {
                                             RichText(
                                                 state = rich,
-                                                style = baseStyle,
+                                                style = baseStyle.copy(color = autoContrastTextColor),
                                                 modifier = Modifier.weight(1f).fillMaxWidth()
                                             )
                                         }
                                     }
                                 }
-                                // Botão de favorito (marcador de página) estilo Samsung Notes
+                                // Botão de favorito (marcador de página)
                                 Row(
                                     Modifier.align(Alignment.TopEnd).padding(6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -3745,6 +3947,7 @@ fun EditorScreen(
                     onTapAudioStroke = if (attachments.any { it is NoteAttachment.AudioItem }) {
                         { ms -> AudioBookmarkBus.seekRequestMs.value = ms }
                     } else null,
+                    rulerState = virtualRulerState,
                     onEraseInBounds = { minX, minY, maxX, maxY ->
                         val r = Rect(minX, minY, maxX, maxY)
                         val kept = strokes.filterNot { s -> s.points.any { p -> r.contains(Offset(p.x, p.y)) } }
@@ -3770,7 +3973,7 @@ fun EditorScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
-                // Ferramenta "Adicionar Espaço" (estilo Samsung Notes): arraste a divisória azul para empurrar os traços abaixo
+                // Ferramenta "Adicionar Espaço": arraste a divisória azul para empurrar os traços abaixo
                 if (insertSpaceMode) {
                     val dividerY = insertSpaceLineY.coerceIn(80f, 1600f)
                     Box(
@@ -3829,7 +4032,7 @@ fun EditorScreen(
                         }
                     }
                 }
-                // HUD de zoom estilo Samsung Notes: oculto por padrão; aparece só ao usar pinça de 2 dedos
+                // HUD de zoom: oculto por padrão; aparece só ao usar pinça de 2 dedos
                 if (zoomLocked && !zoomHudVisible) {
                     Surface(
                         shape = CircleShape,
@@ -4383,11 +4586,15 @@ fun EditorScreen(
                     FlashcardsReviewDialog(
                         cards = cards,
                         onJumpToPage = { pIdx ->
+                            if (cards.isNotEmpty()) StudyStatsStore.recordReviewSession(ctx, cards.size)
                             flashcardsDialog = false
                             if (hasPdf) targetPdfSearchPage = pIdx
                             else scope.launch { runCatching { listState.animateScrollToItem(pIdx) } }
                         },
-                        onDismiss = { flashcardsDialog = false }
+                        onDismiss = {
+                            if (cards.isNotEmpty()) StudyStatsStore.recordReviewSession(ctx, cards.size)
+                            flashcardsDialog = false
+                        }
                     )
                 }
                 if (saveAsTemplateDialog) {
@@ -4625,278 +4832,97 @@ fun EditorScreen(
                     )
                 }
                 if (pageBgColorDialog) {
-                    val defaultSurface = MaterialTheme.colorScheme.surface
-                    val presets = listOf(
-                        Triple(0, "Padrão", defaultSurface),
-                        Triple(1, "Branco", Color(0xFFFFFFFF)),
-                        Triple(2, "Creme", Color(0xFFFDF6E3)),
-                        Triple(0xFFF5ECD7.toInt(), "Sépia", Color(0xFFF5ECD7)),
-                        Triple(0xFFFEF9C3.toInt(), "Amarelo", Color(0xFFFEF9C3)),
-                        Triple(0xFFECFDF5.toInt(), "Menta", Color(0xFFECFDF5)),
-                        Triple(0xFFEFF6FF.toInt(), "Azul gelo", Color(0xFFEFF6FF)),
-                        Triple(0xFFF5F3FF.toInt(), "Lavanda", Color(0xFFF5F3FF)),
-                        Triple(0xFFFDF2F8.toInt(), "Rosa", Color(0xFFFDF2F8)),
-                        Triple(0xFFFFF7ED.toInt(), "Pêssego", Color(0xFFFFF7ED)),
-                        Triple(3, "Cinza", Color(0xFFF1F5F9)),
-                        Triple(0xFF2B303B.toInt(), "Ardósia", Color(0xFF2B303B)),
-                        Triple(0xFF0F172A.toInt(), "Noturno", Color(0xFF0F172A)),
-                        Triple(4, "Escuro", Color(0xFF1A1D24)),
-                    )
-                    val initialCol = resolveNotePageBg(n.color, defaultSurface)
-                    var customR by remember(pageBgColorDialog) { mutableFloatStateOf(initialCol.red * 255f) }
-                    var customG by remember(pageBgColorDialog) { mutableFloatStateOf(initialCol.green * 255f) }
-                    var customB by remember(pageBgColorDialog) { mutableFloatStateOf(initialCol.blue * 255f) }
-                    val customColor = Color(customR.toInt().coerceIn(0, 255), customG.toInt().coerceIn(0, 255), customB.toInt().coerceIn(0, 255))
-                    val hexString = String.format("#%02X%02X%02X", customR.toInt().coerceIn(0, 255), customG.toInt().coerceIn(0, 255), customB.toInt().coerceIn(0, 255))
-
-                    AlertDialog(
-                        onDismissRequest = { pageBgColorDialog = false },
-                        title = { Text("Cor de fundo da folha", fontWeight = FontWeight.SemiBold) },
-                        text = {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text("Cores prontas", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                presets.chunked(4).forEach { rowItems ->
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        rowItems.forEach { (code, label, swatch) ->
-                                            val isSel = n.color == code
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .clickable {
-                                                        val updated = n.copy(color = code)
-                                                        note = updated
-                                                        vm.save(updated)
-                                                        pageBgColorDialog = false
-                                                        val isDarkPaper = (swatch.red * 0.299f + swatch.green * 0.587f + swatch.blue * 0.114f) < 0.35f
-                                                        if (isDarkPaper && strokes.any { s -> s.pen != PenType.HIGHLIGHTER && s.pen != PenType.TAPE && android.graphics.Color.red(s.color) < 80 && android.graphics.Color.green(s.color) < 80 && android.graphics.Color.blue(s.color) < 80 }) {
-                                                            pendingInkInvertToWhite = true
-                                                        } else if (!isDarkPaper && strokes.any { s -> s.pen != PenType.HIGHLIGHTER && s.pen != PenType.TAPE && android.graphics.Color.red(s.color) > 210 && android.graphics.Color.green(s.color) > 210 && android.graphics.Color.blue(s.color) > 210 }) {
-                                                            pendingInkInvertToWhite = false
-                                                        }
-                                                    }
-                                                    .padding(vertical = 4.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(CircleShape)
-                                                        .background(swatch)
-                                                        .border(
-                                                            width = if (isSel) 2.5.dp else 1.dp,
-                                                            color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                                            shape = CircleShape
-                                                        ),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    if (isSel) {
-                                                        val darkSwatch = (swatch.red * 0.299f + swatch.green * 0.587f + swatch.blue * 0.114f) < 0.5f
-                                                        Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = if (darkSwatch) Color.White else Color.Black)
-                                                    }
-                                                }
-                                                Spacer(Modifier.height(3.dp))
-                                                Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                            }
-                                        }
-                                        repeat(4 - rowItems.size) { Spacer(Modifier.weight(1f)) }
-                                    }
-                                }
-                                HorizontalDivider()
-                                Text("Cor personalizada (RGB)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Box(
-                                        Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(customColor)
-                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
-                                    )
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Prévia: $hexString", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                        Text("Ajuste abaixo para criar qualquer tom de papel", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("Vermelho (R): ${customR.toInt()}", style = MaterialTheme.typography.labelSmall)
-                                    Slider(value = customR, onValueChange = { customR = it }, valueRange = 0f..255f)
-                                    Text("Verde (G): ${customG.toInt()}", style = MaterialTheme.typography.labelSmall)
-                                    Slider(value = customG, onValueChange = { customG = it }, valueRange = 0f..255f)
-                                    Text("Azul (B): ${customB.toInt()}", style = MaterialTheme.typography.labelSmall)
-                                    Slider(value = customB, onValueChange = { customB = it }, valueRange = 0f..255f)
-                                }
-                                Button(
-                                    onClick = {
-                                        val argb = android.graphics.Color.rgb(
-                                            customR.toInt().coerceIn(0, 255),
-                                            customG.toInt().coerceIn(0, 255),
-                                            customB.toInt().coerceIn(0, 255)
-                                        )
-                                        val updated = n.copy(color = argb)
-                                        note = updated
-                                        vm.save(updated)
-                                        pageBgColorDialog = false
-                                        val isDarkPaper = (customColor.red * 0.299f + customColor.green * 0.587f + customColor.blue * 0.114f) < 0.35f
-                                        if (isDarkPaper && strokes.any { s -> s.pen != PenType.HIGHLIGHTER && s.pen != PenType.TAPE && android.graphics.Color.red(s.color) < 80 && android.graphics.Color.green(s.color) < 80 && android.graphics.Color.blue(s.color) < 80 }) {
-                                            pendingInkInvertToWhite = true
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("Aplicar cor personalizada ($hexString)") }
-                                if (strokes.isNotEmpty()) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            for (i in strokes.indices) {
-                                                val s = strokes[i]
-                                                if (s.pen != PenType.HIGHLIGHTER && s.pen != PenType.TAPE) {
-                                                    val r = android.graphics.Color.red(s.color)
-                                                    val g = android.graphics.Color.green(s.color)
-                                                    val b = android.graphics.Color.blue(s.color)
-                                                    if (r < 90 && g < 90 && b < 90) {
-                                                        strokes[i] = s.copy(color = 0xFFF8FAFC.toInt())
-                                                    } else if (r > 200 && g > 200 && b > 200) {
-                                                        strokes[i] = s.copy(color = 0xFF111827.toInt())
-                                                    }
-                                                }
-                                            }
-                                            android.widget.Toast.makeText(ctx, "Cores da tinta invertidas (Preto ↔ Branco)!", android.widget.Toast.LENGTH_SHORT).show()
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text("Inverter tinta da nota (Preto ↔ Branco)") }
-                                }
+                    PageBackgroundColorDialog(
+                        currentColorCode = n.color,
+                        hasStrokes = strokes.isNotEmpty(),
+                        onSelectColor = { code, swatch ->
+                            val updated = n.copy(color = code)
+                            note = updated
+                            vm.save(updated)
+                            val isDarkPaper = (swatch.red * 0.299f + swatch.green * 0.587f + swatch.blue * 0.114f) < 0.35f
+                            if (isDarkPaper && strokes.any { s -> s.pen != PenType.HIGHLIGHTER && s.pen != PenType.TAPE && android.graphics.Color.red(s.color) < 80 && android.graphics.Color.green(s.color) < 80 && android.graphics.Color.blue(s.color) < 80 }) {
+                                pendingInkInvertToWhite = true
+                            } else if (!isDarkPaper && strokes.any { s -> s.pen != PenType.HIGHLIGHTER && s.pen != PenType.TAPE && android.graphics.Color.red(s.color) > 210 && android.graphics.Color.green(s.color) > 210 && android.graphics.Color.blue(s.color) > 210 }) {
+                                pendingInkInvertToWhite = false
                             }
                         },
-                        confirmButton = { TextButton(onClick = { pageBgColorDialog = false }) { Text("Fechar") } }
+                        onInvertInkNow = {
+                            for (i in strokes.indices) {
+                                val s = strokes[i]
+                                if (s.pen != PenType.HIGHLIGHTER && s.pen != PenType.TAPE) {
+                                    val r = android.graphics.Color.red(s.color)
+                                    val g = android.graphics.Color.green(s.color)
+                                    val b = android.graphics.Color.blue(s.color)
+                                    if (r < 90 && g < 90 && b < 90) {
+                                        strokes[i] = s.copy(color = 0xFFF8FAFC.toInt())
+                                    } else if (r > 200 && g > 200 && b > 200) {
+                                        strokes[i] = s.copy(color = 0xFF111827.toInt())
+                                    }
+                                }
+                            }
+                            android.widget.Toast.makeText(ctx, "Cores da tinta invertidas (Preto ↔ Branco)!", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        onDismiss = { pageBgColorDialog = false }
                     )
                 }
                 pendingInkInvertToWhite?.let { toWhite ->
-                    AlertDialog(
-                        onDismissRequest = { pendingInkInvertToWhite = null },
-                        title = { Text(if (toWhite) "Converter traços para branco?" else "Converter traços brancos para preto?") },
-                        text = {
-                            Text(
-                                if (toWhite) "Você escolheu um papel escuro. Deseja converter automaticamente os traços escuros desta nota para branco para melhorar a leitura?"
-                                else "Você voltou para um papel claro. Deseja converter automaticamente os traços brancos desta nota para preto?"
-                            )
-                        },
-                        confirmButton = {
-                            Button(onClick = {
-                                for (i in strokes.indices) {
-                                    val s = strokes[i]
-                                    if (s.pen != PenType.HIGHLIGHTER && s.pen != PenType.TAPE) {
-                                        val r = android.graphics.Color.red(s.color)
-                                        val g = android.graphics.Color.green(s.color)
-                                        val b = android.graphics.Color.blue(s.color)
-                                        if (toWhite && r < 90 && g < 90 && b < 90) {
-                                            strokes[i] = s.copy(color = 0xFFF8FAFC.toInt())
-                                        } else if (!toWhite && r > 200 && g > 200 && b > 200) {
-                                            strokes[i] = s.copy(color = 0xFF111827.toInt())
-                                        }
-                                    }
-                                }
-                                pendingInkInvertToWhite = null
-                                android.widget.Toast.makeText(ctx, "Traços atualizados!", android.widget.Toast.LENGTH_SHORT).show()
-                            }) { Text("Converter") }
-                        },
-                        dismissButton = { TextButton(onClick = { pendingInkInvertToWhite = null }) { Text("Manter") } }
-                    )
-                }
-                if (insertPdfVirtualPageDialog && hasPdf) {
-                    var selectedTplCode by remember { mutableIntStateOf(-2) } // -2 = Pautada 8mm padrão
-                    var insertAfter by remember { mutableStateOf(true) }
-                    var pageCountToInsert by remember { mutableIntStateOf(1) }
-                    val tplOptions = listOf(
-                        Triple(-2, "Pautada (8mm)", "Linhas universitárias com margem"),
-                        Triple(-1, "Lisa (Em branco)", "Folha branca limpa para esquemas"),
-                        Triple(-3, "Quadriculada (5mm)", "Grade técnica para cálculos e gráficos"),
-                        Triple(-4, "Pontilhada (5mm)", "Bullet journal discreto"),
-                        Triple(-5, "Método Cornell", "Tópicos à esquerda, resumo embaixo"),
-                    )
-                    AlertDialog(
-                        onDismissRequest = { insertPdfVirtualPageDialog = false },
-                        title = { Text("Inserir folha no meio do PDF", fontWeight = FontWeight.SemiBold) },
-                        text = {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text("Onde inserir (Pág. atual: ${currentVisiblePdfPage + 1})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(
-                                        selected = !insertAfter,
-                                        onClick = { insertAfter = false },
-                                        label = { Text("Antes da pág. ${currentVisiblePdfPage + 1}") }
-                                    )
-                                    FilterChip(
-                                        selected = insertAfter,
-                                        onClick = { insertAfter = true },
-                                        label = { Text("Depois da pág. ${currentVisiblePdfPage + 1}") }
-                                    )
-                                }
-                                Text("Tipo de folha", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                tplOptions.forEach { (code, name, desc) ->
-                                    val sel = selectedTplCode == code
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        tonalElevation = if (sel) 4.dp else 1.dp,
-                                        border = if (sel) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { selectedTplCode = code }
-                                    ) {
-                                        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                                Text(desc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                            if (sel) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
-                                        }
-                                    }
-                                }
-                                Text("Quantidade de folhas", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(1, 2, 3, 5).forEach { q ->
-                                        FilterChip(
-                                            selected = pageCountToInsert == q,
-                                            onClick = { pageCountToInsert = q },
-                                            label = { Text("$q") }
-                                        )
+                    InkInvertConfirmDialog(
+                        toWhite = toWhite,
+                        onConfirm = {
+                            for (i in strokes.indices) {
+                                val s = strokes[i]
+                                if (s.pen != PenType.HIGHLIGHTER && s.pen != PenType.TAPE) {
+                                    val r = android.graphics.Color.red(s.color)
+                                    val g = android.graphics.Color.green(s.color)
+                                    val b = android.graphics.Color.blue(s.color)
+                                    if (toWhite && r < 90 && g < 90 && b < 90) {
+                                        strokes[i] = s.copy(color = 0xFFF8FAFC.toInt())
+                                    } else if (!toWhite && r > 200 && g > 200 && b > 200) {
+                                        strokes[i] = s.copy(color = 0xFF111827.toInt())
                                     }
                                 }
                             }
+                            pendingInkInvertToWhite = null
+                            android.widget.Toast.makeText(ctx, "Traços atualizados!", android.widget.Toast.LENGTH_SHORT).show()
                         },
-                        confirmButton = {
-                            Button(onClick = {
-                                val targetGlobal = currentVisiblePdfPage.coerceAtLeast(0)
-                                var offset = 0
-                                var insertedGlobalIdx = targetGlobal
-                                for (i in attachments.indices) {
-                                    val pdf = attachments[i] as? NoteAttachment.PdfItem ?: continue
-                                    val curPages = if (pdf.pages.isNotEmpty()) pdf.pages.toMutableList()
-                                    else (0 until getPdfPageCount(pdf.path).coerceAtLeast(1)).map { PdfPageSpec(it, 0) }.toMutableList()
-                                    val localIdx = targetGlobal - offset
-                                    if (localIdx in curPages.indices || i == attachments.indexOfLast { it is NoteAttachment.PdfItem }) {
-                                        val safeLocal = localIdx.coerceIn(0, curPages.lastIndex.coerceAtLeast(0))
-                                        val insertPos = if (insertAfter) (safeLocal + 1).coerceAtMost(curPages.size) else safeLocal
-                                        val newSpecs = List(pageCountToInsert) { PdfPageSpec(srcPage = selectedTplCode, rotation = 0) }
-                                        curPages.addAll(insertPos, newSpecs)
-                                        attachments[i] = pdf.copy(pages = curPages)
-                                        insertedGlobalIdx = offset + insertPos
-                                        break
-                                    }
-                                    offset += curPages.size
+                        onDismiss = { pendingInkInvertToWhite = null }
+                    )
+                }
+                if (insertPdfVirtualPageDialog && hasPdf) {
+                    val anchorPage = (insertPdfAnchorPage ?: currentVisiblePdfPage).coerceAtLeast(0)
+                    InsertPdfVirtualPageDialog(
+                        anchorPageIndex = anchorPage,
+                        onInsert = { selectedTplCode, insertAfter, pageCountToInsert ->
+                            var offset = 0
+                            var insertedGlobalIdx = anchorPage
+                            for (i in attachments.indices) {
+                                val pdf = attachments[i] as? NoteAttachment.PdfItem ?: continue
+                                val curPages = if (pdf.pages.isNotEmpty()) pdf.pages.toMutableList()
+                                else (0 until getPdfPageCount(pdf.path).coerceAtLeast(1)).map { PdfPageSpec(it, 0) }.toMutableList()
+                                val localIdx = anchorPage - offset
+                                if (localIdx in curPages.indices || i == attachments.indexOfLast { it is NoteAttachment.PdfItem }) {
+                                    val safeLocal = localIdx.coerceIn(0, curPages.lastIndex.coerceAtLeast(0))
+                                    val insertPos = if (insertAfter) (safeLocal + 1).coerceAtMost(curPages.size) else safeLocal
+                                    val newSpecs = List(pageCountToInsert) { PdfPageSpec(srcPage = selectedTplCode, rotation = 0) }
+                                    curPages.addAll(insertPos, newSpecs)
+                                    attachments[i] = pdf.copy(pages = curPages)
+                                    insertedGlobalIdx = offset + insertPos
+                                    break
                                 }
-                                insertPdfVirtualPageDialog = false
-                                targetPdfSearchPage = insertedGlobalIdx
-                                android.widget.Toast.makeText(
-                                    ctx,
-                                    "$pageCountToInsert folha(s) inserida(s) na página ${insertedGlobalIdx + 1}!",
-                                    android.widget.Toast.LENGTH_LONG
-                                ).show()
-                            }) { Text("Inserir") }
+                                offset += curPages.size
+                            }
+                            insertPdfAnchorPage = null
+                            targetPdfSearchPage = insertedGlobalIdx
+                            android.widget.Toast.makeText(
+                                ctx,
+                                "$pageCountToInsert folha(s) inserida(s) na página ${insertedGlobalIdx + 1}!",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
                         },
-                        dismissButton = { TextButton(onClick = { insertPdfVirtualPageDialog = false }) { Text("Cancelar") } }
+                        onDismiss = {
+                            insertPdfAnchorPage = null
+                            insertPdfVirtualPageDialog = false
+                        }
                     )
                 }
                 if (createLockPassDialog) {
@@ -5052,6 +5078,35 @@ fun EditorScreen(
                         }
                     }
                 }
+                VirtualRulerOverlay(
+                    state = virtualRulerState,
+                    onStateChange = { virtualRulerState = it },
+                    onClose = { virtualRulerState = virtualRulerState.copy(visible = false) }
+                )
+                if (ttsVisible) {
+                    TtsFloatingBar(
+                        label = ttsLabel,
+                        isSpeaking = ttsSpeaking,
+                        rate = ttsRate,
+                        onTogglePlay = {
+                            if (ttsSpeaking) ttsController.stop()
+                            else if (ttsLastText.isNotBlank()) ttsController.speak(ttsLastText, ttsRate)
+                        },
+                        onCycleRate = {
+                            val rates = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                            val nextIdx = (rates.indexOfFirst { kotlin.math.abs(it - ttsRate) < 0.05f } + 1) % rates.size
+                            ttsRate = rates[nextIdx]
+                            ttsController.setRate(ttsRate, if (ttsSpeaking) ttsLastText else null)
+                        },
+                        onClose = {
+                            ttsController.stop()
+                            ttsVisible = false
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp)
+                    )
+                }
                 if (pdfSidebarOpen && !fullScreenMode) {
                     // Tocar fora da barra lateral de miniaturas fecha ela e mostra o conteúdo em tamanho normal
                     Box(
@@ -5064,17 +5119,40 @@ fun EditorScreen(
                     )
                 }
                 }
-                if (splitSecondNote != null && !presentationMode) {
+                if (splitSecondNote != null && !presentationMode && !splitSwapped) {
+                    Box(
+                        modifier = Modifier
+                            .width(10.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val totalW = boxSize.width.coerceAtLeast(360).toFloat() * 1.6f
+                                    splitRatio = (splitRatio + dragAmount / totalW).coerceIn(0.28f, 0.72f)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .width(3.dp)
+                                .height(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                        )
+                    }
                     SplitSecondNotePane(
                         note = splitSecondNote!!,
                         colorFilter = pdfReadingColorFilter(pdfColorFilterMode),
+                        onSwapSides = { splitSwapped = !splitSwapped },
                         onOpenFull = {
                             val targetId = splitSecondNoteId
                             splitSecondNoteId = null
                             if (targetId != null) onOpenNote(targetId)
                         },
                         onClose = { splitSecondNoteId = null },
-                        modifier = Modifier.weight(0.85f).fillMaxHeight()
+                        modifier = Modifier.weight((1f - splitRatio).coerceIn(0.28f, 0.72f)).fillMaxHeight()
                     )
                 }
                 }
@@ -5181,6 +5259,14 @@ fun EditorScreen(
             focusMinutes = pomodoroFocusMin,
             breakMinutes = pomodoroBreakMin,
             alarmSound = pomodoroAlarmSound,
+            ambientSound = ambientSoundType,
+            ambientVolume = ambientVolume,
+            onAmbientChange = { nextType, nextVol ->
+                ambientSoundType = nextType
+                ambientVolume = nextVol
+                if (nextType == AmbientSoundType.OFF) ambientEngine.stop()
+                else ambientEngine.start(nextType, nextVol)
+            },
             onApply = { fm, bm, snd ->
                 pomodoroFocusMin = fm
                 pomodoroBreakMin = bm
@@ -5192,6 +5278,50 @@ fun EditorScreen(
                 pomodoroConfigOpen = false
             },
             onDismiss = { pomodoroConfigOpen = false }
+        )
+    }
+    if (elementsLibraryDialog) {
+        SavedElementsDialog(
+            context = ctx,
+            onInsert = { el ->
+                val targetY = currentVisiblePdfPage.coerceAtLeast(0) * 1400f + 180f
+                val placed = materializeElementStrokes(el.strokes, 90f, targetY)
+                strokes.addAll(placed)
+                android.widget.Toast.makeText(ctx, "Elemento \"${el.name}\" inserido!", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { elementsLibraryDialog = false }
+        )
+    }
+    if (backlinksDialog) {
+        val currentBacklinks = remember(n.id, n.title, allNotes) {
+            findBacklinksForNote(n.id, n.title, allNotes)
+        }
+        BacklinksDialog(
+            backlinks = currentBacklinks,
+            onOpenNote = { targetId -> onOpenNote(targetId) },
+            onDismiss = { backlinksDialog = false }
+        )
+    }
+    if (studyProgressDialog) {
+        StudyProgressDialog(
+            context = ctx,
+            onDismiss = { studyProgressDialog = false }
+        )
+    }
+    if (addTabPickerOpen) {
+        SplitNotePickerDialog(
+            notes = allNotes,
+            folders = folders,
+            currentNoteId = noteId,
+            onPick = { picked ->
+                addTabPickerOpen = false
+                onOpenInNewTab(picked.id)
+            },
+            onImportPdf = {
+                addTabPickerOpen = false
+                splitPdfImportLauncher.launch(arrayOf("application/pdf"))
+            },
+            onDismiss = { addTabPickerOpen = false }
         )
     }
     if (mindMapDialog) {

@@ -53,7 +53,7 @@ enum class SortOrder(val label: String) { MODIFIED("Data de modificação"), CRE
 enum class ListLayout(val label: String) { GRID("Grade"), LIST("Lista"), SIMPLE("Lista simples") }
 enum class MindMapMode(val label: String) { MARKDOWN("Markdown / Hierarquia"), XMIND("Direto estilo XMind") }
 
-/** Configurações do app, organizadas de forma semelhante às do Samsung Notes (textos e implementação próprios). */
+/** Configurações gerais do DL Notes (aparência, caneta, PDF, privacidade e sincronização). */
 data class AppSettings(
     // Sincronização
     val syncEnabled: Boolean = false,

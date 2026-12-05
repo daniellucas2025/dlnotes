@@ -170,7 +170,7 @@ internal fun ManageAttachmentsDialog(
 internal val TextColors = listOf(Color.Unspecified, Color(0xFF111827), Color(0xFF1D4ED8), Color(0xFFDC2626), Color(0xFF15803D), Color(0xFF7E22CE))
 internal val HighlightColors = listOf(Color.Unspecified, Color(0x80FFEB3B), Color(0x80A7F3D0), Color(0x80BFDBFE), Color(0x80FBCFE8))
 
-/** Barra de formatação completa para texto digitado (estilo Samsung Notes - Imagens 2 e 6, encaixável em baixo/topo/lados ao segurar e arrastar). */
+/** Barra de formatação completa para texto digitado (encaixável em baixo/topo/lados ao segurar e arrastar). */
 @Composable
 internal fun FormatToolbar(
     rich: RichTextState,
@@ -185,6 +185,7 @@ internal fun FormatToolbar(
     onNoteColor: (Int) -> Unit,
     onSwitchToPen: () -> Unit = {},
     onAddCheck: () -> Unit = {},
+    onDictateVoice: () -> Unit = {},
 ) {
     var palette by remember { mutableStateOf<String?>(null) } // "note" | "text" | "highlight" | "style" | "size"
     var colorPage by remember { mutableIntStateOf(1) }
@@ -497,6 +498,9 @@ internal fun FormatToolbar(
         ) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Aumentar recuo", Modifier.size(18.dp)) }
         ToggleIcon(Icons.Default.Functions, "Símbolos jurídicos e matemáticos (§, ±, √)", palette == "symbols") {
             palette = if (palette == "symbols") null else "symbols"
+        }
+        IconButton(onClick = onDictateVoice, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Default.Mic, "Ditado por voz (Fala → Texto)", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
         }
         IconButton({ linkDialog = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.AddLink, "Inserir link", Modifier.size(18.dp)) }
         ToggleIcon(Icons.Default.Palette, "Cor da nota", palette == "note") { palette = if (palette == "note") null else "note" }

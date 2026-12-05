@@ -585,6 +585,7 @@ fun InkCanvas(
     onEraseInBounds: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onToggleTapeAt: (Float, Float) -> Boolean = { _, _ -> false },
     onTapAudioStroke: ((Long) -> Unit)? = null,
+    rulerState: VirtualRulerState? = null,
     onAddStroke: (InkStroke) -> Unit,
     onEraseAt: (Float, Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -794,9 +795,21 @@ fun InkCanvas(
                     shapeEnd = Offset(px, endY)
                 } else if (!snappedCurrent) {
                     var lastP = active.lastOrNull()
+                    val rSt = rulerState
+                    fun maybeSnap(ix: Float, iy: Float): Pair<Float, Float> {
+                        if (rSt == null || !rSt.visible) return ix to iy
+                        val rcx = (rSt.centerX - pan.x) / invZ
+                        val rcy = (rSt.centerY - pan.y) / invZ + sy
+                        return snapPointToRulerEdge(
+                            ix, iy, rcx, rcy, rSt.angleDeg,
+                            halfThicknessPx = rSt.halfThicknessPx / invZ,
+                            snapThresholdPx = 36f / invZ
+                        )
+                    }
                     for (h in 0 until ev.historySize) {
-                        val hx = (ev.getHistoricalX(ptrIdx, h) - pan.x) / invZ
-                        val hy = (ev.getHistoricalY(ptrIdx, h) - pan.y) / invZ + sy
+                        val rawHx = (ev.getHistoricalX(ptrIdx, h) - pan.x) / invZ
+                        val rawHy = (ev.getHistoricalY(ptrIdx, h) - pan.y) / invZ + sy
+                        val (hx, hy) = maybeSnap(rawHx, rawHy)
                         if (lastP == null || hypot(hx - lastP.x, hy - lastP.y) >= 1.2f) {
                             val hp = ev.getHistoricalPressure(ptrIdx, h).coerceIn(0.1f, 1.5f)
                             val smoothP = if (lastP != null) lastP.p * 0.45f + hp * 0.55f else hp
@@ -805,9 +818,10 @@ fun InkCanvas(
                             lastP = pt
                         }
                     }
-                    if (lastP == null || hypot(px - lastP.x, docY - lastP.y) >= 1.2f) {
+                    val (sx, syDoc) = maybeSnap(px, docY)
+                    if (lastP == null || hypot(sx - lastP.x, syDoc - lastP.y) >= 1.2f) {
                         val smoothP = if (lastP != null) lastP.p * 0.45f + pPress * 0.55f else pPress
-                        active.add(InkPoint(px, docY, smoothP))
+                        active.add(InkPoint(sx, syDoc, smoothP))
                     }
                     if (hypot(px - holdAnchor.x, docY - holdAnchor.y) > 10f) {
                         holdAnchor = Offset(px, docY)
@@ -970,6 +984,12 @@ fun InkCanvas(
         val effAlpha = if (s.pen == PenType.TAPE && s.revealed) 0.14f else (s.pen.alpha * s.alpha).coerceIn(0.05f, 1f)
         val c = Color(s.color).copy(alpha = effAlpha)
         val pts = s.points
+        // Destaque visual discreto para Audio Bookmarks (traços sincronizados com gravação de áudio)
+        if (s.recordedAtMs >= 0L && pts.isNotEmpty()) {
+            val anchor = Offset(pts[0].x, pts[0].y)
+            drawCircle(Color(0xFF0EA5E9).copy(alpha = 0.24f), radius = 9f, center = anchor)
+            drawCircle(Color(0xFF0284C7).copy(alpha = 0.85f), radius = 3.2f, center = anchor)
+        }
         if (pts.size == 1) {
             drawCircle(c, radius = (s.width * 0.5f).coerceAtLeast(1.5f), center = Offset(pts[0].x, pts[0].y))
             return
@@ -1266,7 +1286,7 @@ fun eraseHitTest(
     return out
 }
 
-/** Barra de caneta e S Pen encaixável em baixo, topo, esquerda ou direita (estilo Samsung Notes). */
+/** Barra de caneta e Stylus encaixável em baixo, topo, esquerda ou direita. */
 @Composable
 fun PenToolbar(
     pen: PenType,
@@ -1489,7 +1509,7 @@ fun PenToolbar(
                     Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Alternar entre Borracha de traço e Borracha de área (estilo Samsung Notes)
+                    // Alternar entre Borracha de traço e Borracha de área
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2362,7 +2382,7 @@ fun PenIllustration(pen: PenType, color: Color) {
                 drawRect(rim, Offset(cx - bw * 0.38f, h * 0.32f), Size(bw * 0.76f, h * 0.68f), style = Stroke(1.dp.toPx()))
             }
             PenType.ERASER -> {
-                // Borracha maior e inclinada estilo Samsung Notes
+                // Borracha maior e inclinada
                 val ew = w * 0.56f; val eh = h * 0.72f
                 withTransform({ rotate(-32f, Offset(cx, h * 0.50f)) }) {
                     val cr = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx())
@@ -2386,7 +2406,7 @@ fun PenIllustration(pen: PenType, color: Color) {
     }
 }
 
-/** Seletor completo de cores estilo Samsung Notes (Amostras | Espectro + Hex/RGB + Recentes - Imagem 11). */
+/** Seletor completo de cores (Amostras | Espectro + Hex/RGB + Recentes). */
 @Composable
 fun FullColorPickerDialog(
     initialColor: Int,

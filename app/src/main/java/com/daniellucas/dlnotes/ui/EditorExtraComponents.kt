@@ -999,12 +999,17 @@ fun PomodoroConfigDialog(
     focusMinutes: Int,
     breakMinutes: Int,
     alarmSound: String,
+    ambientSound: AmbientSoundType = AmbientSoundType.OFF,
+    ambientVolume: Float = 0.45f,
+    onAmbientChange: (AmbientSoundType, Float) -> Unit = { _, _ -> },
     onApply: (focusMin: Int, breakMin: Int, soundSpec: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var fMin by remember { mutableStateOf(focusMinutes.toString()) }
     var bMin by remember { mutableStateOf(breakMinutes.toString()) }
     var sound by remember { mutableStateOf(alarmSound) }
+    var ambType by remember { mutableStateOf(ambientSound) }
+    var ambVol by remember { mutableFloatStateOf(ambientVolume) }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) sound = "uri:$uri"
     }
@@ -1029,6 +1034,33 @@ fun PomodoroConfigDialog(
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
+                }
+                Text("Som ambiente de foco (offline):", style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AmbientSoundType.entries.forEach { t ->
+                        FilterChip(
+                            selected = ambType == t,
+                            onClick = {
+                                ambType = t
+                                onAmbientChange(t, ambVol)
+                            },
+                            label = { Text(t.shortLabel) }
+                        )
+                    }
+                }
+                if (ambType != AmbientSoundType.OFF) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.VolumeUp, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        Slider(
+                            value = ambVol,
+                            onValueChange = {
+                                ambVol = it
+                                onAmbientChange(ambType, it)
+                            },
+                            valueRange = 0.05f..1.0f,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
                 Text("Som do alarme ao finalizar:", style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1118,6 +1150,7 @@ fun SplitNotePickerDialog(
 fun SplitSecondNotePane(
     note: Note,
     colorFilter: ColorFilter?,
+    onSwapSides: () -> Unit = {},
     onOpenFull: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1150,6 +1183,9 @@ fun SplitSecondNotePane(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    IconButton(onClick = onSwapSides, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.SwapHoriz, "Inverter lados", Modifier.size(16.dp))
+                    }
                     IconButton(onClick = onOpenFull, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.OpenInNew, "Abrir em tela cheia", Modifier.size(16.dp))
                     }

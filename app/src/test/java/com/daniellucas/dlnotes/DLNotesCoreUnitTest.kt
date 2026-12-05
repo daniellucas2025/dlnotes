@@ -270,4 +270,85 @@ class DLNotesCoreUnitTest {
         assertEquals(com.daniellucas.dlnotes.data.PaperTemplate.DOTTED, virtualPaperTemplateFor(-4))
         assertEquals(com.daniellucas.dlnotes.data.PaperTemplate.CORNELL, virtualPaperTemplateFor(-5))
     }
+
+    @Test
+    fun virtualPaperShortLabel_returnsReadableNames() {
+        assertEquals("Lisa", virtualPaperShortLabel(-1))
+        assertEquals("Pautada", virtualPaperShortLabel(-2))
+        assertEquals("Quadriculada", virtualPaperShortLabel(-3))
+        assertEquals("Pontilhada", virtualPaperShortLabel(-4))
+        assertEquals("Cornell", virtualPaperShortLabel(-5))
+    }
+
+    @Test
+    fun computeStudyStreak_calculatesCurrentAndBestStreakAccurately() {
+        val days = setOf(
+            "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", // best = 4
+            "2026-12-03", "2026-12-04", "2026-12-05"               // current = 3
+        )
+        val (current, best) = computeStudyStreak(days, "2026-12-05")
+        assertEquals(3, current)
+        assertEquals(4, best)
+    }
+
+    @Test
+    fun snapPointToRulerEdge_snapsHorizontalStrokeToNearestEdge() {
+        val (sx, sy) = snapPointToRulerEdge(
+            x = 200f,
+            y = 468f, // 12px acima da borda superior (500 - 44 = 456)
+            centerX = 200f,
+            centerY = 500f,
+            angleDeg = 0f,
+            halfThicknessPx = 44f,
+            snapThresholdPx = 36f
+        )
+        assertEquals(200f, sx, 0.01f)
+        assertEquals(456f, sy, 0.01f)
+    }
+
+    @Test
+    fun normalizeAndMaterializeElementStrokes_preservesDimensionsAndOffsets() {
+        val raw = listOf(
+            InkStroke(
+                pen = PenType.BALLPOINT,
+                color = 0xFF000000.toInt(),
+                width = 4f,
+                points = listOf(InkPoint(120f, 200f, 0.5f), InkPoint(180f, 250f, 0.5f))
+            )
+        )
+        val (norm, w, h) = normalizeStrokesForElement(raw)
+        assertEquals(60f, w, 0.01f)
+        assertEquals(50f, h, 0.01f)
+        assertEquals(0f, norm[0].points[0].x, 0.01f)
+        assertEquals(0f, norm[0].points[0].y, 0.01f)
+
+        val placed = materializeElementStrokes(norm, 30f, 40f)
+        assertEquals(30f, placed[0].points[0].x, 0.01f)
+        assertEquals(90f, placed[0].points[1].x, 0.01f)
+        assertEquals(90f, placed[0].points[1].y, 0.01f)
+    }
+
+    @Test
+    fun findBacklinksForNote_detectsIdLinksAndWikiRefsWhileIgnoringSelfAndTrash() {
+        val target = com.daniellucas.dlnotes.data.Note(id = "note-target", title = "Direito Tributário")
+        val refById = com.daniellucas.dlnotes.data.Note(
+            id = "note-a",
+            title = "Resumo CTN",
+            attachments = "[{\"type\":\"link\",\"targetNoteId\":\"note-target\"}]"
+        )
+        val refByWiki = com.daniellucas.dlnotes.data.Note(
+            id = "note-b",
+            title = "Revisão Geral",
+            content = "Ver também [[Direito Tributário]]"
+        )
+        val trashed = com.daniellucas.dlnotes.data.Note(
+            id = "note-c",
+            title = "Apagada",
+            content = "dlnotes://note/note-target",
+            deletedAt = 123456L
+        )
+        val unrelated = com.daniellucas.dlnotes.data.Note(id = "note-d", title = "Outra", content = "Nada")
+        val result = findBacklinksForNote(target.id, target.title, listOf(target, refById, refByWiki, trashed, unrelated))
+        assertEquals(setOf("note-a", "note-b"), result.map { it.id }.toSet())
+    }
 }

@@ -688,7 +688,7 @@ fun ImageAttachmentView(
             else -> Alignment.CenterHorizontally
         }
     ) {
-        // Barra flutuante estilo Samsung Notes quando a imagem está selecionada
+        // Barra flutuante quando a imagem está selecionada
         if (editable && selected) {
             Surface(
                 shape = CircleShape,
@@ -793,7 +793,7 @@ fun ImageAttachmentView(
                 )
 
                 if (editable && selected) {
-                    // Função auxiliar para alças de redimensionamento nos cantos e laterais (estilo Samsung Notes)
+                    // Função auxiliar para alças de redimensionamento nos cantos e laterais
                     @Composable
                     fun ResizeHandle(alignment: Alignment, sign: Float) {
                         Box(
@@ -946,7 +946,7 @@ fun ImageCropDialog(
                     }
                 }
 
-                // Área central interativa com a imagem e a grade de corte estilo Samsung Notes
+                // Área central interativa com a imagem e a grade de corte
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -1057,7 +1057,7 @@ fun ImageCropDialog(
                                 // Moldura branca do recorte
                                 drawRect(Color.White, Offset(lx, ty), Size(cw, ch), style = Stroke(width = 2.dp.toPx()))
 
-                                // Cantoneiras em L estilo Samsung Notes
+                                // Cantoneiras em L para o recorte
                                 val cornerLen = 20.dp.toPx()
                                 val cornerStroke = 4.dp.toPx()
                                 // Top-Left
@@ -1077,7 +1077,7 @@ fun ImageCropDialog(
                     }
                 }
 
-                // Proporções e rotação estilo Samsung Notes
+                // Proporções e rotação da imagem
                 Row(
                     Modifier
                         .fillMaxWidth()

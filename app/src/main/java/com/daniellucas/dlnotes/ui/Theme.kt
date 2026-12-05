@@ -86,7 +86,7 @@ val FolderColors = listOf(
 
 data class NoteCoverStyle(val name: String, val top: Color, val bottom: Color, val spine: Color)
 
-/** Capas de caderno estilo Samsung Notes (0 = sem capa). */
+/** Capas de caderno personalizáveis (0 = sem capa). */
 val NoteCovers = listOf(
     NoteCoverStyle("Sem capa", Color.Unspecified, Color.Unspecified, Color.Unspecified),
     NoteCoverStyle("Índigo", Color(0xFF4338CA), Color(0xFF312E81), Color(0xFF1E1B4B)),

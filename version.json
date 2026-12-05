@@ -1,7 +1,7 @@
 {
-  "versionCode": 92,
-  "versionName": "1.0.8",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.8-Teste.apk",
+  "versionCode": 93,
+  "versionName": "1.0.9",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.9-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.8 — Pacote Samsung Notes+ Ultra-Premium\n• Inserir folha Pautada, Lisa, Quadriculada, Pontilhada ou Cornell no meio de qualquer PDF (1, 2, 3 ou 5 folhas, antes ou depois da página atual — incluso na exportação!)\n• Cursor inteligente no modo teclado: tocar em qualquer altura da folha posiciona o cursor no início exato daquela linha\n• Cor de fundo da folha personalizável (14 presets + seletor RGB livre #HEX), inversão automática de tinta no Papel Escuro e prévia real nos cartões da tela inicial\n• Exportar como Imagem Única Contínua (Long PNG), Trava de Zoom com selo discreto, Ferramenta 'Adicionar espaço vertical', Alinhar escrita no Laço (Straighten), Barra de Símbolos Jurídicos/Matemáticos (§, ±, √), Atalho na tela inicial e Duplicar/Limpar página atual"
+  "changelog": "DL Notes v1.0.9 — Pacote Estudo, Áudio & Multi-abas\n• Abas de Notas no Editor: mantenha até 5 cadernos/PDFs abertos ao mesmo tempo e alterne em 1 toque\n• Tela Dividida aprimorada: divisor arrastável para ajustar a proporção e botão Inverter Lados (⇄)\n• Leitura em Voz Alta (TTS) para notas e páginas de PDF com controle de velocidade (0.75x a 2x) + Ditado por Voz (microfone na barra do teclado)\n• Régua Virtual interativa (0°–90°) com giro de 2 dedos e encaixe automático dos traços\n• Biblioteca de Elementos vetorial, Backlinks (notas que apontam para esta), Painel de Progresso de Estudo (Sequência/Streak) e Sons Ambiente offline no Pomodoro (Ruído Marrom, Branco e Chuva)\n• Miniaturas do PDF com identificação do tipo de folha inserida (Pautada, Lisa, Quadriculada, Pontilhada, Cornell) e botão rápido (+ Folha) logo após as setas\n• Contraste automático de texto em folhas escuras/claras personalizadas e destaque visual para Audio Bookmarks"
 }
