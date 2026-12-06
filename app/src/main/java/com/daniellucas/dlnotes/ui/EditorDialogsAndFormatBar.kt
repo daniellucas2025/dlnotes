@@ -489,10 +489,6 @@ internal fun FormatToolbar(
         ToggleIcon(Icons.AutoMirrored.Filled.FormatListBulleted, "Marcadores", rich.isUnorderedList) { rich.toggleUnorderedList() }
         ToggleIcon(Icons.Default.FormatListNumbered, "Numeração", rich.isOrderedList) { rich.toggleOrderedList() }
         IconButton(
-            onClick = { rich.addTextAfterSelection("☐ ") },
-            modifier = Modifier.size(32.dp)
-        ) { Icon(Icons.Default.CheckBox, "Inserir item de checklist", Modifier.size(18.dp)) }
-        IconButton(
             onClick = { rich.addTextAfterSelection("    ") },
             modifier = Modifier.size(32.dp)
         ) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Aumentar recuo", Modifier.size(18.dp)) }

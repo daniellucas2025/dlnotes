@@ -377,4 +377,25 @@ class DLNotesCoreUnitTest {
         assertEquals(normal, slow * 2f, 0.01f)
         assertEquals(fast, normal * 2f, 0.01f)
     }
+
+    @Test
+    fun tableItem_serializationPreservesPositionAndCustomColumnRowSizes() {
+        val table = NoteAttachment.TableItem(
+            id = "tbl-1",
+            pageIndex = 2,
+            rows = listOf(listOf("Matéria", "Peso"), listOf("Dir. Const.", "2")),
+            xNorm = 0.12f,
+            yNorm = 0.35f,
+            widthFraction = 0.78f,
+            colWeights = listOf(1.8f, 0.7f),
+            rowHeights = listOf(44f, 62f)
+        )
+        val raw = serializeAttachments(listOf(table))
+        val parsed = deserializeAttachments(raw).filterIsInstance<NoteAttachment.TableItem>().single()
+        assertEquals(0.12f, parsed.xNorm, 0.001f)
+        assertEquals(0.35f, parsed.yNorm, 0.001f)
+        assertEquals(0.78f, parsed.widthFraction, 0.001f)
+        assertEquals(listOf(1.8f, 0.7f), parsed.colWeights)
+        assertEquals(listOf(44f, 62f), parsed.rowHeights)
+    }
 }

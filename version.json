@@ -1,7 +1,7 @@
 {
-  "versionCode": 96,
-  "versionName": "1.0.12",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.12-Teste.apk",
+  "versionCode": 97,
+  "versionName": "1.0.13",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.13-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.12 — Teleprompter no TTS + 7 Correções de Acabamento\n• Rolagem Automática (Teleprompter) no Modo Leitura em Voz Alta: ative a descida automática suave da página enquanto o áudio lê, com velocidade personalizável (0.4x a 3.0x) e pausa inteligente quando você rola manualmente\n• Correção no Modo Apresentação (‹/› agora avança e volta todas as páginas corretamente) e no Recorte de PDF em modo horizontal/2 páginas\n• Miniaturas de folhas virtuais inseridas no PDF agora exibem o desenho real do papel (Pautada, Quadriculada, Pontilhada ou Cornell)\n• Linhas dos papéis pautados/quadriculados/pontilhados adaptam o contraste automaticamente em fundos escuros personalizados\n• Desfazer/Refazer completo (1 toque) para ações em lote: Adicionar Espaço, Endireitar Escrita, Inverter Tinta e Inserir Elemento\n• Fechamento automático da barra de miniaturas ao abrir a Tela Dividida e ajuste de rolagem do cursor na base da folha no modo teclado"
+  "changelog": "DL Notes v1.0.13 — Tabelas Móveis, Tamanhos Personalizáveis & Bloqueio Total de Teclado\n• Tabelas com mobilidade livre na página: arraste pela alça (⠿) para posicionar em qualquer local da folha ou sobre PDFs\n• Personalizar tamanho de cada coluna, altura de cada linha e largura total da tabela (menu ••• → Personalizar tamanhos)\n• Desfazer (↩) e Refazer (↪) completos para alterações na tabela/planilha (edição de células, linhas/colunas, tamanhos, posição e exclusão)\n• Regra reforçada de teclado: nunca abre teclado ao tocar em tabelas, checklists ou caixas de texto no Modo Caneta/Stylus ou com a Mãozinha ativada\n• Removido o botão duplicado de Checklist na barra de formatação do teclado"
 }

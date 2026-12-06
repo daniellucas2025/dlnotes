@@ -4,7 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -111,15 +113,22 @@ fun EditableTableCard(
     editable: Boolean,
     onUpdate: (NoteAttachment.TableItem) -> Unit,
     onDelete: () -> Unit,
+    onDragStart: (() -> Unit)? = null,
+    onDragDelta: ((Float, Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val rows = table.rows.ifEmpty { listOf(listOf("", "")) }
     val colCount = rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
     val normalized = rows.map { r -> if (r.size < colCount) r + List(colCount - r.size) { "" } else r.take(colCount) }
+    val effColWeights = List(colCount) { idx -> table.colWeights.getOrElse(idx) { 1f }.coerceIn(0.4f, 3.0f) }
+    val effRowHeights = List(normalized.size) { idx -> table.rowHeights.getOrElse(idx) { 38f }.coerceIn(28f, 140f) }
     val fillWidthCols = colCount <= 5
     var menuOpen by remember { mutableStateOf(false) }
+    var resizeDialogOpen by remember { mutableStateOf(false) }
+    val curDragStart by rememberUpdatedState(onDragStart)
+    val curDragDelta by rememberUpdatedState(onDragDelta)
 
-    Box(modifier = modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    Box(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top
@@ -140,6 +149,7 @@ fun EditableTableCard(
                     Column(modifier = gridModifier) {
                         normalized.forEachIndexed { rIdx, row ->
                             val isHeader = rIdx == 0
+                            val rowMinH = effRowHeights[rIdx].dp
                             val rowBg = when {
                                 isHeader -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f)
                                 rIdx % 2 == 1 -> MaterialTheme.colorScheme.surface
@@ -149,18 +159,19 @@ fun EditableTableCard(
                                 modifier = if (fillWidthCols) Modifier.fillMaxWidth().height(IntrinsicSize.Min) else Modifier.height(IntrinsicSize.Min)
                             ) {
                                 row.forEachIndexed { cIdx, cellText ->
+                                    val cWeight = effColWeights[cIdx]
                                     val cellMod = if (fillWidthCols) {
-                                        Modifier.weight(1f).fillMaxHeight()
+                                        Modifier.weight(cWeight).fillMaxHeight()
                                     } else {
-                                        Modifier.width(108.dp).fillMaxHeight()
+                                        Modifier.width((108f * cWeight).dp).fillMaxHeight()
                                     }
                                     Box(
                                         modifier = cellMod
-                                            .heightIn(min = 38.dp)
+                                            .heightIn(min = rowMinH)
                                             .background(rowBg)
                                             .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
                                             .padding(
-                                                start = 10.dp,
+                                                start = if (editable && isHeader && cIdx == 0 && onDragDelta != null) 28.dp else 10.dp,
                                                 end = if (editable && isHeader && cIdx == row.lastIndex) 30.dp else 10.dp,
                                                 top = 8.dp,
                                                 bottom = 8.dp
@@ -246,6 +257,37 @@ fun EditableTableCard(
             }
         }
 
+        // Alça discreta de arrastar para mover a tabela livremente pela página
+        if (editable && onDragDelta != null) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 5.dp, start = 4.dp)
+                    .size(24.dp)
+                    .pointerInput(table.id) {
+                        detectDragGestures(
+                            onDragStart = { curDragStart?.invoke() },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                curDragDelta?.invoke(dragAmount.x, dragAmount.y)
+                            }
+                        )
+                    }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Default.DragIndicator,
+                        contentDescription = "Mover tabela",
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
         // Botão discreto de opções da tabela no canto superior direito
         if (editable) {
             Box(
@@ -314,6 +356,14 @@ fun EditableTableCard(
                             }
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text("Personalizar tamanhos (Colunas & Linhas)") },
+                        leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) },
+                        onClick = {
+                            menuOpen = false
+                            resizeDialogOpen = true
+                        }
+                    )
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Excluir tabela", color = MaterialTheme.colorScheme.error) },
@@ -325,6 +375,73 @@ fun EditableTableCard(
                     )
                 }
             }
+        }
+        if (resizeDialogOpen) {
+            var draftWidthFrac by remember(resizeDialogOpen) { mutableFloatStateOf(table.widthFraction) }
+            val draftCols = remember(resizeDialogOpen) { mutableStateListOf<Float>().apply { addAll(effColWeights) } }
+            val draftRows = remember(resizeDialogOpen) { mutableStateListOf<Float>().apply { addAll(effRowHeights) } }
+            AlertDialog(
+                onDismissRequest = { resizeDialogOpen = false },
+                title = { Text("Tamanhos da Tabela", fontWeight = FontWeight.SemiBold) },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Largura total: ${(draftWidthFrac * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        Slider(value = draftWidthFrac, onValueChange = { draftWidthFrac = it }, valueRange = 0.45f..1.0f)
+                        HorizontalDivider()
+                        Text("Largura das Colunas", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        draftCols.forEachIndexed { ci, w ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Col ${ci + 1}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(42.dp))
+                                Slider(
+                                    value = w,
+                                    onValueChange = { draftCols[ci] = it },
+                                    valueRange = 0.45f..2.5f,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(String.format("%.1fx", w), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(34.dp))
+                            }
+                        }
+                        HorizontalDivider()
+                        Text("Altura das Linhas", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        draftRows.forEachIndexed { ri, h ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Lin ${ri + 1}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(42.dp))
+                                Slider(
+                                    value = h,
+                                    onValueChange = { draftRows[ri] = it },
+                                    valueRange = 28f..120f,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text("${h.toInt()}dp", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(38.dp))
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                draftWidthFrac = 0.92f
+                                for (i in draftCols.indices) draftCols[i] = 1f
+                                for (i in draftRows.indices) draftRows[i] = 38f
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Resetar tamanhos padrão") }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        onUpdate(
+                            table.copy(
+                                widthFraction = draftWidthFrac.coerceIn(0.45f, 1.0f),
+                                colWeights = draftCols.toList(),
+                                rowHeights = draftRows.toList()
+                            )
+                        )
+                        resizeDialogOpen = false
+                    }) { Text("Aplicar") }
+                },
+                dismissButton = { TextButton(onClick = { resizeDialogOpen = false }) { Text("Cancelar") } }
+            )
         }
     }
 }

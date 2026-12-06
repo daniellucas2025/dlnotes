@@ -145,6 +145,11 @@ sealed class NoteAttachment {
         val pageIndex: Int = 0,
         val rows: List<List<String>> = listOf(listOf("Coluna 1", "Coluna 2", "Coluna 3"), listOf("", "", ""), listOf("", "", "")),
         val title: String = "",
+        val xNorm: Float = 0.04f,
+        val yNorm: Float = 0.08f,
+        val widthFraction: Float = 0.92f,
+        val colWeights: List<Float> = emptyList(),
+        val rowHeights: List<Float> = emptyList(),
     ) : NoteAttachment()
 }
 
@@ -221,7 +226,19 @@ fun serializeAttachments(list: List<NoteAttachment>): String {
                     for (cell in row) ca.put(cell)
                     ra.put(ca)
                 }
-                o.put("type", "table").put("page", a.pageIndex).put("title", a.title).put("rows", ra)
+                val cw = JSONArray()
+                for (w in a.colWeights) cw.put(w.toDouble())
+                val rh = JSONArray()
+                for (h in a.rowHeights) rh.put(h.toDouble())
+                o.put("type", "table")
+                    .put("page", a.pageIndex)
+                    .put("title", a.title)
+                    .put("rows", ra)
+                    .put("x", a.xNorm.toDouble())
+                    .put("y", a.yNorm.toDouble())
+                    .put("wf", a.widthFraction.toDouble())
+                    .put("cw", cw)
+                    .put("rh", rh)
             }
         }
         arr.put(o)
@@ -325,7 +342,23 @@ fun deserializeAttachments(json: String): List<NoteAttachment> {
                                 add(List(ca.length()) { c -> ca.optString(c, "") })
                             }
                         }.ifEmpty { listOf(listOf("", "")) }
-                        add(NoteAttachment.TableItem(id = id, pageIndex = o.optInt("page", 0), rows = rows, title = o.optString("title", "")))
+                        val cwArr = o.optJSONArray("cw")
+                        val colWeights = if (cwArr != null) List(cwArr.length()) { idx -> cwArr.optDouble(idx, 1.0).toFloat().coerceIn(0.4f, 3.0f) } else emptyList()
+                        val rhArr = o.optJSONArray("rh")
+                        val rowHeights = if (rhArr != null) List(rhArr.length()) { idx -> rhArr.optDouble(idx, 38.0).toFloat().coerceIn(28f, 140f) } else emptyList()
+                        add(
+                            NoteAttachment.TableItem(
+                                id = id,
+                                pageIndex = o.optInt("page", 0),
+                                rows = rows,
+                                title = o.optString("title", ""),
+                                xNorm = o.optDouble("x", 0.04).toFloat().coerceIn(0f, 0.85f),
+                                yNorm = o.optDouble("y", 0.08).toFloat().coerceIn(0f, 0.90f),
+                                widthFraction = o.optDouble("wf", 0.92).toFloat().coerceIn(0.40f, 1.0f),
+                                colWeights = colWeights,
+                                rowHeights = rowHeights,
+                            )
+                        )
                     }
                 }
             }

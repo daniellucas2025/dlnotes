@@ -437,11 +437,40 @@ fun EditorScreen(
     val redoStack = remember { mutableStateListOf<InkStroke>() }
     val batchUndoSnapshots = remember { mutableStateListOf<List<InkStroke>>() }
     val batchRedoSnapshots = remember { mutableStateListOf<List<InkStroke>>() }
+    val tableUndoSnapshots = remember { mutableStateListOf<List<NoteAttachment.TableItem>>() }
+    val tableRedoSnapshots = remember { mutableStateListOf<List<NoteAttachment.TableItem>>() }
+    var lastTableUndoAtMs by remember { mutableLongStateOf(0L) }
     fun pushBatchStrokeUndo() {
         if (batchUndoSnapshots.size >= 15) batchUndoSnapshots.removeAt(0)
         batchUndoSnapshots.add(strokes.toList())
         batchRedoSnapshots.clear()
         redoStack.clear()
+    }
+    fun pushTableUndo(debounce: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (debounce && now - lastTableUndoAtMs < 650L) return
+        lastTableUndoAtMs = now
+        if (tableUndoSnapshots.size >= 25) tableUndoSnapshots.removeAt(0)
+        tableUndoSnapshots.add(attachments.filterIsInstance<NoteAttachment.TableItem>())
+        tableRedoSnapshots.clear()
+    }
+    fun restoreTableSnapshot(target: List<NoteAttachment.TableItem>) {
+        attachments.removeAll { it is NoteAttachment.TableItem }
+        attachments.addAll(target)
+    }
+    fun undoTableEdit(): Boolean {
+        if (tableUndoSnapshots.isEmpty()) return false
+        tableRedoSnapshots.add(attachments.filterIsInstance<NoteAttachment.TableItem>())
+        val prev = tableUndoSnapshots.removeAt(tableUndoSnapshots.lastIndex)
+        restoreTableSnapshot(prev)
+        return true
+    }
+    fun redoTableEdit(): Boolean {
+        if (tableRedoSnapshots.isEmpty()) return false
+        tableUndoSnapshots.add(attachments.filterIsInstance<NoteAttachment.TableItem>())
+        val next = tableRedoSnapshots.removeAt(tableRedoSnapshots.lastIndex)
+        restoreTableSnapshot(next)
+        return true
     }
     LaunchedEffect(splitSecondNoteId) {
         if (splitSecondNoteId != null) pdfSidebarOpen = false
@@ -473,6 +502,13 @@ fun EditorScreen(
     var selectedStrokeIndices by remember { mutableStateOf(emptySet<Int>()) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    // Regra absoluta: nunca exibir teclado no modo Stylus/Caneta, Mãozinha (Pan) ou Leitura
+    LaunchedEffect(mode, readOnlyPanMode) {
+        if (mode != EditorMode.TEXT || readOnlyPanMode) {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+        }
+    }
     val favoritePens = remember {
         mutableStateListOf(
             PenPreset(PenType.BALLPOINT, defaultConfigFor(PenType.BALLPOINT).color, PenWidths[1]),
@@ -766,8 +802,8 @@ fun EditorScreen(
             colorShortcuts = colorShortcuts,
             recentColors = recentColors,
             favorites = favoritePens, hasSelection = selectedStrokeIndices.isNotEmpty(),
-            canUndo = strokes.isNotEmpty() || batchUndoSnapshots.isNotEmpty(),
-            canRedo = redoStack.isNotEmpty() || batchRedoSnapshots.isNotEmpty(),
+            canUndo = strokes.isNotEmpty() || batchUndoSnapshots.isNotEmpty() || tableUndoSnapshots.isNotEmpty(),
+            canRedo = redoStack.isNotEmpty() || batchRedoSnapshots.isNotEmpty() || tableRedoSnapshots.isNotEmpty(),
             onPen = { readOnlyPanMode = false; activePen = it; if (it != PenType.ERASER) penBeforeStylusHold = it; if (it != PenType.LASSO) selectedStrokeIndices = emptySet(); persistPenState() },
             onShape = { activeShape = it },
             onShapeFill = { shapeFill = it },
@@ -843,6 +879,8 @@ fun EditorScreen(
                     strokes.clear(); strokes.addAll(prev)
                 } else if (strokes.isNotEmpty()) {
                     redoStack.add(strokes.removeAt(strokes.lastIndex))
+                } else {
+                    undoTableEdit()
                 }
             },
             onRedo = {
@@ -853,6 +891,8 @@ fun EditorScreen(
                     strokes.clear(); strokes.addAll(next)
                 } else if (redoStack.isNotEmpty()) {
                     strokes.add(redoStack.removeAt(redoStack.lastIndex))
+                } else {
+                    redoTableEdit()
                 }
             },
             onClear = {
@@ -1051,6 +1091,26 @@ fun EditorScreen(
                     }
                 },
                 actions = {
+                    if (mode == EditorMode.TEXT && (tableUndoSnapshots.isNotEmpty() || tableRedoSnapshots.isNotEmpty())) {
+                        TipIconButton("Desfazer na tabela", { undoTableEdit() }, modifier = Modifier.size(actionBtnSize)) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Undo,
+                                "Desfazer na tabela",
+                                modifier = Modifier.size(actionIconSize),
+                                tint = if (tableUndoSnapshots.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            )
+                        }
+                        if (tableRedoSnapshots.isNotEmpty()) {
+                            TipIconButton("Refazer na tabela", { redoTableEdit() }, modifier = Modifier.size(actionBtnSize)) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Redo,
+                                    "Refazer na tabela",
+                                    modifier = Modifier.size(actionIconSize),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides actionBtnSize) {
                     Box {
                         TipIconButton("Inserir na página", { insertMenu = true }, modifier = Modifier.size(actionBtnSize)) { Icon(Icons.Default.AttachFile, "Inserir", modifier = Modifier.size(actionIconSize)) }
@@ -3373,6 +3433,43 @@ fun EditorScreen(
                                         )
                                     }
                                 }
+                                is NoteAttachment.TableItem -> if (att.pageIndex == pageIdx) {
+                                    val allowTableKeyboard = mode == EditorMode.TEXT && !readOnlyPanMode
+                                    val pxX = (att.xNorm * pageBoxSize.width).roundToInt()
+                                    val pxY = (att.yNorm * pageBoxSize.height).roundToInt()
+                                    Box(
+                                        Modifier
+                                            .offset { IntOffset(pxX, pxY) }
+                                            .fillMaxWidth(att.widthFraction.coerceIn(0.45f, 1.0f))
+                                    ) {
+                                        EditableTableCard(
+                                            table = att,
+                                            editable = allowTableKeyboard,
+                                            onUpdate = { updated ->
+                                                val isCellTextOnly = updated.rows.size == att.rows.size &&
+                                                    updated.rows.firstOrNull()?.size == att.rows.firstOrNull()?.size &&
+                                                    updated.colWeights == att.colWeights &&
+                                                    updated.rowHeights == att.rowHeights &&
+                                                    updated.widthFraction == att.widthFraction
+                                                pushTableUndo(debounce = isCellTextOnly)
+                                                val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                if (curIdx >= 0) attachments[curIdx] = updated
+                                            },
+                                            onDelete = {
+                                                pushTableUndo(debounce = false)
+                                                attachments.removeAll { it.id == att.id }
+                                            },
+                                            onDragStart = { pushTableUndo(debounce = false) },
+                                            onDragDelta = { dx, dy ->
+                                                val maxX = (1f - att.widthFraction).coerceAtLeast(0f)
+                                                val nx = (att.xNorm + dx / pageBoxSize.width.coerceAtLeast(1)).coerceIn(0f, maxX)
+                                                val ny = (att.yNorm + dy / pageBoxSize.height.coerceAtLeast(1)).coerceIn(0f, 0.92f)
+                                                val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                if (curIdx >= 0) attachments[curIdx] = att.copy(xNorm = nx, yNorm = ny)
+                                            }
+                                        )
+                                    }
+                                }
                                 else -> {}
                             }
                         }
@@ -3501,7 +3598,7 @@ fun EditorScreen(
                                     }
 
                                     if (!hasPdf) {
-                                        val editableAtt = mode != EditorMode.READ
+                                        val editableAtt = mode == EditorMode.TEXT && !readOnlyPanMode
                                         attachments.forEachIndexed { idx, item ->
                                             when (item) {
                                                 is NoteAttachment.CheckItem -> CheckAttachmentRow(item, editableAtt,
@@ -3517,16 +3614,13 @@ fun EditorScreen(
                                                 is NoteAttachment.AudioItem -> AudioAttachmentView(item, editableAtt) { attachments.removeAt(idx) }
                                                 is NoteAttachment.ImageItem -> ImageAttachmentView(
                                                     item = item,
-                                                    editable = editableAtt,
+                                                    editable = mode != EditorMode.READ && !readOnlyPanMode,
                                                     onUpdate = { updated -> attachments[idx] = updated },
                                                     onRemove = { attachments.removeAt(idx) }
                                                 )
-                                                is NoteAttachment.TableItem -> EditableTableCard(
-                                                    table = item,
-                                                    editable = editableAtt,
-                                                    onUpdate = { updated -> attachments[idx] = updated },
-                                                    onDelete = { attachments.removeAt(idx) }
-                                                )
+                                                is NoteAttachment.TableItem -> {
+                                                    // Renderizado em FreePageOverlays com mobilidade livre (x, y) pela folha
+                                                }
                                                 else -> {}
                                             }
                                         }
@@ -3598,7 +3692,7 @@ fun EditorScreen(
                                 // Camada de texto, checklists e anexos diretamente SOBRE o PDF (nunca antes nem depois do PDF)
                                 if (idx == 0) {
                                     Column(Modifier.matchParentSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                                        val editableAtt = mode != EditorMode.READ
+                                        val editableAtt = mode == EditorMode.TEXT && !readOnlyPanMode
                                         attachments.forEachIndexed { aIdx, item ->
                                             when (item) {
                                                 is NoteAttachment.CheckItem -> CheckAttachmentRow(item, editableAtt,
@@ -3817,15 +3911,39 @@ fun EditorScreen(
                                             )
                                         }
                                     } else if (att is NoteAttachment.TableItem && att.pageIndex == idx) {
-                                        Box(Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 28.dp)) {
+                                        val allowTableKeyboard = mode == EditorMode.TEXT && !readOnlyPanMode
+                                        val pxX = (att.xNorm * pageBoxSize.width).roundToInt()
+                                        val pxY = (att.yNorm * pageBoxSize.height).roundToInt()
+                                        Box(
+                                            Modifier
+                                                .offset { IntOffset(pxX, pxY) }
+                                                .fillMaxWidth(att.widthFraction.coerceIn(0.45f, 1.0f))
+                                        ) {
                                             EditableTableCard(
                                                 table = att,
-                                                editable = editableOverlay,
+                                                editable = allowTableKeyboard,
                                                 onUpdate = { updated ->
+                                                    val isCellTextOnly = updated.rows.size == att.rows.size &&
+                                                        updated.rows.firstOrNull()?.size == att.rows.firstOrNull()?.size &&
+                                                        updated.colWeights == att.colWeights &&
+                                                        updated.rowHeights == att.rowHeights &&
+                                                        updated.widthFraction == att.widthFraction
+                                                    pushTableUndo(debounce = isCellTextOnly)
                                                     val curIdx = attachments.indexOfFirst { it.id == att.id }
                                                     if (curIdx >= 0) attachments[curIdx] = updated
                                                 },
-                                                onDelete = { attachments.removeAll { it.id == att.id } }
+                                                onDelete = {
+                                                    pushTableUndo(debounce = false)
+                                                    attachments.removeAll { it.id == att.id }
+                                                },
+                                                onDragStart = { pushTableUndo(debounce = false) },
+                                                onDragDelta = { dx, dy ->
+                                                    val maxX = (1f - att.widthFraction).coerceAtLeast(0f)
+                                                    val nx = (att.xNorm + dx / pageBoxSize.width.coerceAtLeast(1)).coerceIn(0f, maxX)
+                                                    val ny = (att.yNorm + dy / pageBoxSize.height.coerceAtLeast(1)).coerceIn(0f, 0.92f)
+                                                    val curIdx = attachments.indexOfFirst { it.id == att.id }
+                                                    if (curIdx >= 0) attachments[curIdx] = att.copy(xNorm = nx, yNorm = ny)
+                                                }
                                             )
                                         }
                                     }
