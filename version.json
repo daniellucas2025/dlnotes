@@ -1,7 +1,7 @@
 {
-  "versionCode": 95,
-  "versionName": "1.0.11",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.11-Teste.apk",
+  "versionCode": 96,
+  "versionName": "1.0.12",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.12-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.11 — Fluidez na Tela Dividida & Retomada de Página\n• Tela Dividida totalmente otimizada: renderização sob demanda via LazyColumn (abre PDFs e notas do app instantaneamente, sem travar nem carregar todas as páginas de uma vez), suporte instantâneo a folhas virtuais inseridas, contador de página (X/N) e busca rápida no seletor\n• Nova opção nas Configurações (Notas Novas & Papel → Continuar de onde parou): escolha entre reabrir notas e PDFs na última página em que estava editando ou sempre na 1ª página\n• Removida a barra de abas do editor para deixar a interface ainda mais limpa e objetiva"
+  "changelog": "DL Notes v1.0.12 — Teleprompter no TTS + 7 Correções de Acabamento\n• Rolagem Automática (Teleprompter) no Modo Leitura em Voz Alta: ative a descida automática suave da página enquanto o áudio lê, com velocidade personalizável (0.4x a 3.0x) e pausa inteligente quando você rola manualmente\n• Correção no Modo Apresentação (‹/› agora avança e volta todas as páginas corretamente) e no Recorte de PDF em modo horizontal/2 páginas\n• Miniaturas de folhas virtuais inseridas no PDF agora exibem o desenho real do papel (Pautada, Quadriculada, Pontilhada ou Cornell)\n• Linhas dos papéis pautados/quadriculados/pontilhados adaptam o contraste automaticamente em fundos escuros personalizados\n• Desfazer/Refazer completo (1 toque) para ações em lote: Adicionar Espaço, Endireitar Escrita, Inverter Tinta e Inserir Elemento\n• Fechamento automático da barra de miniaturas ao abrir a Tela Dividida e ajuste de rolagem do cursor na base da folha no modo teclado"
 }

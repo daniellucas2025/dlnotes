@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalConfiguration
@@ -209,6 +210,8 @@ fun EditorScreen(
     var ttsReadingParagraphIdx by remember { mutableIntStateOf(0) }
     var ttsPickPageDialog by remember { mutableStateOf(false) }
     var ttsAutoAdvanceTick by remember { mutableIntStateOf(0) }
+    var ttsAutoScrollEnabled by remember { mutableStateOf(false) }
+    var ttsAutoScrollSpeed by remember { mutableFloatStateOf(1.0f) }
     val ttsController = remember {
         TtsReaderController(
             context = ctx,
@@ -432,6 +435,17 @@ fun EditorScreen(
     // Estado da S Pen / Caneta com configuração independente por ferramenta
     val strokes = remember { mutableStateListOf<InkStroke>() }
     val redoStack = remember { mutableStateListOf<InkStroke>() }
+    val batchUndoSnapshots = remember { mutableStateListOf<List<InkStroke>>() }
+    val batchRedoSnapshots = remember { mutableStateListOf<List<InkStroke>>() }
+    fun pushBatchStrokeUndo() {
+        if (batchUndoSnapshots.size >= 15) batchUndoSnapshots.removeAt(0)
+        batchUndoSnapshots.add(strokes.toList())
+        batchRedoSnapshots.clear()
+        redoStack.clear()
+    }
+    LaunchedEffect(splitSecondNoteId) {
+        if (splitSecondNoteId != null) pdfSidebarOpen = false
+    }
     var activePen by remember { mutableStateOf(PenType.BALLPOINT) }
     var penBeforeStylusHold by remember { mutableStateOf(PenType.BALLPOINT) }
     var activeShape by remember { mutableStateOf(DrawShape.FREE) }
@@ -752,7 +766,8 @@ fun EditorScreen(
             colorShortcuts = colorShortcuts,
             recentColors = recentColors,
             favorites = favoritePens, hasSelection = selectedStrokeIndices.isNotEmpty(),
-            canUndo = strokes.isNotEmpty(), canRedo = redoStack.isNotEmpty(),
+            canUndo = strokes.isNotEmpty() || batchUndoSnapshots.isNotEmpty(),
+            canRedo = redoStack.isNotEmpty() || batchRedoSnapshots.isNotEmpty(),
             onPen = { readOnlyPanMode = false; activePen = it; if (it != PenType.ERASER) penBeforeStylusHold = it; if (it != PenType.LASSO) selectedStrokeIndices = emptySet(); persistPenState() },
             onShape = { activeShape = it },
             onShapeFill = { shapeFill = it },
@@ -820,8 +835,26 @@ fun EditorScreen(
                 strokes.clear(); strokes.addAll(toKeep)
                 selectedStrokeIndices = emptySet()
             },
-            onUndo = { selectedStrokeIndices = emptySet(); if (strokes.isNotEmpty()) redoStack.add(strokes.removeAt(strokes.lastIndex)) },
-            onRedo = { selectedStrokeIndices = emptySet(); if (redoStack.isNotEmpty()) strokes.add(redoStack.removeAt(redoStack.lastIndex)) },
+            onUndo = {
+                selectedStrokeIndices = emptySet()
+                if (batchUndoSnapshots.isNotEmpty()) {
+                    batchRedoSnapshots.add(strokes.toList())
+                    val prev = batchUndoSnapshots.removeAt(batchUndoSnapshots.lastIndex)
+                    strokes.clear(); strokes.addAll(prev)
+                } else if (strokes.isNotEmpty()) {
+                    redoStack.add(strokes.removeAt(strokes.lastIndex))
+                }
+            },
+            onRedo = {
+                selectedStrokeIndices = emptySet()
+                if (batchRedoSnapshots.isNotEmpty()) {
+                    batchUndoSnapshots.add(strokes.toList())
+                    val next = batchRedoSnapshots.removeAt(batchRedoSnapshots.lastIndex)
+                    strokes.clear(); strokes.addAll(next)
+                } else if (redoStack.isNotEmpty()) {
+                    strokes.add(redoStack.removeAt(redoStack.lastIndex))
+                }
+            },
             onClear = {
                 selectedStrokeIndices = emptySet()
                 if (eraseHighlighterOnly) {
@@ -1505,6 +1538,7 @@ fun EditorScreen(
                                     DropdownMenuItem({ Text("Adicionar espaço vertical") }, leadingIcon = { Icon(Icons.Default.Expand, null) },
                                         onClick = {
                                             moreMenu = false; moreSubmenu = null
+                                            pushBatchStrokeUndo()
                                             insertSpaceLineY = 360f
                                             insertSpaceMode = true
                                         })
@@ -2796,7 +2830,8 @@ fun EditorScreen(
                                             Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Box(Modifier.fillMaxWidth().height(112.dp).clip(MaterialTheme.shapes.extraSmall).background(Color.White)) {
                                                     if (spec.srcPage < 0) {
-                                                        PaperBackground(paper, Modifier.matchParentSize(), customSpec = n.paper)
+                                                        val vThumbTpl = virtualPaperTemplateFor(spec.srcPage, paper)
+                                                        PaperBackground(vThumbTpl, Modifier.matchParentSize(), customSpec = vThumbTpl.name)
                                                     } else {
                                                         val cacheKey = "${pdf.path}:${spec.srcPage}:${spec.rotation}"
                                                         var thumbBmp by remember(cacheKey) { mutableStateOf(thumbCache.get(cacheKey)) }
@@ -3178,6 +3213,12 @@ fun EditorScreen(
                         }
                         runCatching { bodyFocus.requestFocus() }
                         keyboard?.show()
+                        // Mantém o cursor visível acima da barra de formatação ao tocar perto da base da tela
+                        if (boxSize.height > 0 && tapY > boxSize.height * 0.65f) {
+                            scope.launch {
+                                runCatching { listState.scrollBy(lineStepPx * 2.5f) }
+                            }
+                        }
                     }
 
                     val bottomHoldConn = remember(hasPdf, pdfItems.size, settings.pageStyle, pullThresholdPx) {
@@ -3391,7 +3432,13 @@ fun EditorScreen(
                                     }
                             ) {
                                 if (!hasPdf) {
-                                    PaperBackground(paper, Modifier.matchParentSize(), customSpec = n.paper, pageIndex = notePages.firstOrNull() ?: 0)
+                                    PaperBackground(
+                                        paper,
+                                        Modifier.matchParentSize(),
+                                        customSpec = n.paper,
+                                        pageIndex = notePages.firstOrNull() ?: 0,
+                                        darkPaperOverride = if (n.color == 0) null else isDarkCustomPaper
+                                    )
                                 }
                                 Column(Modifier.fillMaxWidth()) {
                                     val hasMedia = attachments.any { it is NoteAttachment.PdfItem || it is NoteAttachment.ImageItem }
@@ -3873,7 +3920,13 @@ fun EditorScreen(
                                         }
                                 ) {
                                     Box(Modifier.fillMaxSize()) {
-                                        PaperBackground(paper, Modifier.matchParentSize(), customSpec = n.paper, pageIndex = tplPageIdx)
+                                        PaperBackground(
+                                            paper,
+                                            Modifier.matchParentSize(),
+                                            customSpec = n.paper,
+                                            pageIndex = tplPageIdx,
+                                            darkPaperOverride = if (n.color == 0) null else isDarkCustomPaper
+                                        )
                                         FreePageOverlays(pageIdx = realPageIdx, pageBoxSize = subPageSize)
                                         if (settings.pageStyle == PageStyle.PAGES) {
                                             Text(
@@ -4199,6 +4252,7 @@ fun EditorScreen(
                                 }
                                 IconButton(
                                     onClick = {
+                                        pushBatchStrokeUndo()
                                         val aligned = straightenSelectedStrokes(strokes.toList(), selectedStrokeIndices)
                                         strokes.clear()
                                         strokes.addAll(aligned)
@@ -4377,7 +4431,7 @@ fun EditorScreen(
                     PdfSnapshotOverlay(
                         onCropDone = { l, t, r, b ->
                             snapshotMode = false
-                            val curPageIdx = (targetPdfSearchPage ?: activePageIndex).coerceIn(0, (pdfPageEntries.size - 1).coerceAtLeast(0))
+                            val curPageIdx = currentVisiblePdfPage.coerceIn(0, (pdfPageEntries.size - 1).coerceAtLeast(0))
                             val entry = pdfPageEntries.getOrNull(curPageIdx)
                             if (entry != null) {
                                 scope.launch {
@@ -4401,16 +4455,22 @@ fun EditorScreen(
                         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             IconButton(
                                 onClick = {
-                                    val cur = targetPdfSearchPage ?: 0
-                                    if (cur > 0) targetPdfSearchPage = cur - 1
+                                    val cur = currentVisiblePdfPage.coerceAtLeast(0)
+                                    if (cur > 0) {
+                                        currentVisiblePdfPage = cur - 1
+                                        targetPdfSearchPage = cur - 1
+                                    }
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) { Icon(Icons.Default.ChevronLeft, "Página anterior") }
                             Text("Apresentação • Laser", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             IconButton(
                                 onClick = {
-                                    val cur = targetPdfSearchPage ?: 0
-                                    if (cur < pdfPageEntries.lastIndex) targetPdfSearchPage = cur + 1
+                                    val cur = currentVisiblePdfPage.coerceAtLeast(0)
+                                    if (cur < pdfPageEntries.lastIndex) {
+                                        currentVisiblePdfPage = cur + 1
+                                        targetPdfSearchPage = cur + 1
+                                    }
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) { Icon(Icons.Default.ChevronRight, "Próxima página") }
@@ -4860,6 +4920,7 @@ fun EditorScreen(
                             }
                         },
                         onInvertInkNow = {
+                            pushBatchStrokeUndo()
                             for (i in strokes.indices) {
                                 val s = strokes[i]
                                 if (s.pen != PenType.HIGHLIGHTER && s.pen != PenType.TAPE) {
@@ -5170,6 +5231,23 @@ fun EditorScreen(
                         "Ler a partir da Pág. ${currentVisiblePdfPage + 1}"
                     } else null
 
+                    // Rolagem automática suave (Teleprompter) enquanto a leitura em voz alta está tocando
+                    LaunchedEffect(ttsVisible, ttsSpeaking, ttsAutoScrollEnabled, ttsAutoScrollSpeed, pdfScrollHorizontal, twoPageSpread) {
+                        if (ttsVisible && ttsSpeaking && ttsAutoScrollEnabled && !(hasPdf && (pdfScrollHorizontal || twoPageSpread))) {
+                            val frameMs = 24L
+                            while (ttsVisible && ttsSpeaking && ttsAutoScrollEnabled) {
+                                if (listState.isScrollInProgress) {
+                                    // Respeita o toque manual do usuário sem brigar com o dedo
+                                    kotlinx.coroutines.delay(900L)
+                                } else {
+                                    val delta = computeAutoScrollDeltaPx(ttsAutoScrollSpeed, frameMs, density.density)
+                                    runCatching { listState.scrollBy(delta) }
+                                    kotlinx.coroutines.delay(frameMs)
+                                }
+                            }
+                        }
+                    }
+
                     TtsFloatingBar(
                         label = ttsLabel,
                         isSpeaking = ttsSpeaking,
@@ -5177,6 +5255,10 @@ fun EditorScreen(
                         canPrev = if (hasPdf) ttsReadingPageIdx > 0 else ttsReadingParagraphIdx > 0,
                         canNext = if (hasPdf) ttsReadingPageIdx < totalPdfPgs - 1 else ttsReadingParagraphIdx < (noteParasCount - 1),
                         visiblePagePrompt = visibleMismatchPrompt,
+                        autoScrollEnabled = ttsAutoScrollEnabled,
+                        autoScrollSpeed = ttsAutoScrollSpeed,
+                        onToggleAutoScroll = { ttsAutoScrollEnabled = !ttsAutoScrollEnabled },
+                        onAutoScrollSpeedChange = { ttsAutoScrollSpeed = it },
                         onPrev = {
                             if (hasPdf) launchPdfPageTts(ttsReadingPageIdx - 1, scrollToPage = true)
                             else launchNoteParagraphTts(ttsReadingParagraphIdx - 1)
@@ -5422,6 +5504,7 @@ fun EditorScreen(
         SavedElementsDialog(
             context = ctx,
             onInsert = { el ->
+                pushBatchStrokeUndo()
                 val targetY = currentVisiblePdfPage.coerceAtLeast(0) * 1400f + 180f
                 val placed = materializeElementStrokes(el.strokes, 90f, targetY)
                 strokes.addAll(placed)

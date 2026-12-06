@@ -588,6 +588,21 @@ class TtsReaderController(
     }
 }
 
+/**
+ * Calcula quantos pixels a página deve deslizar por frame no modo de rolagem automática do TTS.
+ * Base: 28 dp/seg no multiplicador 1.0x (ajustável de 0.3x a 4.0x). Função pura testável.
+ */
+fun computeAutoScrollDeltaPx(
+    speedMultiplier: Float,
+    frameMs: Long,
+    densityScale: Float
+): Float {
+    val safeSpeed = speedMultiplier.coerceIn(0.3f, 4.0f)
+    val safeFrameSec = (frameMs.coerceIn(8L, 100L)) / 1000f
+    val baseDpPerSec = 28f
+    return baseDpPerSec * safeSpeed * densityScale.coerceAtLeast(1f) * safeFrameSec
+}
+
 @Composable
 fun TtsFloatingBar(
     label: String,
@@ -596,6 +611,10 @@ fun TtsFloatingBar(
     canPrev: Boolean = false,
     canNext: Boolean = false,
     visiblePagePrompt: String? = null,
+    autoScrollEnabled: Boolean = false,
+    autoScrollSpeed: Float = 1.0f,
+    onToggleAutoScroll: () -> Unit = {},
+    onAutoScrollSpeedChange: (Float) -> Unit = {},
     onPrev: () -> Unit = {},
     onNext: () -> Unit = {},
     onJumpToVisiblePage: () -> Unit = {},
@@ -605,6 +624,7 @@ fun TtsFloatingBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showScrollSlider by remember { mutableStateOf(false) }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(24.dp),
@@ -635,19 +655,19 @@ fun TtsFloatingBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .widthIn(max = 128.dp)
+                        .widthIn(max = 122.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .let { m -> if (onPickStartPage != null) m.clickable(onClick = onPickStartPage) else m }
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
                 if (canPrev || canNext) {
-                    IconButton(onClick = onPrev, enabled = canPrev, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = onPrev, enabled = canPrev, modifier = Modifier.size(26.dp)) {
                         Icon(Icons.Default.SkipPrevious, "Anterior", modifier = Modifier.size(18.dp))
                     }
                 }
                 FilledTonalIconButton(
                     onClick = onTogglePlay,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
                         if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow,
@@ -656,7 +676,7 @@ fun TtsFloatingBar(
                     )
                 }
                 if (canPrev || canNext) {
-                    IconButton(onClick = onNext, enabled = canNext, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = onNext, enabled = canNext, modifier = Modifier.size(26.dp)) {
                         Icon(Icons.Default.SkipNext, "Próxima", modifier = Modifier.size(18.dp))
                     }
                 }
@@ -673,6 +693,45 @@ fun TtsFloatingBar(
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                     )
                 }
+                // Botão de Rolagem Automática (Teleprompter)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (autoScrollEnabled) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                    modifier = Modifier.clickable {
+                        if (!autoScrollEnabled) {
+                            onToggleAutoScroll()
+                            showScrollSlider = true
+                        } else if (!showScrollSlider) {
+                            showScrollSlider = true
+                        } else {
+                            showScrollSlider = false
+                            onToggleAutoScroll()
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.KeyboardDoubleArrowDown,
+                            contentDescription = "Rolagem automática",
+                            tint = if (autoScrollEnabled) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        if (autoScrollEnabled) {
+                            Text(
+                                text = String.format(Locale.US, "%.1fx", autoScrollSpeed),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+                }
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier.size(26.dp)
@@ -682,6 +741,38 @@ fun TtsFloatingBar(
                         contentDescription = "Fechar leitura",
                         modifier = Modifier.size(16.dp)
                     )
+                }
+            }
+            if (autoScrollEnabled && showScrollSlider) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 290.dp)
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        "Descida:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Slider(
+                        value = autoScrollSpeed,
+                        onValueChange = onAutoScrollSpeedChange,
+                        valueRange = 0.4f..3.0f,
+                        modifier = Modifier.weight(1f).height(26.dp)
+                    )
+                    TextButton(
+                        onClick = {
+                            onToggleAutoScroll()
+                            showScrollSlider = false
+                        },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(24.dp)
+                    ) {
+                        Text("Off", fontSize = 11.sp)
+                    }
                 }
             }
             if (visiblePagePrompt != null) {

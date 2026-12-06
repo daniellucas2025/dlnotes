@@ -119,7 +119,7 @@ import java.util.Date
 
 
 @Composable
-fun PaperBackground(t: PaperTemplate, modifier: Modifier, customSpec: String = "", pageIndex: Int = 0, previewMode: Boolean = false) {
+fun PaperBackground(t: PaperTemplate, modifier: Modifier, customSpec: String = "", pageIndex: Int = 0, previewMode: Boolean = false, darkPaperOverride: Boolean? = null) {
     if (customSpec.startsWith("custom_img:") || customSpec.startsWith("custom_pdf:") || customSpec.startsWith("asset_pdf:")) {
         val ctx = LocalContext.current
         val isAssetPdf = customSpec.startsWith("asset_pdf:")
@@ -172,7 +172,7 @@ fun PaperBackground(t: PaperTemplate, modifier: Modifier, customSpec: String = "
         return
     }
     val onBg = MaterialTheme.colorScheme.onBackground
-    val isDarkBg = (onBg.red + onBg.green + onBg.blue) / 3f > 0.5f
+    val isDarkBg = darkPaperOverride ?: ((onBg.red + onBg.green + onBg.blue) / 3f > 0.5f)
     val line = if (isDarkBg) Color.White.copy(alpha = 0.16f) else Color(0xFF475569).copy(alpha = 0.24f)
     val accent = MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkBg) 0.42f else 0.35f)
     Canvas(modifier) {

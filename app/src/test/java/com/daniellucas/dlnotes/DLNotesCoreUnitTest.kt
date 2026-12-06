@@ -367,4 +367,14 @@ class DLNotesCoreUnitTest {
         val paras = splitNoteParagraphs("  Linha 1 \n\n\n Linha 2 \n   \nLinha 3")
         assertEquals(listOf("Linha 1", "Linha 2", "Linha 3"), paras)
     }
+
+    @Test
+    fun computeAutoScrollDeltaPx_scalesLinearlyWithSpeedAndDensity() {
+        val slow = computeAutoScrollDeltaPx(speedMultiplier = 0.5f, frameMs = 50L, densityScale = 2f)
+        val normal = computeAutoScrollDeltaPx(speedMultiplier = 1.0f, frameMs = 50L, densityScale = 2f)
+        val fast = computeAutoScrollDeltaPx(speedMultiplier = 2.0f, frameMs = 50L, densityScale = 2f)
+        assertTrue(slow > 0f)
+        assertEquals(normal, slow * 2f, 0.01f)
+        assertEquals(fast, normal * 2f, 0.01f)
+    }
 }
