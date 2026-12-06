@@ -660,6 +660,14 @@ fun SettingsScreen(vm: NotesViewModel, onBack: () -> Unit, onTrash: () -> Unit) 
                             folders.firstOrNull { it.id == s.defaultFolderId }?.name ?: "Todas as notas",
                             listOf("Todas as notas") + folders.map { it.name }
                         ) { i -> set { it.copy(defaultFolderId = if (i == 0) null else folders[i - 1].id) } }
+                        HorizontalDivider()
+                        Section("Ao abrir nota ou PDF")
+                        Switch(
+                            "Continuar de onde parou",
+                            if (s.reopenAtLastPage) "Abre automaticamente na última página em que você estava editando"
+                            else "Abre sempre na 1ª página ao entrar na nota ou PDF",
+                            s.reopenAtLastPage
+                        ) { v -> set { it.copy(reopenAtLastPage = v) } }
                     }
 
                     SettingsCategory.PEN_PDF_MINDMAP -> {

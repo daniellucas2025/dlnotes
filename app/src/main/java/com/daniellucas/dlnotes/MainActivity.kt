@@ -229,19 +229,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                val openNoteTabIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
                 NavHost(nav, startDestination = if (shared != null) "editor/new?shared=1" else "list") {
                     composable("list") {
                         NoteListScreen(vm,
                             onOpen = { id ->
                                 val isMap = vm.notes.value.firstOrNull { it.id == id }?.docType == "MINDMAP"
-                                if (isMap) nav.navigate("mindmap/$id") else {
-                                    if (id !in openNoteTabIds) {
-                                        if (openNoteTabIds.size >= 5) openNoteTabIds.removeAt(0)
-                                        openNoteTabIds.add(id)
-                                    }
-                                    nav.navigate("editor/$id")
-                                }
+                                if (isMap) nav.navigate("mindmap/$id") else nav.navigate("editor/$id")
                             },
                             onNew = { nav.navigate("editor/new") },
                             onNewMindMap = { tplId -> nav.navigate("mindmap/new?template=$tplId") },
@@ -251,42 +244,10 @@ class MainActivity : ComponentActivity() {
                     composable("editor/{id}?shared={shared}") { e ->
                         val id = e.arguments?.getString("id")!!
                         val initial = if (e.arguments?.getString("shared") == "1") shared else null
-                        val currentTabId = id.takeIf { it != "new" }
-                        androidx.compose.runtime.LaunchedEffect(currentTabId) {
-                            if (currentTabId != null && currentTabId !in openNoteTabIds) {
-                                if (openNoteTabIds.size >= 5) openNoteTabIds.removeAt(0)
-                                openNoteTabIds.add(currentTabId)
-                            }
-                        }
-                        EditorScreen(vm, noteId = currentTabId, initialText = initial,
-                            openTabIds = openNoteTabIds.toList(),
-                            onSelectTab = { tabId ->
-                                nav.navigate("editor/$tabId") { launchSingleTop = true }
-                            },
-                            onCloseTab = { tabId ->
-                                openNoteTabIds.remove(tabId)
-                                if (tabId == currentTabId) {
-                                    val next = openNoteTabIds.lastOrNull()
-                                    if (next != null) nav.navigate("editor/$next") { popUpTo("list") }
-                                    else if (!nav.popBackStack()) nav.navigate("list") { popUpTo(0) }
-                                }
-                            },
-                            onOpenInNewTab = { tabId ->
-                                if (tabId !in openNoteTabIds) {
-                                    if (openNoteTabIds.size >= 5) openNoteTabIds.removeAt(0)
-                                    openNoteTabIds.add(tabId)
-                                }
-                                nav.navigate("editor/$tabId") { launchSingleTop = true }
-                            },
+                        EditorScreen(vm, noteId = id.takeIf { it != "new" }, initialText = initial,
                             onOpenNote = { targetId ->
                                 val isMap = vm.notes.value.firstOrNull { it.id == targetId }?.docType == "MINDMAP"
-                                if (isMap) nav.navigate("mindmap/$targetId") else {
-                                    if (targetId !in openNoteTabIds) {
-                                        if (openNoteTabIds.size >= 5) openNoteTabIds.removeAt(0)
-                                        openNoteTabIds.add(targetId)
-                                    }
-                                    nav.navigate("editor/$targetId")
-                                }
+                                if (isMap) nav.navigate("mindmap/$targetId") else nav.navigate("editor/$targetId")
                             },
                             onOpenMindMap = { mapId -> nav.navigate("mindmap/$mapId") },
                             onBack = { if (!nav.popBackStack()) nav.navigate("list") { popUpTo(0) } })

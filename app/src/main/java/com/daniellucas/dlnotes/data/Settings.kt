@@ -104,6 +104,8 @@ data class AppSettings(
     val availableWorkspaces: String = "Pessoal,Estudos,Trabalho",
     // Boas-vindas (Onboarding)
     val hasSeenOnboarding: Boolean = false,
+    // Reabrir nota/PDF na última página em que estava editando (true) ou sempre na 1ª página (false)
+    val reopenAtLastPage: Boolean = true,
 )
 
 class SettingsRepo(private val ctx: Context) {
@@ -147,6 +149,7 @@ class SettingsRepo(private val ctx: Context) {
         val currentWorkspace = stringPreferencesKey("currentWorkspace")
         val availableWorkspaces = stringPreferencesKey("availableWorkspaces")
         val hasSeenOnboarding = booleanPreferencesKey("hasSeenOnboarding")
+        val reopenAtLastPage = booleanPreferencesKey("reopenAtLastPage")
     }
 
     val flow: Flow<AppSettings> = ctx.store.data.map { p ->
@@ -191,6 +194,7 @@ class SettingsRepo(private val ctx: Context) {
             currentWorkspace = p[K.currentWorkspace] ?: d.currentWorkspace,
             availableWorkspaces = p[K.availableWorkspaces] ?: d.availableWorkspaces,
             hasSeenOnboarding = p[K.hasSeenOnboarding] ?: d.hasSeenOnboarding,
+            reopenAtLastPage = p[K.reopenAtLastPage] ?: d.reopenAtLastPage,
         )
     }
 
@@ -215,5 +219,6 @@ class SettingsRepo(private val ctx: Context) {
         p[K.currentWorkspace] = s.currentWorkspace
         p[K.availableWorkspaces] = s.availableWorkspaces
         p[K.hasSeenOnboarding] = s.hasSeenOnboarding
+        p[K.reopenAtLastPage] = s.reopenAtLastPage
     }
 }

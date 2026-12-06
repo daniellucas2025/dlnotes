@@ -1,7 +1,7 @@
 {
-  "versionCode": 94,
-  "versionName": "1.0.10",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.10-Teste.apk",
+  "versionCode": 95,
+  "versionName": "1.0.11",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.11-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.10 — Leitura em Voz Alta (TTS) Inteligente\n• Correção na detecção da página atual em PDFs (horizontal e vertical) para a leitura começar sempre na página onde você está\n• Controles completos na barra de leitura em voz alta: Página/Trecho Anterior (⏮), Próxima (⏭), toque no rótulo para escolher em qual página começar e botão instantâneo \"Ler a partir da Pág. X\" sempre que você rolar para outra página\n• Avanço automático contínuo de páginas no PDF ao terminar a leitura da página atual\n• Em notas de texto, a leitura começa automaticamente a partir do parágrafo onde está o cursor"
+  "changelog": "DL Notes v1.0.11 — Fluidez na Tela Dividida & Retomada de Página\n• Tela Dividida totalmente otimizada: renderização sob demanda via LazyColumn (abre PDFs e notas do app instantaneamente, sem travar nem carregar todas as páginas de uma vez), suporte instantâneo a folhas virtuais inseridas, contador de página (X/N) e busca rápida no seletor\n• Nova opção nas Configurações (Notas Novas & Papel → Continuar de onde parou): escolha entre reabrir notas e PDFs na última página em que estava editando ou sempre na 1ª página\n• Removida a barra de abas do editor para deixar a interface ainda mais limpa e objetiva"
 }

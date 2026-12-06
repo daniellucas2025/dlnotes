@@ -1100,19 +1100,29 @@ fun SplitNotePickerDialog(
     onDismiss: () -> Unit,
 ) {
     var selectedFolderId by remember { mutableStateOf<String?>(null) }
-    val filtered = remember(notes, selectedFolderId, currentNoteId) {
-        notes.filter { it.id != currentNoteId && (selectedFolderId == null || it.folderId == selectedFolderId) }
+    var searchQuery by remember { mutableStateOf("") }
+    val filtered = remember(notes, selectedFolderId, currentNoteId, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        notes.filter {
+            it.id != currentNoteId &&
+                it.deletedAt == null &&
+                (selectedFolderId == null || it.folderId == selectedFolderId) &&
+                (q.isEmpty() || it.title.lowercase().contains(q) || it.plain.lowercase().contains(q))
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Abrir 2ª nota lado a lado") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onImportPdf, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.FileOpen, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Importar PDF do aparelho para abrir ao lado")
-                }
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Buscar nota ou PDF do app…") },
+                    leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 if (folders.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = selectedFolderId == null, onClick = { selectedFolderId = null }, label = { Text("Todas") })
@@ -1123,22 +1133,40 @@ fun SplitNotePickerDialog(
                 }
                 LazyColumn(Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(filtered, key = { it.id }) { nt ->
+                        val isPdfNote = nt.attachments.contains("\"type\":\"pdf\"")
                         Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                             modifier = Modifier.fillMaxWidth().clickable { onPick(nt) }
                         ) {
-                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Icon(
-                                    if (nt.attachments.contains("\"type\":\"pdf\"")) Icons.Default.PictureAsPdf else Icons.Default.Description,
+                                    if (isPdfNote) Icons.Default.PictureAsPdf else Icons.Default.Description,
                                     null,
-                                    Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = if (isPdfNote) Color(0xFFDC2626) else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Text(nt.title.ifBlank { "Sem título" }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(
+                                    nt.title.ifBlank { "Sem título" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
+                }
+                HorizontalDivider()
+                TextButton(onClick = onImportPdf, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.FileOpen, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Importar novo PDF do aparelho")
                 }
             }
         },
@@ -1157,9 +1185,48 @@ fun SplitSecondNotePane(
 ) {
     val splitAttachments = remember(note.attachments) { deserializeAttachments(note.attachments) }
     val splitPdfs = remember(splitAttachments) { splitAttachments.filterIsInstance<NoteAttachment.PdfItem>() }
-    val splitStrokes = remember(note.strokes) { deserializeStrokes(note.strokes) }
     val splitPlain = remember(note.content, note.plain) {
         if (note.plain.isNotBlank()) note.plain else htmlToPlain(note.content)
+    }
+
+    // Monta lista de páginas instantaneamente (0ms se pdf.pages já existe; IO em background só se faltar)
+    var splitPdfPages by remember(note.id, splitPdfs) {
+        val immediate = buildList {
+            var num = 1
+            splitPdfs.forEach { pdf ->
+                if (pdf.pages.isNotEmpty()) {
+                    pdf.pages.forEach { sp -> add(Triple(pdf.path, sp, num++)) }
+                }
+            }
+        }
+        mutableStateOf(immediate)
+    }
+    var loadingPages by remember(note.id, splitPdfs) {
+        mutableStateOf(splitPdfs.any { it.pages.isEmpty() })
+    }
+    LaunchedEffect(note.id, splitPdfs) {
+        if (splitPdfs.any { it.pages.isEmpty() }) {
+            loadingPages = true
+            val resolved = withContext(Dispatchers.IO) {
+                buildList {
+                    var num = 1
+                    splitPdfs.forEach { pdf ->
+                        val specs = if (pdf.pages.isNotEmpty()) pdf.pages
+                        else (0 until getPdfPageCount(pdf.path).coerceAtLeast(1)).map { PdfPageSpec(it, 0) }
+                        specs.forEach { sp -> add(Triple(pdf.path, sp, num++)) }
+                    }
+                }
+            }
+            splitPdfPages = resolved
+            loadingPages = false
+        }
+    }
+
+    val splitListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val visibleSplitPage by remember(splitPdfPages.size) {
+        derivedStateOf {
+            (splitListState.firstVisibleItemIndex + 1).coerceIn(1, splitPdfPages.size.coerceAtLeast(1))
+        }
     }
 
     Surface(
@@ -1183,6 +1250,20 @@ fun SplitSecondNotePane(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    if (splitPdfPages.size > 1) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                "$visibleSplitPage/${splitPdfPages.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     IconButton(onClick = onSwapSides, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.SwapHoriz, "Inverter lados", Modifier.size(16.dp))
                     }
@@ -1194,26 +1275,55 @@ fun SplitSecondNotePane(
                     }
                 }
             }
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (splitPdfs.isNotEmpty()) {
-                    splitPdfs.forEach { pdf ->
-                        var pgCount by remember(pdf.path) { mutableIntStateOf(0) }
-                        LaunchedEffect(pdf.path) { pgCount = withContext(Dispatchers.IO) { getPdfPageCount(pdf.path) } }
-                        val specs = remember(pgCount, pdf.pages) {
-                            if (pdf.pages.isNotEmpty()) pdf.pages else (0 until pgCount).map { PdfPageSpec(it, 0) }
-                        }
-                        specs.forEachIndexed { idx, spec ->
-                            PdfPageTile(pdf.path, spec, idx + 1, colorFilter = colorFilter)
+            if (loadingPages && splitPdfPages.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                }
+            } else {
+                LazyColumn(
+                    state = splitListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (splitPdfPages.isNotEmpty()) {
+                        items(
+                            count = splitPdfPages.size,
+                            key = { idx -> "${splitPdfPages[idx].first}_${splitPdfPages[idx].second.srcPage}_$idx" }
+                        ) { idx ->
+                            val (pdfPath, spec, pageNum) = splitPdfPages[idx]
+                            if (spec.srcPage < 0) {
+                                // Página virtual inserida: renderiza instantaneamente sem PdfRenderer
+                                val tpl = virtualPaperTemplateFor(spec.srcPage, com.daniellucas.dlnotes.data.PaperTemplate.BLANK)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(0.707f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.White)
+                                ) {
+                                    PaperBackground(tpl, Modifier.fillMaxSize())
+                                    Text(
+                                        "Pág. $pageNum • ${virtualPaperShortLabel(spec.srcPage)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                                    )
+                                }
+                            } else {
+                                PdfPageTile(pdfPath, spec, pageNum, colorFilter = colorFilter)
+                            }
                         }
                     }
-                }
-                if (splitPlain.isNotBlank()) {
-                    Text(splitPlain, style = MaterialTheme.typography.bodyMedium)
-                } else if (splitPdfs.isEmpty() && splitStrokes.isEmpty()) {
-                    Text("Nota vazia.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (splitPlain.isNotBlank()) {
+                        item(key = "split_plain_text") {
+                            Text(splitPlain, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(4.dp))
+                        }
+                    } else if (splitPdfPages.isEmpty()) {
+                        item(key = "split_empty") {
+                            Text("Nota vazia.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
         }

@@ -120,10 +120,6 @@ fun EditorScreen(
     vm: NotesViewModel,
     noteId: String?,
     initialText: String?,
-    openTabIds: List<String> = emptyList(),
-    onSelectTab: (String) -> Unit = {},
-    onCloseTab: (String) -> Unit = {},
-    onOpenInNewTab: (String) -> Unit = {},
     onOpenNote: (String) -> Unit = {},
     onOpenMindMap: (String) -> Unit = onOpenNote,
     onBack: () -> Unit,
@@ -199,7 +195,6 @@ fun EditorScreen(
     var elementsLibraryDialog by remember { mutableStateOf(false) }
     var backlinksDialog by remember { mutableStateOf(false) }
     var studyProgressDialog by remember { mutableStateOf(false) }
-    var addTabPickerOpen by remember { mutableStateOf(false) }
     var splitRatio by remember { mutableFloatStateOf(0.55f) }
     var splitSwapped by remember { mutableStateOf(false) }
     var ambientSoundType by remember { mutableStateOf(AmbientSoundType.OFF) }
@@ -580,9 +575,12 @@ fun EditorScreen(
             val savedPg = viewPrefs.getInt("page_$noteId", 0).coerceAtLeast(0)
             zoom = savedZ
             pan = Offset(savedPx, savedPy)
-            if (savedPg > 0) {
+            if (settings.reopenAtLastPage && savedPg > 0) {
                 currentVisiblePdfPage = savedPg
                 targetPdfSearchPage = savedPg
+            } else {
+                currentVisiblePdfPage = 0
+                targetPdfSearchPage = null
             }
         }
         if (n.strokes.isBlank()) {
@@ -667,7 +665,7 @@ fun EditorScreen(
     }
     fun persistViewState() {
         val id = noteId ?: return
-        val pageToSave = if (hasPdf) currentVisiblePdfPage else 0
+        val pageToSave = currentVisiblePdfPage.coerceAtLeast(0)
         ctx.getSharedPreferences("dlnotes_note_view_state", android.content.Context.MODE_PRIVATE)
             .edit()
             .putFloat("zoom_$id", zoom)
@@ -1498,8 +1496,6 @@ fun EditorScreen(
                                             virtualRulerState = virtualRulerState.copy(visible = !virtualRulerState.visible)
                                             if (virtualRulerState.visible) mode = EditorMode.PEN
                                         })
-                                    DropdownMenuItem({ Text("Abrir outra nota em aba") }, leadingIcon = { Icon(Icons.Default.Tab, null) },
-                                        onClick = { moreMenu = false; moreSubmenu = null; addTabPickerOpen = true })
                                     DropdownMenuItem({ Text(if (zoomLocked) "Destravar zoom" else "Travar zoom (${(zoom * 100).roundToInt()}%)") }, leadingIcon = { Icon(if (zoomLocked) Icons.Default.LockOpen else Icons.Default.Lock, null) },
                                         onClick = {
                                             moreMenu = false; moreSubmenu = null
@@ -2070,16 +2066,6 @@ fun EditorScreen(
                     }
                 }
             Column(Modifier.padding(pad).fillMaxSize()) {
-                if (!presentationMode && !fullScreenMode && openTabIds.size > 1) {
-                    EditorNoteTabsBar(
-                        openTabIds = openTabIds,
-                        currentNoteId = n.id,
-                        allNotes = allNotes,
-                        onSelectTab = onSelectTab,
-                        onCloseTab = onCloseTab,
-                        onAddTab = { addTabPickerOpen = true }
-                    )
-                }
                 if (pdfSearchOpen && hasPdf && !fullScreenMode) {
                     BackHandler(enabled = pdfSearchOpen) {
                         pdfSearchOpen = false
@@ -5458,22 +5444,6 @@ fun EditorScreen(
         StudyProgressDialog(
             context = ctx,
             onDismiss = { studyProgressDialog = false }
-        )
-    }
-    if (addTabPickerOpen) {
-        SplitNotePickerDialog(
-            notes = allNotes,
-            folders = folders,
-            currentNoteId = noteId,
-            onPick = { picked ->
-                addTabPickerOpen = false
-                onOpenInNewTab(picked.id)
-            },
-            onImportPdf = {
-                addTabPickerOpen = false
-                splitPdfImportLauncher.launch(arrayOf("application/pdf"))
-            },
-            onDismiss = { addTabPickerOpen = false }
         )
     }
     if (mindMapDialog) {
