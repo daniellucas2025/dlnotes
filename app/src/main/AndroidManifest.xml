@@ -25,6 +25,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
             android:exported="true"
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize">
@@ -78,6 +79,7 @@
         <!-- Navegador interno: abre links e arquivos .html dentro do DL Notes -->
         <activity
             android:name=".browser.BrowserActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
             android:exported="true"
             android:label="@string/browser_label"
             android:resizeableActivity="true">

@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -130,6 +131,7 @@ fun EditorScreen(
     val folderCounts by vm.folderCounts.collectAsStateWithLifecycle()
     val allNotes by vm.notes.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    var resolvedNoteId by androidx.compose.runtime.saveable.rememberSaveable(noteId) { mutableStateOf(noteId) }
     var note by remember { mutableStateOf<Note?>(null) }
     var mode by remember { mutableStateOf(if (noteId == null) EditorMode.TEXT else EditorMode.READ) }
     var lastEditMode by remember { mutableStateOf(EditorMode.PEN) }
@@ -473,7 +475,15 @@ fun EditorScreen(
         return true
     }
     LaunchedEffect(splitSecondNoteId) {
-        if (splitSecondNoteId != null) pdfSidebarOpen = false
+        if (splitSecondNoteId != null) {
+            pdfSidebarOpen = false
+            twoPageSpread = false
+        }
+    }
+    LaunchedEffect(twoPageSpread) {
+        if (twoPageSpread && splitSecondNoteId != null) {
+            splitSecondNoteId = null
+        }
     }
     var activePen by remember { mutableStateOf(PenType.BALLPOINT) }
     var penBeforeStylusHold by remember { mutableStateOf(PenType.BALLPOINT) }
@@ -581,7 +591,10 @@ fun EditorScreen(
     }
 
     LaunchedEffect(noteId) {
-        val n = noteId?.let { vm.load(it) } ?: vm.newNote(initialText)
+        val effectiveId = resolvedNoteId ?: noteId
+        val n = effectiveId?.let { vm.load(it) } ?: vm.newNote(initialText).also { created ->
+            resolvedNoteId = created.id
+        }
         note = n
         rich.setHtml(autoLinkHtml(n.content.ifBlank { n.plain.replace("\n", "<br>") }))
         val (loadedStrokes, loadedAttachments) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -725,11 +738,26 @@ fun EditorScreen(
             .apply()
     }
     fun saveAndBack() {
+        ttsController.stop()
+        ambientEngine.stop()
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
         persistViewState()
         if (hasRealChanges()) vm.save(current())
         onBack()
     }
-    BackHandler { saveAndBack() }
+    BackHandler {
+        when {
+            snapshotMode -> snapshotMode = false
+            insertSpaceMode -> insertSpaceMode = false
+            presentationMode -> presentationMode = false
+            fullScreenMode -> fullScreenMode = false
+            pdfSidebarOpen -> pdfSidebarOpen = false
+            selectedStrokeIndices.isNotEmpty() -> selectedStrokeIndices = emptySet()
+            virtualRulerState.visible -> virtualRulerState = virtualRulerState.copy(visible = false)
+            else -> saveAndBack()
+        }
+    }
 
     val uriHandler = remember(settings.openLinksInApp) {
         object : UriHandler {
@@ -2098,6 +2126,11 @@ fun EditorScreen(
                 val minY = -(boxSize.height * (z - 1f))
                 return Offset(p.x.coerceIn(minX, 0f), p.y.coerceIn(minY, 0f))
             }
+            LaunchedEffect(boxSize) {
+                if (boxSize.width > 0 && boxSize.height > 0) {
+                    pan = clampPan(pan, zoom)
+                }
+            }
             fun setZoomAtCenter(targetZoom: Float) {
                 val nz = targetZoom.coerceIn(0.6f, 5f)
                 val center = Offset(boxSize.width / 2f, boxSize.height / 2f)
@@ -2493,7 +2526,48 @@ fun EditorScreen(
                     note = n.copy(bookmarkedPages = remappedBm.joinToString(","))
                     syncPageOrderAttachment()
                 }
-                Row(Modifier.weight(1f).fillMaxWidth()) {
+                val splitVerticalStack = cfg.screenWidthDp < 600
+                if (splitSecondNote != null && !presentationMode && splitVerticalStack && splitSwapped) {
+                    SplitSecondNotePane(
+                        note = splitSecondNote!!,
+                        colorFilter = pdfReadingColorFilter(pdfColorFilterMode),
+                        onSwapSides = { splitSwapped = !splitSwapped },
+                        onOpenFull = {
+                            val targetId = splitSecondNoteId
+                            splitSecondNoteId = null
+                            if (targetId != null) onOpenNote(targetId)
+                        },
+                        onClose = { splitSecondNoteId = null },
+                        modifier = Modifier.weight((1f - splitRatio).coerceIn(0.28f, 0.72f)).fillMaxWidth()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val totalH = boxSize.height.coerceAtLeast(400).toFloat() * 1.6f
+                                    splitRatio = (splitRatio - dragAmount / totalH).coerceIn(0.28f, 0.72f)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .width(36.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                        )
+                    }
+                }
+                Row(
+                    Modifier
+                        .weight(if (splitSecondNote != null && !presentationMode && splitVerticalStack) splitRatio.coerceIn(0.28f, 0.72f) else 1f)
+                        .fillMaxWidth()
+                ) {
                 androidx.compose.animation.AnimatedVisibility(visible = pdfSidebarOpen && !fullScreenMode) {
                     val primaryPdf = pdfItems.firstOrNull()
                     Surface(
@@ -3193,7 +3267,7 @@ fun EditorScreen(
                         }
                     }
                 }
-                if (splitSecondNote != null && !presentationMode && splitSwapped) {
+                if (splitSecondNote != null && !presentationMode && !splitVerticalStack && splitSwapped) {
                     SplitSecondNotePane(
                         note = splitSecondNote!!,
                         colorFilter = pdfReadingColorFilter(pdfColorFilterMode),
@@ -3229,7 +3303,7 @@ fun EditorScreen(
                         )
                     }
                 }
-                Box(Modifier.weight(if (splitSecondNote != null && !presentationMode) splitRatio.coerceIn(0.28f, 0.72f) else 1f).fillMaxHeight().clipToBounds().onGloballyPositioned { editorAreaBounds = it.boundsInRoot() }.then(pinchModifier)) {
+                Box(Modifier.weight(if (splitSecondNote != null && !presentationMode && !splitVerticalStack) splitRatio.coerceIn(0.28f, 0.72f) else 1f).fillMaxHeight().clipToBounds().onGloballyPositioned { editorAreaBounds = it.boundsInRoot() }.then(pinchModifier)) {
                 Box(Modifier.layout { m, c ->
                     // Zoom reduzido (60%–100%): a área da nota cresce na vertical para mostrar mais páginas
                     val w = c.maxWidth
@@ -3955,7 +4029,10 @@ fun EditorScreen(
                         if (hasPdf && twoPageSpread && pdfPageEntries.isNotEmpty()) {
                             item(key = "pdf_two_page_spread") {
                                 val spreads = remember(pdfPageEntries.toList()) { pdfPageEntries.chunked(2) }
-                                val pagerState = rememberPagerState(pageCount = { spreads.size })
+                                val initSpread = remember(spreads.size) {
+                                    (currentVisiblePdfPage / 2).coerceIn(0, (spreads.size - 1).coerceAtLeast(0))
+                                }
+                                val pagerState = rememberPagerState(initialPage = initSpread, pageCount = { spreads.size })
                                 LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
                                     currentVisiblePdfPage = (pagerState.currentPage * 2).coerceIn(0, (pdfPageEntries.size - 1).coerceAtLeast(0))
                                     if (pagerState.isScrollInProgress) {
@@ -3967,6 +4044,7 @@ fun EditorScreen(
                                     val p = targetPdfSearchPage ?: return@LaunchedEffect
                                     val spreadIdx = (p / 2).coerceIn(0, (spreads.size - 1).coerceAtLeast(0))
                                     pagerState.animateScrollToPage(spreadIdx)
+                                    targetPdfSearchPage = null
                                 }
                                 HorizontalPager(
                                     state = pagerState,
@@ -3991,7 +4069,10 @@ fun EditorScreen(
                             }
                         } else if (hasPdf && pdfScrollHorizontal && pdfPageEntries.isNotEmpty()) {
                             item(key = "pdf_horizontal_book") {
-                                val pagerState = rememberPagerState(pageCount = { pdfPageEntries.size })
+                                val initPage = remember(pdfPageEntries.size) {
+                                    currentVisiblePdfPage.coerceIn(0, (pdfPageEntries.size - 1).coerceAtLeast(0))
+                                }
+                                val pagerState = rememberPagerState(initialPage = initPage, pageCount = { pdfPageEntries.size })
                                 LaunchedEffect(pagerState.currentPage, pagerState.isScrollInProgress) {
                                     currentVisiblePdfPage = pagerState.currentPage.coerceIn(0, (pdfPageEntries.size - 1).coerceAtLeast(0))
                                     if (pagerState.isScrollInProgress) {
@@ -4002,6 +4083,7 @@ fun EditorScreen(
                                 LaunchedEffect(targetPdfSearchPage) {
                                     val p = targetPdfSearchPage ?: return@LaunchedEffect
                                     if (p in 0 until pdfPageEntries.size) pagerState.animateScrollToPage(p)
+                                    targetPdfSearchPage = null
                                 }
                                 HorizontalPager(
                                     state = pagerState,
@@ -5457,7 +5539,7 @@ fun EditorScreen(
                     )
                 }
                 }
-                if (splitSecondNote != null && !presentationMode && !splitSwapped) {
+                if (splitSecondNote != null && !presentationMode && !splitVerticalStack && !splitSwapped) {
                     Box(
                         modifier = Modifier
                             .width(10.dp)
@@ -5493,6 +5575,42 @@ fun EditorScreen(
                         modifier = Modifier.weight((1f - splitRatio).coerceIn(0.28f, 0.72f)).fillMaxHeight()
                     )
                 }
+                }
+                if (splitSecondNote != null && !presentationMode && splitVerticalStack && !splitSwapped) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val totalH = boxSize.height.coerceAtLeast(400).toFloat() * 1.6f
+                                    splitRatio = (splitRatio + dragAmount / totalH).coerceIn(0.28f, 0.72f)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .width(36.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                        )
+                    }
+                    SplitSecondNotePane(
+                        note = splitSecondNote!!,
+                        colorFilter = pdfReadingColorFilter(pdfColorFilterMode),
+                        onSwapSides = { splitSwapped = !splitSwapped },
+                        onOpenFull = {
+                            val targetId = splitSecondNoteId
+                            splitSecondNoteId = null
+                            if (targetId != null) onOpenNote(targetId)
+                        },
+                        onClose = { splitSecondNoteId = null },
+                        modifier = Modifier.weight((1f - splitRatio).coerceIn(0.28f, 0.72f)).fillMaxWidth()
+                    )
                 }
             }
         }

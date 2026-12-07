@@ -1,7 +1,7 @@
 {
-  "versionCode": 97,
-  "versionName": "1.0.13",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.13-Teste.apk",
+  "versionCode": 98,
+  "versionName": "1.0.14",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.14-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.13 — Tabelas Móveis, Tamanhos Personalizáveis & Bloqueio Total de Teclado\n• Tabelas com mobilidade livre na página: arraste pela alça (⠿) para posicionar em qualquer local da folha ou sobre PDFs\n• Personalizar tamanho de cada coluna, altura de cada linha e largura total da tabela (menu ••• → Personalizar tamanhos)\n• Desfazer (↩) e Refazer (↪) completos para alterações na tabela/planilha (edição de células, linhas/colunas, tamanhos, posição e exclusão)\n• Regra reforçada de teclado: nunca abre teclado ao tocar em tabelas, checklists ou caixas de texto no Modo Caneta/Stylus ou com a Mãozinha ativada\n• Removido o botão duplicado de Checklist na barra de formatação do teclado"
+  "changelog": "DL Notes v1.0.14 — Estabilidade em Rotação, 2 Páginas & Tela Dividida\n• Correção definitiva ao rotacionar a tela: girar o aparelho não recria a tela, não cria notas duplicadas e preserva instantaneamente zoom, 2 páginas, Tela Dividida, TTS, Pomodoro e Mapas Mentais\n• Tela Dividida adaptativa: em retrato (celular em pé) os painéis se organizam em cima/embaixo com divisor arrastável; em paisagem/tablet ficam lado a lado\n• Ativar '2 páginas por folha' ou 'Passagem horizontal' agora mantém exatamente a página em que você estava (sem voltar para a página 1) e evita conflito simultâneo com a Tela Dividida\n• Botão Voltar do aparelho agora fecha primeiro o painel/ferramenta ativa (Miniaturas, Apresentação, Tela Cheia, Régua, Laço, Recorte) antes de sair da nota, encerrando TTS/sons/teclado com segurança\n• Exportação PDF de tabelas agora respeita a posição livre (x, y), largura total e tamanhos personalizados de colunas e linhas"
 }
