@@ -1,7 +1,7 @@
 {
-  "versionCode": 98,
-  "versionName": "1.0.14",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.14-Teste.apk",
+  "versionCode": 99,
+  "versionName": "1.0.15",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.15-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.14 — Estabilidade em Rotação, 2 Páginas & Tela Dividida\n• Correção definitiva ao rotacionar a tela: girar o aparelho não recria a tela, não cria notas duplicadas e preserva instantaneamente zoom, 2 páginas, Tela Dividida, TTS, Pomodoro e Mapas Mentais\n• Tela Dividida adaptativa: em retrato (celular em pé) os painéis se organizam em cima/embaixo com divisor arrastável; em paisagem/tablet ficam lado a lado\n• Ativar '2 páginas por folha' ou 'Passagem horizontal' agora mantém exatamente a página em que você estava (sem voltar para a página 1) e evita conflito simultâneo com a Tela Dividida\n• Botão Voltar do aparelho agora fecha primeiro o painel/ferramenta ativa (Miniaturas, Apresentação, Tela Cheia, Régua, Laço, Recorte) antes de sair da nota, encerrando TTS/sons/teclado com segurança\n• Exportação PDF de tabelas agora respeita a posição livre (x, y), largura total e tamanhos personalizados de colunas e linhas"
+  "changelog": "DL Notes v1.0.15 — Novo Visual das Tabelas, Player de Áudio Pro & Correções de Estabilidade\n• Tabelas totalmente remodeladas: mini barra acoplada no topo (sem ícones em cima do cabeçalho), divisórias internas limpas sem bordas duplas nos cantos, botões + Lin / + Col alinhados e 6 temas de cor (Azul, Esmeralda, Roxo, Âmbar, Grafite e Transparente — também na exportação PDF)\n• Player de áudio gravado corrigido e aprimorado: retoma exatamente do ponto onde pausou (sem voltar ao início), com botões -10s / +10s e velocidade de reprodução (1x, 1.25x, 1.5x, 2x)\n• Auto-save de gravação de áudio ao sair da nota (nunca mais perde áudio em andamento ao tocar em Voltar)\n• Nota recém-criada agora salva página/zoom e permite mover para lixeira já na 1ª abertura\n• Proteção de pasta padrão entre Perfis/Workspaces diferentes e Desfazer (↩) completo ao limpar traços da página atual ou limpar tudo"
 }

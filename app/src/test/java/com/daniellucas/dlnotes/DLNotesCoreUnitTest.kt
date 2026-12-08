@@ -388,7 +388,8 @@ class DLNotesCoreUnitTest {
             yNorm = 0.35f,
             widthFraction = 0.78f,
             colWeights = listOf(1.8f, 0.7f),
-            rowHeights = listOf(44f, 62f)
+            rowHeights = listOf(44f, 62f),
+            styleTheme = "GREEN"
         )
         val raw = serializeAttachments(listOf(table))
         val parsed = deserializeAttachments(raw).filterIsInstance<NoteAttachment.TableItem>().single()
@@ -397,5 +398,6 @@ class DLNotesCoreUnitTest {
         assertEquals(0.78f, parsed.widthFraction, 0.001f)
         assertEquals(listOf(1.8f, 0.7f), parsed.colWeights)
         assertEquals(listOf(44f, 62f), parsed.rowHeights)
+        assertEquals("GREEN", parsed.styleTheme)
     }
 }

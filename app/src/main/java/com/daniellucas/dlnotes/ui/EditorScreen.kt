@@ -727,7 +727,7 @@ fun EditorScreen(
         )
     }
     fun persistViewState() {
-        val id = noteId ?: return
+        val id = resolvedNoteId ?: noteId ?: return
         val pageToSave = currentVisiblePdfPage.coerceAtLeast(0)
         ctx.getSharedPreferences("dlnotes_note_view_state", android.content.Context.MODE_PRIVATE)
             .edit()
@@ -738,6 +738,15 @@ fun EditorScreen(
             .apply()
     }
     fun saveAndBack() {
+        // Se estiver gravando áudio, finaliza e anexa automaticamente para nunca perder a gravação
+        recorder?.let { (rec, file) ->
+            runCatching { rec.stop(); rec.release() }
+            recorder = null
+            if (file.exists() && file.length() > 0L) {
+                val label = "Gravação " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+                attachments.add(NoteAttachment.AudioItem(path = file.absolutePath, name = label))
+            }
+        }
         ttsController.stop()
         ambientEngine.stop()
         focusManager.clearFocus(force = true)
@@ -925,6 +934,7 @@ fun EditorScreen(
             },
             onClear = {
                 selectedStrokeIndices = emptySet()
+                if (strokes.isNotEmpty()) pushBatchStrokeUndo()
                 if (eraseHighlighterOnly) {
                     strokes.removeAll { it.pen == PenType.HIGHLIGHTER }
                 } else {
@@ -1501,8 +1511,9 @@ fun EditorScreen(
                     Box {
                         TipIconButton("Mais opções", { moreSubmenu = null; moreMenu = true }, modifier = Modifier.size(actionBtnSize)) { Icon(Icons.Default.MoreVert, "Mais opções", modifier = Modifier.size(actionIconSize)) }
                         DropdownMenu(moreMenu, { moreMenu = false; moreSubmenu = null }) {
-                            val linkedMaps = if (noteId != null) allNotes.filter {
-                                it.docType == "MINDMAP" && it.deletedAt == null && it.mindMapData.contains(noteId)
+                            val activeNoteId = resolvedNoteId ?: noteId
+                            val linkedMaps = if (activeNoteId != null) allNotes.filter {
+                                it.docType == "MINDMAP" && it.deletedAt == null && it.mindMapData.contains(activeNoteId)
                             } else emptyList()
                             when (moreSubmenu) {
                                 null -> {
@@ -1574,7 +1585,7 @@ fun EditorScreen(
                                                 tint = if (n.isLocked) MaterialTheme.colorScheme.primary else LocalContentColor.current
                                             )
                                         }
-                                        if (noteId != null) {
+                                        if ((resolvedNoteId ?: noteId) != null) {
                                             TipIconButton(
                                                 "Mover para a lixeira",
                                                 { moreMenu = false; moreSubmenu = null; vm.moveToTrash(n); onBack() }
@@ -1669,6 +1680,9 @@ fun EditorScreen(
                                             val yStart = targetPg * pageH
                                             val yEnd = (targetPg + 1) * pageH
                                             val before = strokes.size
+                                            if (strokes.any { (it.points.firstOrNull()?.y ?: -1f) in yStart..yEnd }) {
+                                                pushBatchStrokeUndo()
+                                            }
                                             strokes.removeAll { s ->
                                                 val cy = s.points.firstOrNull()?.y ?: -1f
                                                 cy in yStart..yEnd

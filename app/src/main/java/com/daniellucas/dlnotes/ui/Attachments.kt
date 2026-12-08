@@ -150,6 +150,7 @@ sealed class NoteAttachment {
         val widthFraction: Float = 0.92f,
         val colWeights: List<Float> = emptyList(),
         val rowHeights: List<Float> = emptyList(),
+        val styleTheme: String = "BLUE",
     ) : NoteAttachment()
 }
 
@@ -239,6 +240,7 @@ fun serializeAttachments(list: List<NoteAttachment>): String {
                     .put("wf", a.widthFraction.toDouble())
                     .put("cw", cw)
                     .put("rh", rh)
+                    .put("theme", a.styleTheme)
             }
         }
         arr.put(o)
@@ -357,6 +359,7 @@ fun deserializeAttachments(json: String): List<NoteAttachment> {
                                 widthFraction = o.optDouble("wf", 0.92).toFloat().coerceIn(0.40f, 1.0f),
                                 colWeights = colWeights,
                                 rowHeights = rowHeights,
+                                styleTheme = o.optString("theme", "BLUE"),
                             )
                         )
                     }
@@ -1175,22 +1178,50 @@ fun ImageCropDialog(
 @Composable
 fun AudioAttachmentView(item: NoteAttachment.AudioItem, editable: Boolean, onRemove: () -> Unit) {
     var playing by remember { mutableStateOf(false) }
+    var prepared by remember(item.path) { mutableStateOf(false) }
+    var speed by remember(item.path) { mutableFloatStateOf(1.0f) }
     var progress by remember { mutableFloatStateOf(0f) }
     val player = remember(item.path) { MediaPlayer() }
     val seekReq by AudioBookmarkBus.seekRequestMs.collectAsState()
 
-    LaunchedEffect(seekReq) {
-        val targetMs = seekReq ?: return@LaunchedEffect
-        AudioBookmarkBus.seekRequestMs.value = null
-        runCatching {
+    fun applySpeed(targetSpeed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && prepared) {
+            runCatching {
+                val wasPlaying = player.isPlaying
+                player.playbackParams = player.playbackParams.setSpeed(targetSpeed)
+                if (!wasPlaying && player.isPlaying) player.pause()
+            }
+        }
+    }
+
+    fun ensurePrepared(): Boolean {
+        if (prepared) return true
+        return runCatching {
             player.reset()
             player.setDataSource(item.path)
             player.prepare()
-            val safeMs = targetMs.toInt().coerceIn(0, player.duration.coerceAtLeast(1))
-            player.seekTo(safeMs)
-            player.setOnCompletionListener { playing = false; progress = 0f }
-            player.start()
-            playing = true
+            player.setOnCompletionListener {
+                playing = false
+                progress = 0f
+                runCatching { player.seekTo(0) }
+            }
+            prepared = true
+            applySpeed(speed)
+            true
+        }.getOrDefault(false)
+    }
+
+    LaunchedEffect(seekReq) {
+        val targetMs = seekReq ?: return@LaunchedEffect
+        AudioBookmarkBus.seekRequestMs.value = null
+        if (ensurePrepared()) {
+            runCatching {
+                val safeMs = targetMs.toInt().coerceIn(0, player.duration.coerceAtLeast(1))
+                player.seekTo(safeMs)
+                player.start()
+                applySpeed(speed)
+                playing = true
+            }
         }
     }
 
@@ -1200,33 +1231,83 @@ fun AudioAttachmentView(item: NoteAttachment.AudioItem, editable: Boolean, onRem
 
     LaunchedEffect(playing) {
         while (playing) {
-            val dur = player.duration.coerceAtLeast(1)
-            progress = (player.currentPosition.toFloat() / dur).coerceIn(0f, 1f)
-            if (!player.isPlaying) playing = false
+            val dur = runCatching { player.duration }.getOrDefault(1).coerceAtLeast(1)
+            val pos = runCatching { player.currentPosition }.getOrDefault(0)
+            progress = (pos.toFloat() / dur).coerceIn(0f, 1f)
+            if (!runCatching { player.isPlaying }.getOrDefault(false)) playing = false
             delay(150)
         }
     }
 
     Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({
-                if (playing) { runCatching { player.pause() }; playing = false }
-                else {
-                    runCatching {
-                        player.reset()
-                        player.setDataSource(item.path)
-                        player.prepare()
-                        player.setOnCompletionListener { playing = false; progress = 0f }
-                        player.start()
-                        playing = true
+        Row(
+            Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            IconButton(
+                onClick = {
+                    if (playing) {
+                        runCatching { player.pause() }
+                        playing = false
+                    } else if (ensurePrepared()) {
+                        runCatching {
+                            player.start()
+                            applySpeed(speed)
+                            playing = true
+                        }
                     }
-                }
-            }) { Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Tocar áudio") }
-            Column(Modifier.weight(1f)) {
-                Text(item.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                modifier = Modifier.size(34.dp)
+            ) { Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Tocar ou pausar áudio") }
+            IconButton(
+                onClick = {
+                    if (ensurePrepared()) {
+                        runCatching {
+                            val next = (player.currentPosition - 10_000).coerceAtLeast(0)
+                            player.seekTo(next)
+                            val dur = player.duration.coerceAtLeast(1)
+                            progress = (next.toFloat() / dur).coerceIn(0f, 1f)
+                        }
+                    }
+                },
+                modifier = Modifier.size(28.dp)
+            ) { Icon(Icons.Default.Replay10, "Voltar 10s", Modifier.size(18.dp)) }
+            IconButton(
+                onClick = {
+                    if (ensurePrepared()) {
+                        runCatching {
+                            val dur = player.duration.coerceAtLeast(1)
+                            val next = (player.currentPosition + 10_000).coerceAtMost(dur)
+                            player.seekTo(next)
+                            progress = (next.toFloat() / dur).coerceIn(0f, 1f)
+                        }
+                    }
+                },
+                modifier = Modifier.size(28.dp)
+            ) { Icon(Icons.Default.Forward10, "Avançar 10s", Modifier.size(18.dp)) }
+            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                Text(item.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth().padding(top = 4.dp))
             }
-            if (editable) IconButton(onRemove) { Icon(Icons.Default.DeleteOutline, "Remover áudio") }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.clickable {
+                    val opts = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+                    val idx = opts.indexOfFirst { kotlin.math.abs(it - speed) < 0.05f }
+                    speed = opts[(idx + 1) % opts.size]
+                    applySpeed(speed)
+                }
+            ) {
+                Text(
+                    String.format(java.util.Locale.US, "%.2gx", speed),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+            if (editable) IconButton(onRemove, modifier = Modifier.size(30.dp)) { Icon(Icons.Default.DeleteOutline, "Remover áudio", Modifier.size(18.dp)) }
         }
     }
 }
@@ -1379,11 +1460,20 @@ suspend fun exportAndSharePdf(
                 val weights = List(cols) { ci -> tb.colWeights.getOrElse(ci) { 1f }.coerceIn(0.4f, 3.0f) }
                 val totalWeight = weights.sum().coerceAtLeast(0.1f)
                 val colWidths = weights.map { tableW * (it / totalWeight) }
-                val borderP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0xFF94A3B8.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.5f
+                val (hdrColor, altColor, brdColor) = when (tb.styleTheme) {
+                    "GREEN" -> Triple(0xFFD1FAE5.toInt(), 0xFFF0FDF4.toInt(), 0xFF34D399.toInt())
+                    "PURPLE" -> Triple(0xFFEDE9FE.toInt(), 0xFFFAF5FF.toInt(), 0xFFA78BFA.toInt())
+                    "AMBER" -> Triple(0xFFFEF3C7.toInt(), 0xFFFFFBEB.toInt(), 0xFFFBBF24.toInt())
+                    "GRAPHITE" -> Triple(0xFFE2E8F0.toInt(), 0xFFF8FAFC.toInt(), 0xFF94A3B8.toInt())
+                    "TRANSPARENT" -> Triple(0x00000000, 0x00000000, 0xFF64748B.toInt())
+                    else -> Triple(0xFFDBEAFE.toInt(), 0xFFF8FAFC.toInt(), 0xFF93C5FD.toInt())
                 }
-                val headerP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE0F2FE.toInt(); style = Paint.Style.FILL }
-                val cellP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF5FFFFFF.toInt(); style = Paint.Style.FILL }
+                val borderP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = brdColor; style = Paint.Style.STROKE; strokeWidth = 1.5f
+                }
+                val headerP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hdrColor; style = Paint.Style.FILL }
+                val cellP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (tb.styleTheme == "TRANSPARENT") 0x00000000 else 0xF7FFFFFF.toInt(); style = Paint.Style.FILL }
+                val altP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = altColor; style = Paint.Style.FILL }
                 val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0F172A.toInt(); textSize = 20f }
                 var curTop = (tb.yNorm * h).coerceIn(0f, (h - 80f).coerceAtLeast(0f))
                 tb.rows.forEachIndexed { rIdx, row ->
@@ -1392,7 +1482,12 @@ suspend fun exportAndSharePdf(
                     for (cIdx in 0 until cols) {
                         val cw = colWidths[cIdx]
                         val rect = android.graphics.RectF(curLeft, curTop, curLeft + cw, curTop + rowH)
-                        c.drawRect(rect, if (rIdx == 0) headerP else cellP)
+                        val fillP = when {
+                            rIdx == 0 -> headerP
+                            rIdx % 2 == 0 -> altP
+                            else -> cellP
+                        }
+                        if (fillP.color != 0) c.drawRect(rect, fillP)
                         c.drawRect(rect, borderP)
                         txtP.isFakeBoldText = rIdx == 0
                         val maxChars = (cw / 12f).toInt().coerceAtLeast(4)

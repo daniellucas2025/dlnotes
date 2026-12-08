@@ -178,13 +178,18 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun load(id: String) = db.notes().get(id)
 
+    private fun safeDefaultFolderId(s: AppSettings): String? {
+        val candidate = s.defaultFolderId ?: return null
+        return if (folders.value.any { it.id == candidate }) candidate else null
+    }
+
     fun newNote(initialText: String?) = settings.value.let { s ->
         val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
         val paperSpec = s.defaultPaperSpec.ifBlank { s.paper.name }
         Note(
             content = initialText.orEmpty(),
             plain = initialText.orEmpty(),
-            folderId = activeFolder ?: s.defaultFolderId,
+            folderId = activeFolder ?: safeDefaultFolderId(s),
             color = s.defaultColor,
             paper = paperSpec,
             workspace = s.currentWorkspace
@@ -197,7 +202,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val paperSpec = s.defaultPaperSpec.ifBlank { s.paper.name }
         val n = Note(
             title = name.substringBeforeLast('.'),
-            folderId = activeFolder ?: s.defaultFolderId,
+            folderId = activeFolder ?: safeDefaultFolderId(s),
             color = s.defaultColor,
             paper = paperSpec,
             workspace = s.currentWorkspace,
@@ -216,7 +221,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val pdfAttachments = items.map { (path, name) -> NoteAttachment.PdfItem(path = path, name = name) }
         val n = Note(
             title = firstTitle,
-            folderId = activeFolder ?: s.defaultFolderId,
+            folderId = activeFolder ?: safeDefaultFolderId(s),
             color = s.defaultColor,
             paper = paperSpec,
             workspace = s.currentWorkspace,
@@ -236,7 +241,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         items.forEachIndexed { idx, (path, name) ->
             val n = Note(
                 title = name.substringBeforeLast('.'),
-                folderId = activeFolder ?: s.defaultFolderId,
+                folderId = activeFolder ?: safeDefaultFolderId(s),
                 color = s.defaultColor,
                 paper = paperSpec,
                 workspace = s.currentWorkspace,
@@ -302,7 +307,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             content = html,
             plain = plain,
             tags = extractTags(plain),
-            folderId = activeFolder ?: s.defaultFolderId,
+            folderId = activeFolder ?: safeDefaultFolderId(s),
             color = s.defaultColor,
             paper = s.defaultPaperSpec.ifBlank { s.paper.name },
             workspace = s.currentWorkspace,
@@ -641,7 +646,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val noteTitle = builtIn?.title ?: tplEnum?.label ?: "Novo Planner"
         val n = Note(
             title = noteTitle,
-            folderId = activeFolder ?: s.defaultFolderId,
+            folderId = activeFolder ?: safeDefaultFolderId(s),
             color = s.defaultColor,
             paper = paperSpec,
             workspace = s.currentWorkspace
@@ -671,7 +676,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             paper = tpl.paper,
             strokes = tpl.strokes,
             attachments = tpl.attachments,
-            folderId = activeFolder ?: s.defaultFolderId,
+            folderId = activeFolder ?: safeDefaultFolderId(s),
             color = tpl.color,
             cover = tpl.cover,
             workspace = s.currentWorkspace,
@@ -690,7 +695,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             title = title.ifBlank { "Recorte de PDF" },
             paper = s.defaultPaperSpec.ifBlank { s.paper.name },
             attachments = attJson,
-            folderId = activeFolder ?: s.defaultFolderId,
+            folderId = activeFolder ?: safeDefaultFolderId(s),
             color = s.defaultColor,
             workspace = s.currentWorkspace,
             updatedAt = System.currentTimeMillis(),
