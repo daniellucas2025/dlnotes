@@ -1869,6 +1869,7 @@ fun EditorScreen(
                                                     ).process(img)
                                                         .addOnSuccessListener { res ->
                                                             handwritingText = res.text
+                                                            com.daniellucas.dlnotes.data.NoteOcrIndexStore.save(ctx, resolvedNoteId ?: n.id, res.text)
                                                             handwritingScanning = false
                                                         }
                                                         .addOnFailureListener {

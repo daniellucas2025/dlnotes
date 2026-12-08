@@ -22,10 +22,13 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 data class MindMapExportOptions(
     val scale: Float = 2f,
@@ -354,24 +357,211 @@ object MindMapImportExport {
         val h = (layout.contentHeight + options.marginPx * 2f).roundToInt().coerceAtLeast(240)
         val ox = -layout.minX + options.marginPx
         val oy = -layout.minY + options.marginPx
+        val edgeStyle = doc.theme.defaultEdgeStyle
+        val edgeWidth = doc.theme.defaultEdgeWidth
 
         fun hex(c: Int) = String.format("#%06X", 0xFFFFFF and c)
         fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        fun f(v: Float) = String.format(java.util.Locale.US, "%.2f", v)
+
+        fun appendSvgStyledEdge(
+            sb: StringBuilder,
+            sx: Float, sy: Float, ex: Float, ey: Float,
+            verticalFlow: Boolean,
+            colHex: String,
+            isPrimary: Boolean,
+        ) {
+            when (edgeStyle) {
+                EdgeStyle.STRAIGHT -> {
+                    sb.appendLine("""  <line x1="${f(sx)}" y1="${f(sy)}" x2="${f(ex)}" y2="${f(ey)}" stroke="$colHex" stroke-width="${f(edgeWidth)}" stroke-linecap="round"/>""")
+                }
+                EdgeStyle.ORTHOGONAL -> {
+                    val d = if (verticalFlow) {
+                        val my = (sy + ey) / 2f
+                        "M ${f(sx)} ${f(sy)} L ${f(sx)} ${f(my)} L ${f(ex)} ${f(my)} L ${f(ex)} ${f(ey)}"
+                    } else {
+                        val mx = (sx + ex) / 2f
+                        "M ${f(sx)} ${f(sy)} L ${f(mx)} ${f(sy)} L ${f(mx)} ${f(ey)} L ${f(ex)} ${f(ey)}"
+                    }
+                    sb.appendLine("""  <path d="$d" fill="none" stroke="$colHex" stroke-width="${f(edgeWidth)}" stroke-linecap="round" stroke-linejoin="round"/>""")
+                }
+                EdgeStyle.ROUNDED_ORTHOGONAL -> {
+                    val dx = ex - sx
+                    val dy = ey - sy
+                    val r = min(14f, min(abs(dx) * 0.45f, abs(dy) * 0.45f))
+                    val d = if (r < 1.5f) {
+                        "M ${f(sx)} ${f(sy)} L ${f(ex)} ${f(ey)}"
+                    } else if (verticalFlow) {
+                        val my = (sy + ey) / 2f
+                        val syDir = sign(dy)
+                        val sxDir = sign(dx)
+                        "M ${f(sx)} ${f(sy)} L ${f(sx)} ${f(my - syDir * r)} Q ${f(sx)} ${f(my)} ${f(sx + sxDir * r)} ${f(my)} L ${f(ex - sxDir * r)} ${f(my)} Q ${f(ex)} ${f(my)} ${f(ex)} ${f(my + syDir * r)} L ${f(ex)} ${f(ey)}"
+                    } else {
+                        val mx = (sx + ex) / 2f
+                        val sxDir = sign(dx)
+                        val syDir = sign(dy)
+                        "M ${f(sx)} ${f(sy)} L ${f(mx - sxDir * r)} ${f(sy)} Q ${f(mx)} ${f(sy)} ${f(mx)} ${f(sy + syDir * r)} L ${f(mx)} ${f(ey - syDir * r)} Q ${f(mx)} ${f(ey)} ${f(mx + sxDir * r)} ${f(ey)} L ${f(ex)} ${f(ey)}"
+                    }
+                    sb.appendLine("""  <path d="$d" fill="none" stroke="$colHex" stroke-width="${f(edgeWidth)}" stroke-linecap="round"/>""")
+                }
+                EdgeStyle.ORGANIC_TAPERED -> {
+                    val startHalf = edgeWidth * if (isPrimary) 1.55f else 0.95f
+                    val endHalf = (edgeWidth * 0.42f).coerceAtLeast(0.9f)
+                    if (hypot(ex - sx, ey - sy) < 4f) {
+                        sb.appendLine("""  <line x1="${f(sx)}" y1="${f(sy)}" x2="${f(ex)}" y2="${f(ey)}" stroke="$colHex" stroke-width="${f(edgeWidth)}" stroke-linecap="round"/>""")
+                    } else {
+                        val d = if (verticalFlow) {
+                            val my = (sy + ey) / 2f
+                            "M ${f(sx - startHalf)} ${f(sy)} C ${f(sx - startHalf * 0.65f)} ${f(my)}, ${f(ex - endHalf)} ${f(my)}, ${f(ex - endHalf)} ${f(ey)} L ${f(ex + endHalf)} ${f(ey)} C ${f(ex + endHalf)} ${f(my)}, ${f(sx + startHalf * 0.65f)} ${f(my)}, ${f(sx + startHalf)} ${f(sy)} Z"
+                        } else {
+                            val mx = (sx + ex) / 2f
+                            "M ${f(sx)} ${f(sy - startHalf)} C ${f(mx)} ${f(sy - startHalf * 0.65f)}, ${f(mx)} ${f(ey - endHalf)}, ${f(ex)} ${f(ey - endHalf)} L ${f(ex)} ${f(ey + endHalf)} C ${f(mx)} ${f(ey + endHalf)}, ${f(mx)} ${f(sy + startHalf * 0.65f)}, ${f(sx)} ${f(sy + startHalf)} Z"
+                        }
+                        sb.appendLine("""  <path d="$d" fill="$colHex"/>""")
+                    }
+                }
+                EdgeStyle.CURVED_BEZIER -> {
+                    val d = if (verticalFlow) {
+                        val my = (sy + ey) / 2f
+                        "M ${f(sx)} ${f(sy)} C ${f(sx)} ${f(my)}, ${f(ex)} ${f(my)}, ${f(ex)} ${f(ey)}"
+                    } else {
+                        val mx = (sx + ex) / 2f
+                        "M ${f(sx)} ${f(sy)} C ${f(mx)} ${f(sy)}, ${f(mx)} ${f(ey)}, ${f(ex)} ${f(ey)}"
+                    }
+                    sb.appendLine("""  <path d="$d" fill="none" stroke="$colHex" stroke-width="${f(edgeWidth)}" stroke-linecap="round"/>""")
+                }
+            }
+        }
 
         val sb = StringBuilder()
         sb.appendLine("""<svg xmlns="http://www.w3.org/2000/svg" width="$w" height="$h" viewBox="0 0 $w $h">""")
         if (!options.transparentBackground) {
             sb.appendLine("""  <rect width="100%" height="100%" fill="${hex(doc.theme.canvasBgColor)}"/>""")
         }
-        // Conexões
+
+        val rootNode = layout.nodes.firstOrNull { it.depth == 0 }
+        val matrixHasTwoCols = doc.layout == MindMapLayoutType.MATRIX &&
+            layout.nodes.any { it.depth == 1 && it.side < 0 } &&
+            layout.nodes.any { it.depth == 1 && it.side > 0 }
+
+        // Eixos estruturais (Espinha de Peixe, Linha do Tempo e Matriz)
+        if (rootNode != null) {
+            when (doc.layout) {
+                MindMapLayoutType.FISHBONE -> {
+                    val minX = (layout.nodes.minOfOrNull { it.x } ?: 0f) + ox
+                    val spineY = rootNode.y + rootNode.height / 2f + oy
+                    sb.appendLine("""  <line x1="${f(minX - 24f)}" y1="${f(spineY)}" x2="${f(rootNode.x + ox)}" y2="${f(spineY)}" stroke="${hex(rootNode.effectiveBranchColor)}" stroke-width="${f(edgeWidth * 1.45f)}" stroke-linecap="round"/>""")
+                }
+                MindMapLayoutType.TIMELINE -> {
+                    val milestones = layout.nodes.filter { it.depth == 1 }
+                    if (milestones.isNotEmpty()) {
+                        val spineY = rootNode.y + rootNode.height / 2f + oy
+                        val startX = rootNode.x + rootNode.width + ox
+                        val endX = milestones.maxOf { it.x + it.width / 2f } + ox + 18f
+                        sb.appendLine("""  <line x1="${f(startX)}" y1="${f(spineY)}" x2="${f(endX)}" y2="${f(spineY)}" stroke="${hex(rootNode.effectiveBranchColor)}" stroke-opacity="0.78" stroke-width="${f(edgeWidth * 1.35f)}" stroke-linecap="round"/>""")
+                    }
+                }
+                MindMapLayoutType.MATRIX -> {
+                    if (matrixHasTwoCols) {
+                        val cells = layout.nodes.filter { it.depth == 1 }
+                        val trunkX = rootNode.x + rootNode.width / 2f + ox
+                        val startY = rootNode.y + rootNode.height + oy
+                        val endY = cells.maxOf { it.y + it.height / 2f } + oy
+                        sb.appendLine("""  <line x1="${f(trunkX)}" y1="${f(startY)}" x2="${f(trunkX)}" y2="${f(endY)}" stroke="${hex(rootNode.effectiveBranchColor)}" stroke-opacity="0.65" stroke-width="${f(edgeWidth * 1.15f)}" stroke-linecap="round"/>""")
+                    }
+                }
+                else -> Unit
+            }
+        }
+
+        // Conexões sem cruzamentos respeitando os 5 estilos de linha
         layout.nodes.forEach { p ->
             if (p.parentId == null) return@forEach
-            val sx = p.parentX + p.parentW / 2f + ox
-            val sy = p.parentY + p.parentH / 2f + oy
-            val ex = p.x + p.width / 2f + ox
-            val ey = p.y + p.height / 2f + oy
-            val mx = (sx + ex) / 2f
-            sb.appendLine("""  <path d="M $sx $sy C $mx $sy, $mx $ey, $ex $ey" fill="none" stroke="${hex(p.effectiveBranchColor)}" stroke-width="${doc.theme.defaultEdgeWidth}" stroke-linecap="round"/>""")
+            val colHex = hex(p.effectiveBranchColor)
+            if (p.side == 3) {
+                val isAbove = (p.y + p.height / 2f) < (p.parentY + p.parentH / 2f)
+                val sx = p.parentX + 12f + ox
+                val sy = (if (isAbove) p.parentY else p.parentY + p.parentH) + oy
+                val ex = p.x + ox
+                val ey = p.y + p.height / 2f + oy
+                val d = when (edgeStyle) {
+                    EdgeStyle.STRAIGHT, EdgeStyle.ORTHOGONAL -> "M ${f(sx)} ${f(sy)} L ${f(sx)} ${f(ey)} L ${f(ex)} ${f(ey)}"
+                    EdgeStyle.ROUNDED_ORTHOGONAL -> {
+                        val r = min(10f, min(abs(ex - sx), abs(ey - sy)) * 0.5f)
+                        if (r > 1f) "M ${f(sx)} ${f(sy)} L ${f(sx)} ${f(ey - sign(ey - sy) * r)} Q ${f(sx)} ${f(ey)} ${f(sx + sign(ex - sx) * r)} ${f(ey)} L ${f(ex)} ${f(ey)}"
+                        else "M ${f(sx)} ${f(sy)} L ${f(sx)} ${f(ey)} L ${f(ex)} ${f(ey)}"
+                    }
+                    EdgeStyle.CURVED_BEZIER, EdgeStyle.ORGANIC_TAPERED -> "M ${f(sx)} ${f(sy)} Q ${f(sx)} ${f(ey)} ${f(ex)} ${f(ey)}"
+                }
+                sb.appendLine("""  <path d="$d" fill="none" stroke="$colHex" stroke-width="${f(edgeWidth)}" stroke-linecap="round"/>""")
+                return@forEach
+            }
+            if (doc.layout == MindMapLayoutType.TIMELINE && p.depth == 1 && rootNode != null) {
+                val spineY = rootNode.y + rootNode.height / 2f + oy
+                val anchorX = p.x + p.width / 2f + ox
+                val targetY = (if (p.side < 0) p.y + p.height else p.y) + oy
+                appendSvgStyledEdge(sb, anchorX, spineY, anchorX, targetY, true, colHex, true)
+                sb.appendLine("""  <circle cx="${f(anchorX)}" cy="${f(spineY)}" r="${f(max(5.5f, edgeWidth * 2.1f))}" fill="$colHex"/>""")
+                return@forEach
+            }
+            if (doc.layout == MindMapLayoutType.MATRIX && p.depth == 1 && matrixHasTwoCols && rootNode != null) {
+                val trunkX = rootNode.x + rootNode.width / 2f + ox
+                val ey = p.y + p.height / 2f + oy
+                val ex = (if (p.side < 0) p.x + p.width else p.x) + ox
+                appendSvgStyledEdge(sb, trunkX, ey, ex, ey, false, colHex, true)
+                sb.appendLine("""  <circle cx="${f(trunkX)}" cy="${f(ey)}" r="${f(max(4f, edgeWidth * 1.4f))}" fill="$colHex"/>""")
+                return@forEach
+            }
+            val sx: Float
+            val sy: Float
+            val ex: Float
+            val ey: Float
+            val verticalFlow: Boolean
+            when {
+                doc.layout == MindMapLayoutType.VERTICAL_DOWN ||
+                    doc.layout == MindMapLayoutType.HIERARCHY_TREE ||
+                    doc.layout == MindMapLayoutType.ORG_CHART ||
+                    doc.layout == MindMapLayoutType.COMPARISON ||
+                    doc.layout == MindMapLayoutType.MATRIX -> {
+                    sx = p.parentX + p.parentW / 2f + ox
+                    sy = p.parentY + p.parentH + oy
+                    ex = p.x + p.width / 2f + ox
+                    ey = p.y + oy
+                    verticalFlow = true
+                }
+                doc.layout == MindMapLayoutType.FISHBONE -> {
+                    if (p.depth == 1) {
+                        val rootX = rootNode?.x ?: p.parentX
+                        val gapToRoot = (rootX - (p.x + p.width)).coerceAtLeast(16f)
+                        sx = min(rootX - 14f, p.x + p.width + min(38f, gapToRoot * 0.42f)) + ox
+                        sy = p.parentY + p.parentH / 2f + oy
+                        ex = p.x + p.width / 2f + ox
+                        ey = (if (p.side < 0) p.y + p.height else p.y) + oy
+                        verticalFlow = true
+                    } else {
+                        sx = p.parentX + p.parentW / 2f + ox
+                        sy = p.parentY + p.parentH / 2f + oy
+                        ex = p.x + p.width + ox
+                        ey = p.y + p.height / 2f + oy
+                        verticalFlow = false
+                    }
+                }
+                else -> {
+                    val parentCenterX = p.parentX + p.parentW / 2f
+                    val childCenterX = p.x + p.width / 2f
+                    if (childCenterX >= parentCenterX) {
+                        sx = p.parentX + p.parentW + ox
+                        ex = p.x + ox
+                    } else {
+                        sx = p.parentX + ox
+                        ex = p.x + p.width + ox
+                    }
+                    sy = p.parentY + p.parentH / 2f + oy
+                    ey = p.y + p.height / 2f + oy
+                    verticalFlow = false
+                }
+            }
+            appendSvgStyledEdge(sb, sx, sy, ex, ey, verticalFlow, colHex, p.depth == 1)
         }
         // Nós
         layout.nodes.forEach { p ->
@@ -380,10 +570,10 @@ object MindMapImportExport {
             val fill = p.node.style.fillColor ?: if (p.depth == 0) p.effectiveBranchColor else if (doc.theme.isDark) 0xFF1E293B.toInt() else 0xFFFFFFFF.toInt()
             val stroke = p.node.style.borderColor ?: p.effectiveBranchColor
             val txtCol = p.node.style.textColor ?: if (p.depth == 0 || doc.theme.isDark) 0xFFFFFFFF.toInt() else 0xFF0F172A.toInt()
-            sb.appendLine("""  <rect x="$nx" y="$ny" width="${p.width}" height="${p.height}" rx="14" fill="${hex(fill)}" stroke="${hex(stroke)}" stroke-width="${p.node.style.borderWidthDp}"/>""")
+            sb.appendLine("""  <rect x="${f(nx)}" y="${f(ny)}" width="${f(p.width)}" height="${f(p.height)}" rx="14" fill="${hex(fill)}" stroke="${hex(stroke)}" stroke-width="${f(p.node.style.borderWidthDp)}"/>""")
             val tx = nx + p.width / 2f
             val ty = ny + p.height / 2f + 5f
-            sb.appendLine("""  <text x="$tx" y="$ty" text-anchor="middle" font-family="sans-serif" font-size="${p.node.style.fontSizeSp}" font-weight="${if (p.depth == 0 || p.node.style.bold) "bold" else "normal"}" fill="${hex(txtCol)}">${esc(p.node.text)}</text>""")
+            sb.appendLine("""  <text x="${f(tx)}" y="${f(ty)}" text-anchor="middle" font-family="sans-serif" font-size="${f(p.node.style.fontSizeSp)}" font-weight="${if (p.depth == 0 || p.node.style.bold) "bold" else "normal"}" fill="${hex(txtCol)}">${esc(p.node.text)}</text>""")
         }
         sb.appendLine("</svg>")
         return sb.toString()
@@ -434,24 +624,261 @@ object MindMapImportExport {
             style = Paint.Style.STROKE
             strokeWidth = doc.theme.defaultEdgeWidth
             strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
         }
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
 
+        val edgeStyle = doc.theme.defaultEdgeStyle
+        val edgeWidth = doc.theme.defaultEdgeWidth
+        val rootNode = layout.nodes.firstOrNull { it.depth == 0 }
+        val matrixHasTwoCols = doc.layout == MindMapLayoutType.MATRIX &&
+            layout.nodes.any { it.depth == 1 && it.side < 0 } &&
+            layout.nodes.any { it.depth == 1 && it.side > 0 }
+
+        fun drawBitmapStyledEdge(
+            sx: Float, sy: Float, ex: Float, ey: Float,
+            verticalFlow: Boolean,
+            color: Int,
+            isPrimary: Boolean,
+        ) {
+            edgePaint.color = color
+            edgePaint.strokeWidth = edgeWidth
+            when (edgeStyle) {
+                EdgeStyle.STRAIGHT -> {
+                    c.drawLine(sx, sy, ex, ey, edgePaint)
+                }
+                EdgeStyle.ORTHOGONAL -> {
+                    val path = Path().apply {
+                        moveTo(sx, sy)
+                        if (verticalFlow) {
+                            val my = (sy + ey) / 2f
+                            lineTo(sx, my)
+                            lineTo(ex, my)
+                            lineTo(ex, ey)
+                        } else {
+                            val mx = (sx + ex) / 2f
+                            lineTo(mx, sy)
+                            lineTo(mx, ey)
+                            lineTo(ex, ey)
+                        }
+                    }
+                    c.drawPath(path, edgePaint)
+                }
+                EdgeStyle.ROUNDED_ORTHOGONAL -> {
+                    val dx = ex - sx
+                    val dy = ey - sy
+                    val r = min(14f, min(abs(dx) * 0.45f, abs(dy) * 0.45f))
+                    val path = Path().apply {
+                        moveTo(sx, sy)
+                        if (r < 1.5f) {
+                            lineTo(ex, ey)
+                        } else if (verticalFlow) {
+                            val my = (sy + ey) / 2f
+                            val syDir = sign(dy)
+                            val sxDir = sign(dx)
+                            lineTo(sx, my - syDir * r)
+                            quadTo(sx, my, sx + sxDir * r, my)
+                            lineTo(ex - sxDir * r, my)
+                            quadTo(ex, my, ex, my + syDir * r)
+                            lineTo(ex, ey)
+                        } else {
+                            val mx = (sx + ex) / 2f
+                            val sxDir = sign(dx)
+                            val syDir = sign(dy)
+                            lineTo(mx - sxDir * r, sy)
+                            quadTo(mx, sy, mx, sy + syDir * r)
+                            lineTo(mx, ey - syDir * r)
+                            quadTo(mx, ey, mx + sxDir * r, ey)
+                            lineTo(ex, ey)
+                        }
+                    }
+                    c.drawPath(path, edgePaint)
+                }
+                EdgeStyle.ORGANIC_TAPERED -> {
+                    val startHalf = edgeWidth * if (isPrimary) 1.55f else 0.95f
+                    val endHalf = (edgeWidth * 0.42f).coerceAtLeast(0.9f)
+                    if (hypot(ex - sx, ey - sy) < 4f) {
+                        c.drawLine(sx, sy, ex, ey, edgePaint)
+                        return
+                    }
+                    fillPaint.color = color
+                    val path = Path().apply {
+                        if (verticalFlow) {
+                            val my = (sy + ey) / 2f
+                            moveTo(sx - startHalf, sy)
+                            cubicTo(sx - startHalf * 0.65f, my, ex - endHalf, my, ex - endHalf, ey)
+                            lineTo(ex + endHalf, ey)
+                            cubicTo(ex + endHalf, my, sx + startHalf * 0.65f, my, sx + startHalf, sy)
+                            close()
+                        } else {
+                            val mx = (sx + ex) / 2f
+                            moveTo(sx, sy - startHalf)
+                            cubicTo(mx, sy - startHalf * 0.65f, mx, ey - endHalf, ex, ey - endHalf)
+                            lineTo(ex, ey + endHalf)
+                            cubicTo(mx, ey + endHalf, mx, sy + startHalf * 0.65f, sx, sy + startHalf)
+                            close()
+                        }
+                    }
+                    c.drawPath(path, fillPaint)
+                }
+                EdgeStyle.CURVED_BEZIER -> {
+                    val path = Path().apply {
+                        moveTo(sx, sy)
+                        if (verticalFlow) {
+                            val my = (sy + ey) / 2f
+                            cubicTo(sx, my, ex, my, ex, ey)
+                        } else {
+                            val mx = (sx + ex) / 2f
+                            cubicTo(mx, sy, mx, ey, ex, ey)
+                        }
+                    }
+                    c.drawPath(path, edgePaint)
+                }
+            }
+        }
+
+        // Eixos estruturais sem cruzamentos
+        if (rootNode != null) {
+            when (doc.layout) {
+                MindMapLayoutType.FISHBONE -> {
+                    val minX = layout.nodes.minOfOrNull { it.x } ?: 0f
+                    val spineY = rootNode.y + rootNode.height / 2f
+                    edgePaint.color = rootNode.effectiveBranchColor
+                    edgePaint.strokeWidth = edgeWidth * 1.45f
+                    c.drawLine(minX - 24f, spineY, rootNode.x, spineY, edgePaint)
+                }
+                MindMapLayoutType.TIMELINE -> {
+                    val milestones = layout.nodes.filter { it.depth == 1 }
+                    if (milestones.isNotEmpty()) {
+                        val spineY = rootNode.y + rootNode.height / 2f
+                        val startX = rootNode.x + rootNode.width
+                        val endX = milestones.maxOf { it.x + it.width / 2f } + 18f
+                        edgePaint.color = rootNode.effectiveBranchColor
+                        edgePaint.strokeWidth = edgeWidth * 1.35f
+                        c.drawLine(startX, spineY, endX, spineY, edgePaint)
+                    }
+                }
+                MindMapLayoutType.MATRIX -> {
+                    if (matrixHasTwoCols) {
+                        val cells = layout.nodes.filter { it.depth == 1 }
+                        val trunkX = rootNode.x + rootNode.width / 2f
+                        val startY = rootNode.y + rootNode.height
+                        val endY = cells.maxOf { it.y + it.height / 2f }
+                        edgePaint.color = rootNode.effectiveBranchColor
+                        edgePaint.strokeWidth = edgeWidth * 1.15f
+                        c.drawLine(trunkX, startY, trunkX, endY, edgePaint)
+                    }
+                }
+                else -> Unit
+            }
+        }
+
         layout.nodes.forEach { p ->
             if (p.parentId == null) return@forEach
-            edgePaint.color = p.effectiveBranchColor
-            val sx = p.parentX + p.parentW / 2f
-            val sy = p.parentY + p.parentH / 2f
-            val ex = p.x + p.width / 2f
-            val ey = p.y + p.height / 2f
-            val mx = (sx + ex) / 2f
-            val path = Path().apply {
-                moveTo(sx, sy)
-                cubicTo(mx, sy, mx, ey, ex, ey)
+            val col = p.effectiveBranchColor
+            if (p.side == 3) {
+                val isAbove = (p.y + p.height / 2f) < (p.parentY + p.parentH / 2f)
+                val sx = p.parentX + 12f
+                val sy = if (isAbove) p.parentY else p.parentY + p.parentH
+                val ex = p.x
+                val ey = p.y + p.height / 2f
+                edgePaint.color = col
+                edgePaint.strokeWidth = edgeWidth
+                val path = Path().apply {
+                    moveTo(sx, sy)
+                    when (edgeStyle) {
+                        EdgeStyle.STRAIGHT, EdgeStyle.ORTHOGONAL -> {
+                            lineTo(sx, ey)
+                            lineTo(ex, ey)
+                        }
+                        EdgeStyle.ROUNDED_ORTHOGONAL -> {
+                            val r = min(10f, min(abs(ex - sx), abs(ey - sy)) * 0.5f)
+                            if (r > 1f) {
+                                lineTo(sx, ey - sign(ey - sy) * r)
+                                quadTo(sx, ey, sx + sign(ex - sx) * r, ey)
+                            } else {
+                                lineTo(sx, ey)
+                            }
+                            lineTo(ex, ey)
+                        }
+                        EdgeStyle.CURVED_BEZIER, EdgeStyle.ORGANIC_TAPERED -> {
+                            quadTo(sx, ey, ex, ey)
+                        }
+                    }
+                }
+                c.drawPath(path, edgePaint)
+                return@forEach
             }
-            c.drawPath(path, edgePaint)
+            if (doc.layout == MindMapLayoutType.TIMELINE && p.depth == 1 && rootNode != null) {
+                val spineY = rootNode.y + rootNode.height / 2f
+                val anchorX = p.x + p.width / 2f
+                val targetY = if (p.side < 0) p.y + p.height else p.y
+                drawBitmapStyledEdge(anchorX, spineY, anchorX, targetY, true, col, true)
+                fillPaint.color = col
+                c.drawCircle(anchorX, spineY, max(5.5f, edgeWidth * 2.1f), fillPaint)
+                return@forEach
+            }
+            if (doc.layout == MindMapLayoutType.MATRIX && p.depth == 1 && matrixHasTwoCols && rootNode != null) {
+                val trunkX = rootNode.x + rootNode.width / 2f
+                val ey = p.y + p.height / 2f
+                val ex = if (p.side < 0) p.x + p.width else p.x
+                drawBitmapStyledEdge(trunkX, ey, ex, ey, false, col, true)
+                fillPaint.color = col
+                c.drawCircle(trunkX, ey, max(4f, edgeWidth * 1.4f), fillPaint)
+                return@forEach
+            }
+            val sx: Float
+            val sy: Float
+            val ex: Float
+            val ey: Float
+            val verticalFlow: Boolean
+            when {
+                doc.layout == MindMapLayoutType.VERTICAL_DOWN ||
+                    doc.layout == MindMapLayoutType.HIERARCHY_TREE ||
+                    doc.layout == MindMapLayoutType.ORG_CHART ||
+                    doc.layout == MindMapLayoutType.COMPARISON ||
+                    doc.layout == MindMapLayoutType.MATRIX -> {
+                    sx = p.parentX + p.parentW / 2f
+                    sy = p.parentY + p.parentH
+                    ex = p.x + p.width / 2f
+                    ey = p.y
+                    verticalFlow = true
+                }
+                doc.layout == MindMapLayoutType.FISHBONE -> {
+                    if (p.depth == 1) {
+                        val rootX = rootNode?.x ?: p.parentX
+                        val gapToRoot = (rootX - (p.x + p.width)).coerceAtLeast(16f)
+                        sx = min(rootX - 14f, p.x + p.width + min(38f, gapToRoot * 0.42f))
+                        sy = p.parentY + p.parentH / 2f
+                        ex = p.x + p.width / 2f
+                        ey = if (p.side < 0) p.y + p.height else p.y
+                        verticalFlow = true
+                    } else {
+                        sx = p.parentX + p.parentW / 2f
+                        sy = p.parentY + p.parentH / 2f
+                        ex = p.x + p.width
+                        ey = p.y + p.height / 2f
+                        verticalFlow = false
+                    }
+                }
+                else -> {
+                    val parentCenterX = p.parentX + p.parentW / 2f
+                    val childCenterX = p.x + p.width / 2f
+                    if (childCenterX >= parentCenterX) {
+                        sx = p.parentX + p.parentW
+                        ex = p.x
+                    } else {
+                        sx = p.parentX
+                        ex = p.x + p.width
+                    }
+                    sy = p.parentY + p.parentH / 2f
+                    ey = p.y + p.height / 2f
+                    verticalFlow = false
+                }
+            }
+            drawBitmapStyledEdge(sx, sy, ex, ey, verticalFlow, col, p.depth == 1)
         }
 
         layout.nodes.forEach { p ->

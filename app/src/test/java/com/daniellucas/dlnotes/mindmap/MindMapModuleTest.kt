@@ -260,4 +260,64 @@ class MindMapModuleTest {
         assertEquals(EdgeStyle.ROUNDED_ORTHOGONAL, doc.theme.defaultEdgeStyle)
         assertEquals(5, EdgeStyle.entries.size)
     }
+
+    @Test
+    fun `svg export honors all 5 edge styles and non-crossing axes`() {
+        val base = MindMapTemplates.all.first { it.id == "study_summary" }.builder()
+        EdgeStyle.entries.forEach { style ->
+            val svg = MindMapImportExport.toSvg(base.copy(theme = base.theme.copy(defaultEdgeStyle = style)))
+            assertTrue("SVG should be valid for $style", svg.contains("<svg") && svg.contains("</svg>"))
+            when (style) {
+                EdgeStyle.STRAIGHT -> assertTrue(svg.contains("<line "))
+                EdgeStyle.ROUNDED_ORTHOGONAL -> assertTrue(svg.contains(" Q "))
+                EdgeStyle.ORGANIC_TAPERED -> assertTrue(svg.contains(" Z\""))
+                EdgeStyle.ORTHOGONAL -> assertTrue(svg.contains(" L "))
+                EdgeStyle.CURVED_BEZIER -> assertTrue(svg.contains(" C "))
+            }
+        }
+        val timelineSvg = MindMapImportExport.toSvg(MindMapTemplates.all.first { it.id == "timeline" }.builder())
+        assertTrue(timelineSvg.contains("<circle "))
+    }
+
+    @Test
+    fun `unified search engine matches notes pdfs mindmaps and ocr without accents`() {
+        val mapDoc = MindMapTemplates.all.first { it.id == "study_summary" }.builder()
+        val mapNote = com.daniellucas.dlnotes.data.Note(
+            id = "n_map",
+            title = "Direito Constitucional",
+            docType = "MINDMAP",
+            mindMapData = MindMapStorage.toJson(mapDoc),
+        )
+        val pdfNote = com.daniellucas.dlnotes.data.Note(
+            id = "n_pdf",
+            title = "Apostila Civil",
+            attachments = """[{"type":"PDF","name":"Contrato_Locacao.pdf"}]""",
+        )
+        val plainNote = com.daniellucas.dlnotes.data.Note(
+            id = "n_txt",
+            title = "Resumo Aula 1",
+            plain = "Revisão de princípios fundamentais",
+        )
+
+        val mapHit = com.daniellucas.dlnotes.data.UnifiedSearchEngine.match(mapNote, "", "pegadinhas")
+        assertNotNull(mapHit)
+        assertEquals("Mapa Mental", mapHit!!.sourceLabel)
+
+        val pdfHit = com.daniellucas.dlnotes.data.UnifiedSearchEngine.match(pdfNote, "", "locacao")
+        assertNotNull(pdfHit)
+        assertEquals("PDF", pdfHit!!.sourceLabel)
+
+        val ocrHit = com.daniellucas.dlnotes.data.UnifiedSearchEngine.match(
+            plainNote,
+            "Anotação manuscrita sobre Jurisprudência",
+            "jurisprudencia",
+            com.daniellucas.dlnotes.data.SearchSourceFilter.OCR,
+        )
+        assertNotNull(ocrHit)
+        assertEquals("OCR Manuscrito", ocrHit!!.sourceLabel)
+
+        val noteHit = com.daniellucas.dlnotes.data.UnifiedSearchEngine.match(plainNote, "", "principios")
+        assertNotNull(noteHit)
+        assertEquals("Nota", noteHit!!.sourceLabel)
+    }
 }

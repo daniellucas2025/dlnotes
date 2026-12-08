@@ -1,7 +1,7 @@
 {
-  "versionCode": 101,
-  "versionName": "1.0.17",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.17-Teste.apk",
+  "versionCode": 102,
+  "versionName": "1.0.18",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.18-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.17 — Nova Galeria de Modelos & Linhas Sem Cruzamentos nos Mapas Mentais\n• Tela de criação de Mapas Mentais totalmente refeita: galeria visual em 2 colunas com mini-diagramas desenhados, filtros por categoria (Todos, Estudos, Projetos, Organização) e 10 modelos práticos prontos (Em Branco com escolha de estrutura, Resumo de Estudos, Brainstorming Criativo, Esquema Passo a Passo, Planejamento & Metas, Organograma, Linha do Tempo, Comparação Prós × Contras, Matriz 2×2 / SWOT e Causa e Efeito)\n• 5 estilos de linha/ramo selecionáveis na criação e no editor com prévia visual: Curva Suave, Reta, Cotovelo Curvo, Ortogonal 90° e Orgânica Afunilada\n• Roteamento redesenhado sem cruzamentos: Linha do Tempo com eixo central limpo, Matriz 2×2 com tronco no corredor central, Espinha de Peixe ajustada e subtópicos em lista sem atravessar caixas\n• Centralização e enquadramento automático ao abrir qualquer mapa mental novo ou salvo"
+  "changelog": "DL Notes v1.0.18 — Novo Modo Flashcards, Busca Global Unificada & Exportação Completa de Mapas\n• Modo Flashcards totalmente reformulado: cartão amplo com animação 3D de virada, avaliação em 4 níveis (Errei / Difícil / Bom / Fácil), opção Inverter Frente ↔ Verso, leitura em voz alta (TTS), filtros por categoria, criação rápida de cartões manuais (+), revisão focada apenas nos cartões difíceis/errados e registro automático no Progresso de Estudo\n• Busca Global Unificada na tela inicial: pesquisa sem acentos em Notas, PDFs (anotações, tabelas e marcadores), Mapas Mentais (tópicos, notas e comentários) e escrita à mão (OCR indexado), com filtros rápidos (Todos / Notas / PDFs / Mapas / OCR) e prévia do trecho encontrado em cada resultado\n• Exportação de Mapas Mentais em PNG, JPG, PDF, JXL e SVG atualizada para desenhar fielmente todos os 5 estilos de linha (Curva Suave, Reta, Cotovelo Curvo, Ortogonal 90° e Orgânica Afunilada) com roteamento sem cruzamentos"
 }

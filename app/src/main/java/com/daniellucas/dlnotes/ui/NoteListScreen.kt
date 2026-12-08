@@ -81,6 +81,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.daniellucas.dlnotes.data.Folder
 import com.daniellucas.dlnotes.data.ListLayout
 import com.daniellucas.dlnotes.data.Note
+import com.daniellucas.dlnotes.data.SearchSourceFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,6 +101,8 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     val trash by vm.trash.collectAsStateWithLifecycle()
     val trashedFolders by vm.trashedFolders.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
+    val searchSourceFilter by vm.searchSourceFilter.collectAsStateWithLifecycle()
+    val searchHits by vm.searchHits.collectAsStateWithLifecycle()
     val folder by vm.folderFilter.collectAsStateWithLifecycle()
     val favOnly by vm.favoritesOnly.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -748,7 +751,10 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             }
                             IconButton({
                                 showSearchBar = !showSearchBar
-                                if (!showSearchBar) vm.query.value = ""
+                                if (!showSearchBar) {
+                                    vm.query.value = ""
+                                    vm.searchSourceFilter.value = SearchSourceFilter.ALL
+                                }
                             }) {
                                 Icon(Icons.Default.Search, "Pesquisar",
                                     tint = if (showSearchBar || query.isNotEmpty()) MaterialTheme.colorScheme.primary else LocalContentColor.current)
@@ -1070,14 +1076,18 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                     }
                 }
 
-                if (showSearchBar || query.isNotEmpty()) {
+                if (showSearchBar || query.isNotEmpty() || searchSourceFilter != SearchSourceFilter.ALL) {
                     OutlinedTextField(
                         value = query, onValueChange = { vm.query.value = it },
                         leadingIcon = { Icon(Icons.Default.Search, null) },
                         trailingIcon = {
-                            IconButton({ vm.query.value = ""; showSearchBar = false }) { Icon(Icons.Default.Close, "Limpar") }
+                            IconButton({
+                                vm.query.value = ""
+                                vm.searchSourceFilter.value = SearchSourceFilter.ALL
+                                showSearchBar = false
+                            }) { Icon(Icons.Default.Close, "Limpar") }
                         },
-                        placeholder = { Text("Pesquisar notas ou #tags") },
+                        placeholder = { Text("Pesquisar notas, PDFs, mapas ou OCR") },
                         singleLine = true,
                         shape = CircleShape,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -1088,7 +1098,24 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         ),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                     )
-                    if (query.isNotBlank()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SearchSourceFilter.entries.forEach { sf ->
+                            FilterChip(
+                                selected = searchSourceFilter == sf,
+                                onClick = { vm.searchSourceFilter.value = sf },
+                                label = { Text(sf.label, style = MaterialTheme.typography.labelSmall) },
+                                shape = CircleShape,
+                            )
+                        }
+                    }
+                    if (query.isNotBlank() || searchSourceFilter != SearchSourceFilter.ALL) {
                         Text(
                             "Resultados (${displayedNotes.size})",
                             style = MaterialTheme.typography.titleSmall,
@@ -1184,29 +1211,57 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                     }
                     items(displayedNotes, key = { it.id }) { n ->
                         val isSel = n.id in selectedNoteIds
-                        Box {
-                            NoteCard(n, Modifier
-                                .let { m -> if (isSel) m.border(2.5.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else m }
-                                .dragAndDropSource(transferData = { DragAndDropTransferData(ClipData.newPlainText("dlnotes", "note:${n.id}")) })
-                                .combinedClickable(
-                                    onClick = { if (selectionMode) toggleSelect(n.id) else openNoteSafely(n) },
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        if (!selectionMode) {
-                                            selectionMode = true
-                                            selectedNoteIds = setOf(n.id)
-                                        } else {
-                                            toggleSelect(n.id)
+                        val hit = searchHits[n.id]
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box {
+                                NoteCard(n, Modifier
+                                    .let { m -> if (isSel) m.border(2.5.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else m }
+                                    .dragAndDropSource(transferData = { DragAndDropTransferData(ClipData.newPlainText("dlnotes", "note:${n.id}")) })
+                                    .combinedClickable(
+                                        onClick = { if (selectionMode) toggleSelect(n.id) else openNoteSafely(n) },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (!selectionMode) {
+                                                selectionMode = true
+                                                selectedNoteIds = setOf(n.id)
+                                            } else {
+                                                toggleSelect(n.id)
+                                            }
+                                        }
+                                    ))
+                                if (selectionMode) {
+                                    Icon(
+                                        if (isSel) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        null,
+                                        tint = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+                                    )
+                                }
+                            }
+                            if (hit != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                                        Text(
+                                            hit.sourceLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        if (hit.snippet.isNotBlank()) {
+                                            Text(
+                                                hit.snippet,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
                                     }
-                                ))
-                            if (selectionMode) {
-                                Icon(
-                                    if (isSel) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                    null,
-                                    tint = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                                )
+                                }
                             }
                         }
                     }
@@ -1222,30 +1277,69 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                     }
                     items(displayedNotes, key = { it.id }) { n ->
                         val isSel = n.id in selectedNoteIds
-                        Box {
-                            NoteCard(n, Modifier
-                                .let { m -> if (isSel) m.border(2.5.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else m }
-                                .dragAndDropSource(transferData = { DragAndDropTransferData(ClipData.newPlainText("dlnotes", "note:${n.id}")) })
-                                .combinedClickable(
-                                    onClick = { if (selectionMode) toggleSelect(n.id) else openNoteSafely(n) },
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        if (!selectionMode) {
-                                            selectionMode = true
-                                            selectedNoteIds = setOf(n.id)
-                                        } else {
-                                            toggleSelect(n.id)
+                        val hit = searchHits[n.id]
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box {
+                                NoteCard(n, Modifier
+                                    .let { m -> if (isSel) m.border(2.5.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium) else m }
+                                    .dragAndDropSource(transferData = { DragAndDropTransferData(ClipData.newPlainText("dlnotes", "note:${n.id}")) })
+                                    .combinedClickable(
+                                        onClick = { if (selectionMode) toggleSelect(n.id) else openNoteSafely(n) },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (!selectionMode) {
+                                                selectionMode = true
+                                                selectedNoteIds = setOf(n.id)
+                                            } else {
+                                                toggleSelect(n.id)
+                                            }
+                                        }
+                                    ),
+                                    simple = settings.listLayout == ListLayout.SIMPLE)
+                                if (selectionMode) {
+                                    Icon(
+                                        if (isSel) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        null,
+                                        tint = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+                                    )
+                                }
+                            }
+                            if (hit != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        ) {
+                                            Text(
+                                                hit.sourceLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                        if (hit.snippet.isNotBlank()) {
+                                            Text(
+                                                hit.snippet,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
                                         }
                                     }
-                                ),
-                                simple = settings.listLayout == ListLayout.SIMPLE)
-                            if (selectionMode) {
-                                Icon(
-                                    if (isSel) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                    null,
-                                    tint = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                                )
+                                }
                             }
                         }
                     }

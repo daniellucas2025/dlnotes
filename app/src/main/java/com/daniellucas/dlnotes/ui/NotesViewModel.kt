@@ -22,29 +22,76 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     val settings = settingsRepo.flow.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val query = MutableStateFlow("")
+    val searchSourceFilter = MutableStateFlow(SearchSourceFilter.ALL)
     val folderFilter = MutableStateFlow<String?>(null)
     val favoritesOnly = MutableStateFlow(false)
     val copiedSnapshotPath = androidx.compose.runtime.mutableStateOf<String?>(null)
 
-    val notes: StateFlow<List<Note>> = combine(folderFilter, favoritesOnly, query, settings) { f, fav, q, s ->
-        listOf(f, fav, q.trim().removePrefix("#"), s)
+    private val unifiedNotesAndHits: StateFlow<Pair<List<Note>, Map<String, UnifiedSearchHit>>> = combine(
+        folderFilter,
+        favoritesOnly,
+        query,
+        searchSourceFilter,
+        settings,
+        NoteOcrIndexStore.revision,
+    ) { args ->
+        args
     }.flatMapLatest { args ->
-        val f = args[0] as String?; val fav = args[1] as Boolean; val q = args[2] as String; val s = args[3] as AppSettings
+        val f = args[0] as String?
+        val fav = args[1] as Boolean
+        val rawQ = args[2] as String
+        val sourceFilter = args[3] as SearchSourceFilter
+        val s = args[4] as AppSettings
         val dbFolder = if (f == "__PASTAS_ROOT__") null else f
-        db.notes().observe(dbFolder, q, s.sortOrder.name, s.pinFavoritesTop)
+        // Quando há busca ativa, traz todas as notas do escopo e aplica busca unificada (Notas + PDFs + Mapas + OCR)
+        db.notes().observe(dbFolder, "", s.sortOrder.name, s.pinFavoritesTop)
             .map { list ->
-                // Filtra estritamente pelo Workspace atual (notas sem workspace pertencem a "Pessoal")
                 val targetWs = s.currentWorkspace.ifBlank { "Pessoal" }
                 val inWorkspace = list.filter {
                     val noteWs = it.workspace.ifBlank { "Pessoal" }
                     noteWs.equals(targetWs, ignoreCase = true)
                 }
-                val byFolder = if (f == "__PASTAS_ROOT__" && q.isBlank() && !fav) {
+                val byFolder = if (f == "__PASTAS_ROOT__" && rawQ.isBlank() && !fav) {
                     inWorkspace.filter { it.folderId == null }
                 } else inWorkspace
-                if (fav) byFolder.filter { it.pinned } else byFolder
+                val byFav = if (fav) byFolder.filter { it.pinned } else byFolder
+
+                val cleanQ = rawQ.trim()
+                if (cleanQ.isBlank()) {
+                    val byType = when (sourceFilter) {
+                        SearchSourceFilter.ALL -> byFav
+                        SearchSourceFilter.MINDMAPS -> byFav.filter { it.docType == "MINDMAP" || it.mindMapData.isNotBlank() }
+                        SearchSourceFilter.PDFS -> byFav.filter { it.docType != "MINDMAP" && (it.attachments.contains("\"PDF\"", true) || it.attachments.contains(".pdf", true)) }
+                        SearchSourceFilter.NOTES -> byFav.filter { it.docType != "MINDMAP" && !it.attachments.contains("\"PDF\"", true) && !it.attachments.contains(".pdf", true) }
+                        SearchSourceFilter.OCR -> {
+                            val ocrMap = NoteOcrIndexStore.snapshot(getApplication())
+                            byFav.filter { !ocrMap[it.id].isNullOrBlank() }
+                        }
+                    }
+                    byType to emptyMap<String, UnifiedSearchHit>()
+                } else {
+                    val ocrMap = NoteOcrIndexStore.snapshot(getApplication())
+                    val hits = LinkedHashMap<String, UnifiedSearchHit>()
+                    val matched = ArrayList<Note>()
+                    byFav.forEach { n ->
+                        val hit = UnifiedSearchEngine.match(n, ocrMap[n.id].orEmpty(), cleanQ, sourceFilter)
+                        if (hit != null) {
+                            matched += n
+                            hits[n.id] = hit
+                        }
+                    }
+                    matched to hits
+                }
             }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList<Note>() to emptyMap())
+
+    val notes: StateFlow<List<Note>> = unifiedNotesAndHits
+        .map { it.first }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val searchHits: StateFlow<Map<String, UnifiedSearchHit>> = unifiedNotesAndHits
+        .map { it.second }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val allTags: StateFlow<List<String>> = db.notes().observe(null, "", SortOrder.MODIFIED.name, false)
         .map { list -> list.flatMap { it.tags.split(' ') }.filter { it.isNotBlank() }.distinct().sorted() }

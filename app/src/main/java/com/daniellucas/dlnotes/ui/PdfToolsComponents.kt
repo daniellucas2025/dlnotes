@@ -1,10 +1,16 @@
 package com.daniellucas.dlnotes.ui
 
+import android.speech.tts.TextToSpeech
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -18,15 +24,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,7 +52,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.util.Locale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -406,274 +421,608 @@ fun FlashcardsReviewDialog(
     onDismiss: () -> Unit,
     title: String = "Revisão Ativa (Flashcards)",
 ) {
-    var queue by remember(cards) { mutableStateOf(cards) }
-    var revealed by remember(cards) { mutableStateOf(false) }
-    var masteredCount by remember(cards) { mutableIntStateOf(0) }
-    var requeuedIds by remember(cards) { mutableStateOf(emptySet<Int>()) }
-    var firstTryMastered by remember(cards) { mutableIntStateOf(0) }
-    val totalInitial = cards.size.coerceAtLeast(1)
-    val cur = queue.firstOrNull()
+    val ctx = LocalContext.current
+    val density = LocalDensity.current
 
-    fun restart(shuffled: Boolean = false) {
-        queue = if (shuffled) cards.shuffled() else cards
-        revealed = false
-        masteredCount = 0
-        requeuedIds = emptySet()
-        firstTryMastered = 0
+    var customCards by remember(cards) { mutableStateOf<List<FlashcardItem>>(emptyList()) }
+    val allCards = remember(cards, customCards) { cards + customCards }
+    val categories = remember(allCards) {
+        val cats = allCards.map { it.category }.distinct()
+        if (cats.size > 1) listOf("Todos") + cats else emptyList()
+    }
+    var selectedCategory by remember(cards) { mutableStateOf("Todos") }
+    val activeDeck = remember(allCards, selectedCategory) {
+        if (selectedCategory == "Todos") allCards else allCards.filter { it.category == selectedCategory }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+    var queue by remember(activeDeck) { mutableStateOf(activeDeck) }
+    var revealed by remember(activeDeck) { mutableStateOf(false) }
+    var invertSides by remember { mutableStateOf(false) }
+    var masteredCount by remember(activeDeck) { mutableIntStateOf(0) }
+    var easyCount by remember(activeDeck) { mutableIntStateOf(0) }
+    var requeuedCards by remember(activeDeck) { mutableStateOf<List<FlashcardItem>>(emptyList()) }
+    var firstTryMastered by remember(activeDeck) { mutableIntStateOf(0) }
+    var totalRatings by remember(activeDeck) { mutableIntStateOf(0) }
+    var sessionRecorded by remember(activeDeck) { mutableStateOf(false) }
+    var showAddCardComposer by remember { mutableStateOf(false) }
+    var newFront by remember { mutableStateOf("") }
+    var newBack by remember { mutableStateOf("") }
+
+    // TTS integrado para ouvir pergunta ou resposta em voz alta
+    var ttsReady by remember { mutableStateOf(false) }
+    var ttsSpeaking by remember { mutableStateOf(false) }
+    val tts = remember(ctx) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(ctx.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                runCatching { engine?.language = Locale("pt", "BR") }
+                ttsReady = true
+            }
+        }
+        engine
+    }
+    DisposableEffect(tts) {
+        onDispose {
+            runCatching {
+                tts.stop()
+                tts.shutdown()
+            }
+        }
+    }
+
+    val totalInitial = activeDeck.size.coerceAtLeast(1)
+    val cur = queue.firstOrNull()
+
+    // Registra a sessão no painel de Progresso de Estudo ao concluir
+    LaunchedEffect(cur, activeDeck.size) {
+        if (cur == null && activeDeck.isNotEmpty() && !sessionRecorded) {
+            sessionRecorded = true
+            runCatching { StudyStatsStore.recordReviewSession(ctx, activeDeck.size) }
+        }
+    }
+
+    fun stopSpeech() {
+        runCatching { tts.stop() }
+        ttsSpeaking = false
+    }
+
+    fun speakText(text: String) {
+        if (!ttsReady || text.isBlank()) return
+        if (ttsSpeaking) {
+            stopSpeech()
+        } else {
+            runCatching {
+                tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "dlnotes_fc_${System.currentTimeMillis()}")
+                ttsSpeaking = true
+            }
+        }
+    }
+
+    fun restartWith(deck: List<FlashcardItem>, shuffled: Boolean = false) {
+        stopSpeech()
+        queue = if (shuffled) deck.shuffled() else deck
+        revealed = false
+        masteredCount = 0
+        easyCount = 0
+        requeuedCards = emptyList()
+        firstTryMastered = 0
+        totalRatings = 0
+        sessionRecorded = false
+    }
+
+    fun rateCard(level: Int) {
+        // level: 0 = Errei (volta em 2), 1 = Difícil (volta em 4), 2 = Bom (domina), 3 = Fácil (domina + destaque)
+        val current = cur ?: return
+        stopSpeech()
+        totalRatings++
+        val rest = queue.drop(1)
+        when (level) {
+            0 -> {
+                if (current !in requeuedCards) requeuedCards = requeuedCards + current
+                val insertAt = minOf(2, rest.size)
+                queue = rest.toMutableList().apply { add(insertAt, current) }
+            }
+            1 -> {
+                if (current !in requeuedCards) requeuedCards = requeuedCards + current
+                val insertAt = minOf(4, rest.size)
+                queue = rest.toMutableList().apply { add(insertAt, current) }
+            }
+            2 -> {
+                if (current !in requeuedCards) firstTryMastered++
+                masteredCount++
+                queue = rest
+            }
+            else -> {
+                if (current !in requeuedCards) firstTryMastered++
+                masteredCount++
+                easyCount++
+                queue = rest
+            }
+        }
+        revealed = false
+    }
+
+    val flipRotation by animateFloatAsState(
+        targetValue = if (revealed) 180f else 0f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "flashcard_flip",
+    )
+
+    Dialog(
+        onDismissRequest = {
+            stopSpeech()
+            onDismiss()
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 560.dp)
+                .heightIn(max = 680.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Cabeçalho + ações rápidas
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Icon(Icons.Default.Style, null, tint = MaterialTheme.colorScheme.primary)
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-                if (cards.size > 1 && cur != null) {
-                    IconButton(onClick = { queue = queue.shuffled(); revealed = false }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Shuffle, "Embaralhar cartões", Modifier.size(18.dp))
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = { showAddCardComposer = !showAddCardComposer },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(Icons.Default.Add, "Adicionar cartão manual", Modifier.size(20.dp))
+                    }
+                    if (activeDeck.size > 1 && cur != null) {
+                        IconButton(
+                            onClick = { stopSpeech(); queue = queue.shuffled(); revealed = false },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(Icons.Default.Shuffle, "Embaralhar cartões", Modifier.size(19.dp))
+                        }
+                    }
+                    IconButton(
+                        onClick = { invertSides = !invertSides; revealed = false; stopSpeech() },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.SwapHoriz,
+                            "Inverter Frente e Verso",
+                            Modifier.size(20.dp),
+                            tint = if (invertSides) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                        )
+                    }
+                    IconButton(
+                        onClick = { stopSpeech(); onDismiss() },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(Icons.Default.Close, "Fechar", Modifier.size(20.dp))
                     }
                 }
-            }
-        },
-        text = {
-            if (cards.isEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Nenhum cartão encontrado ainda.",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "Adicione caixas de texto, fitas de estudo, tabelas, marcadores nomeados, grifos ou tópicos no Mapa Mental para revisar aqui como Flashcards.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else if (cur == null) {
-                val pct = ((firstTryMastered * 100f) / totalInitial).toInt().coerceIn(0, 100)
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        Icons.Default.EmojiEvents,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Text("Revisão concluída!", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Você dominou todos os ${cards.size} cartões desta sessão.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
+                // Criador rápido de cartão manual
+                if (showAddCardComposer) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("${cards.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("Cartões", style = MaterialTheme.typography.labelSmall)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("$pct%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                Text("De 1ª tentativa", style = MaterialTheme.typography.labelSmall)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("${requeuedIds.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("Reforçados", style = MaterialTheme.typography.labelSmall)
+                            Text("Novo cartão rápido", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(
+                                value = newFront,
+                                onValueChange = { newFront = it },
+                                label = { Text("Pergunta / Frente") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = newBack,
+                                onValueChange = { newBack = it },
+                                label = { Text("Resposta / Verso") },
+                                minLines = 2,
+                                maxLines = 3,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = { showAddCardComposer = false }) { Text("Cancelar") }
+                                Spacer(Modifier.width(6.dp))
+                                Button(
+                                    enabled = newFront.isNotBlank() && newBack.isNotBlank(),
+                                    onClick = {
+                                        val added = FlashcardItem(
+                                            pageIndex = -1,
+                                            prompt = newFront.trim(),
+                                            answer = newBack.trim(),
+                                            category = "Personalizado",
+                                        )
+                                        customCards = customCards + added
+                                        queue = queue + added
+                                        newFront = ""
+                                        newBack = ""
+                                        showAddCardComposer = false
+                                    },
+                                ) { Text("Adicionar") }
                             }
                         }
                     }
-                    OutlinedButton(onClick = { restart(shuffled = true) }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Revisar novamente (embaralhado)")
+                }
+
+                // Filtros por categoria (quando houver mais de 1 categoria)
+                if (categories.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        categories.forEach { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = {
+                                    stopSpeech()
+                                    selectedCategory = cat
+                                },
+                                label = { Text(cat, style = MaterialTheme.typography.labelSmall) },
+                                shape = CircleShape,
+                            )
+                        }
                     }
                 }
-            } else {
-                val progress = (masteredCount.toFloat() / totalInitial.toFloat()).coerceIn(0f, 1f)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+
+                // Corpo principal
+                if (activeDeck.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Default.Style, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "Nenhum cartão encontrado ainda.",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Adicione caixas de texto, fitas de estudo, tabelas, marcadores nomeados, grifos ou tópicos no Mapa Mental — ou crie um cartão manual clicando no botão + acima.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FilledTonalButton(onClick = { showAddCardComposer = true }) {
+                            Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Criar primeiro cartão")
+                        }
+                    }
+                } else if (cur == null) {
+                    // Tela de conclusão rica
+                    val pct = ((firstTryMastered * 100f) / totalInitial).toInt().coerceIn(0, 100)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.EmojiEvents,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(52.dp),
+                        )
+                        Text("Revisão concluída!", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Você dominou todos os ${activeDeck.size} cartões desta sessão (${totalRatings} respostas registradas).",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("${activeDeck.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text("Cartões", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("$pct%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                    Text("De 1ª", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("$easyCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF059669))
+                                    Text("Fáceis", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("${requeuedCards.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                                    Text("Reforçados", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+
+                        if (requeuedCards.isNotEmpty()) {
+                            Button(
+                                onClick = { restartWith(requeuedCards, shuffled = true) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Refazer só os difíceis / errados (${requeuedCards.size})")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { restartWith(activeDeck, shuffled = true) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Revisar tudo novamente (embaralhado)")
+                        }
+                        TextButton(onClick = { stopSpeech(); onDismiss() }) {
+                            Text("Concluir")
+                        }
+                    }
+                } else {
+                    val frontText = if (invertSides) cur.answer else cur.prompt
+                    val backText = if (invertSides) cur.prompt else cur.answer
+                    val frontLabel = if (invertSides) "VERSO → LEMBRAR PERGUNTA" else "PERGUNTA"
+                    val backLabel = if (invertSides) "PERGUNTA ORIGINAL" else "RESPOSTA"
+                    val progress = (masteredCount.toFloat() / totalInitial.toFloat()).coerceIn(0f, 1f)
+
+                    // Progresso
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "Dominados: $masteredCount / ${cards.size}",
+                                "Dominados: $masteredCount / ${activeDeck.size}",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                "Restam ${queue.size}",
+                                buildString {
+                                    append("Restam ${queue.size}")
+                                    if (invertSides) append(" • Invertido")
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         LinearProgressIndicator(
                             progress = { progress },
-                            modifier = Modifier.fillMaxWidth().height(6.dp),
-                            strokeCap = androidx.compose.ui.graphics.StrokeCap.Round
+                            modifier = Modifier.fillMaxWidth().height(7.dp),
+                            strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
                         )
                     }
 
+                    // Cartão com animação 3D de virada
+                    val showingBackFace = flipRotation > 90f
                     ElevatedCard(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.elevatedCardColors(
+                            containerColor = if (showingBackFace)
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.26f)
+                            else
+                                MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 160.dp, max = 320.dp)
-                            .animateContentSize()
-                            .clickable { revealed = !revealed }
+                            .heightIn(min = 210.dp, max = 330.dp)
+                            .graphicsLayer {
+                                rotationY = flipRotation
+                                cameraDistance = 14f * density.density
+                            }
+                            .clickable {
+                                stopSpeech()
+                                revealed = !revealed
+                            },
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .graphicsLayer {
+                                    if (showingBackFace) rotationY = 180f
+                                }
                                 .verticalScroll(rememberScrollState())
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Text(
-                                        cur.category,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (showingBackFace) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+                                    ) {
+                                        Text(
+                                            if (showingBackFace) backLabel else frontLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (showingBackFace) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                    ) {
+                                        Text(
+                                            cur.category,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
                                 }
-                                if (cur.pageIndex >= 0) {
-                                    Text(
-                                        "Página ${cur.pageIndex + 1}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
+                                IconButton(
+                                    onClick = { speakText(if (showingBackFace) backText else frontText) },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        if (ttsSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                                        "Ouvir cartão",
+                                        Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
                             }
 
-                            Text(
-                                cur.prompt,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-
-                            if (revealed) {
-                                HorizontalDivider()
+                            if (!showingBackFace) {
                                 Text(
-                                    "Resposta",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold
+                                    frontText,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
-                                Text(cur.answer, style = MaterialTheme.typography.bodyMedium)
-                            } else {
                                 Spacer(Modifier.height(6.dp))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
                                         Icons.Default.Visibility,
                                         null,
                                         Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Text(
-                                        "Toque no cartão para revelar a resposta",
+                                        "Toque no cartão para virar e conferir a resposta",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                            } else {
+                                Text(
+                                    frontText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                )
+                                HorizontalDivider()
+                                Text(
+                                    backText,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
                             }
                         }
                     }
 
+                    // Controles de avaliação em 4 níveis (SM-2)
                     if (revealed) {
+                        Text(
+                            "Como foi lembrar deste cartão?",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             OutlinedButton(
-                                onClick = {
-                                    val cardHash = cur.hashCode()
-                                    requeuedIds = requeuedIds + cardHash
-                                    queue = queue.drop(1) + cur
-                                    revealed = false
-                                },
-                                modifier = Modifier.weight(1f)
+                                onClick = { rateCard(0) },
+                                border = BorderStroke(1.2.dp, Color(0xFFDC2626)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDC2626)),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
-                                Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Rever")
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Errei", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    Text("Logo", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { rateCard(1) },
+                                border = BorderStroke(1.2.dp, Color(0xFFD97706)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD97706)),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Difícil", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    Text("Reforçar", style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                             Button(
-                                onClick = {
-                                    val cardHash = cur.hashCode()
-                                    if (cardHash !in requeuedIds) firstTryMastered++
-                                    masteredCount++
-                                    queue = queue.drop(1)
-                                    revealed = false
-                                },
-                                modifier = Modifier.weight(1f)
+                                onClick = { rateCard(2) },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
-                                Icon(Icons.Default.Check, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Lembrei")
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Bom", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    Text("Dominei", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            Button(
+                                onClick = { rateCard(3) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Fácil", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    Text("Rápido", style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
                     } else {
                         Button(
-                            onClick = { revealed = true },
-                            modifier = Modifier.fillMaxWidth()
+                            onClick = { stopSpeech(); revealed = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Icons.Default.Visibility, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Revelar resposta")
+                            Text("Virar cartão e ver resposta")
                         }
                     }
 
                     if (cur.pageIndex >= 0) {
-                        TextButton(
-                            onClick = { onJumpToPage(cur.pageIndex) },
-                            modifier = Modifier.align(Alignment.End)
-                        ) {
-                            Text("Ir para página ${cur.pageIndex + 1}")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { stopSpeech(); onJumpToPage(cur.pageIndex) }) {
+                                Text("Ir para página ${cur.pageIndex + 1}")
+                            }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            if (cur == null) {
-                Button(onClick = onDismiss) { Text("Concluir") }
-            }
-        },
-        dismissButton = {
-            if (cur != null) {
-                TextButton(onClick = onDismiss) { Text("Sair") }
-            }
         }
-    )
+    }
 }
 
 @Composable
