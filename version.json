@@ -1,7 +1,7 @@
 {
-  "versionCode": 106,
-  "versionName": "1.0.22",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.22-Teste.apk",
+  "versionCode": 107,
+  "versionName": "1.0.23",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.23-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.22 — Barra Superior Realmente Compacta no Celular & Blindagem Contra Tela Branca\n• Removido o preenchimento mínimo oculto de 48dp nos ícones da barra superior em telas de celular: botões agora ocupam 32dp reais com espaçamento fino (2dp), deixando o visual mais limpo e com folga ampla para o título e o seletor de Perfil\n• Blindagem de navegação (safeBack + safeNavigate com debounce): impede que toques duplos ou rápidos esvaziem a pilha de navegação e causem tela branca"
+  "changelog": "DL Notes v1.0.23 — Nova Barra Móvel Limpa (9 Ícones + Botão Fixo) & Topo Adaptativo Celular/Tablet\n• Barra móvel totalmente redesenhada nos modos Caneta e Teclado: removido o ícone '::' (agora basta segurar e arrastar a própria barra), removidos o botão de zoom e o botão de alternar posição ao lado do Personalizar\n• Botão alternador Caneta ↔ Teclado fixo na ponta da barra móvel, enquanto os demais ícones deslizam lateralmente com 9 ícones visíveis no celular\n• Nova ordem padrão no Modo Caneta: Alternar Teclado/Caneta (fixo), Mão, Caneta/Pincel, Marca-texto, Borracha, Laço, Desfazer, Refazer e Fita de Estudo (demais funções ao deslizar)\n• Modo Teclado agora também permite personalizar a ordem e visibilidade dos botões da barra\n• Cabeçalho da Tela Inicial 100% adaptativo: no tablet mantém barra única ampla; no celular exibe topo totalmente legível + faixa limpa com atalhos diretos para Planners, Mapas e Flashcards"
 }

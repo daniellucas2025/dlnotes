@@ -639,6 +639,8 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         )
                     )
                 } else {
+                    val isPhoneTop = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp < 600
+                    Column {
                     TopAppBar(
                         navigationIcon = {
                             IconButton({ scope.launch { drawerState.open() } }) { Icon(Icons.Default.Menu, "Pastas") }
@@ -658,28 +660,27 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             }
                         },
                         actions = {
-                            val isCompactTop = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 520
-                            val actBtnMod = if (isCompactTop) Modifier.size(32.dp) else Modifier.size(42.dp)
-                            val actIcoMod = if (isCompactTop) Modifier.size(20.dp) else Modifier.size(22.dp)
+                            val actBtnMod = if (isPhoneTop) Modifier.size(36.dp) else Modifier.size(42.dp)
+                            val actIcoMod = if (isPhoneTop) Modifier.size(21.dp) else Modifier.size(22.dp)
                             CompositionLocalProvider(
-                                LocalMinimumInteractiveComponentSize provides if (isCompactTop) androidx.compose.ui.unit.Dp.Unspecified else 48.dp
+                                LocalMinimumInteractiveComponentSize provides if (isPhoneTop) androidx.compose.ui.unit.Dp.Unspecified else 48.dp
                             ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(if (isCompactTop) 2.dp else 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (isPhoneTop) 2.dp else 4.dp),
                             ) {
-                            // Seletor Rápido de Workspace / Perfil (compacto no celular para nunca sobrepor o menu lateral)
+                            // Seletor Rápido de Workspace / Perfil
                             Box {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
                                     modifier = Modifier
-                                        .widthIn(max = if (isCompactTop) 96.dp else 148.dp)
+                                        .widthIn(max = if (isPhoneTop) 108.dp else 152.dp)
                                         .clickable { showWorkspaceMenu = true }
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(
-                                            horizontal = if (isCompactTop) 7.dp else 10.dp,
+                                            horizontal = if (isPhoneTop) 8.dp else 10.dp,
                                             vertical = 5.dp,
                                         ),
                                         verticalAlignment = Alignment.CenterVertically
@@ -758,20 +759,22 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                     )
                                 }
                             }
-                            IconButton({ newPlannerDialog = true }, modifier = actBtnMod) {
-                                Icon(Icons.Default.AutoStories, "Novo planner ou folha", actIcoMod)
-                            }
-                            IconButton({ newMindMapDialog = true }, modifier = actBtnMod) {
-                                Icon(Icons.Default.AccountTree, "Novo mapa mental", actIcoMod)
-                            }
-                            IconButton({
-                                if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
-                                    showLimitedTestDialog = true
-                                } else {
-                                    onNewFlashcards()
+                            if (!isPhoneTop) {
+                                IconButton({ newPlannerDialog = true }, modifier = actBtnMod) {
+                                    Icon(Icons.Default.AutoStories, "Novo planner ou folha", actIcoMod)
                                 }
-                            }, modifier = actBtnMod) {
-                                Icon(Icons.Default.Style, "Novo baralho de flashcards", actIcoMod)
+                                IconButton({ newMindMapDialog = true }, modifier = actBtnMod) {
+                                    Icon(Icons.Default.AccountTree, "Novo mapa mental", actIcoMod)
+                                }
+                                IconButton({
+                                    if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
+                                        showLimitedTestDialog = true
+                                    } else {
+                                        onNewFlashcards()
+                                    }
+                                }, modifier = actBtnMod) {
+                                    Icon(Icons.Default.Style, "Novo baralho de flashcards", actIcoMod)
+                                }
                             }
                             IconButton({
                                 showSearchBar = !showSearchBar
@@ -841,6 +844,68 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             scrolledContainerColor = MaterialTheme.colorScheme.background
                         )
                     )
+                    if (isPhoneTop) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { newPlannerDialog = true },
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Default.AutoStories, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Planners", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { newMindMapDialog = true },
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Default.AccountTree, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Mapas", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable {
+                                    if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
+                                        showLimitedTestDialog = true
+                                    } else {
+                                        onNewFlashcards()
+                                    }
+                                },
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(Icons.Default.Style, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Flashcards", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    }
                 }
             },
             bottomBar = {

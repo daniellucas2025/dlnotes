@@ -413,113 +413,149 @@ internal fun FormatToolbar(
         }
     }
 
+    val ctxFormat = androidx.compose.ui.platform.LocalContext.current
+    val isTabletFormatBar = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+    var showCustomizeTextBar by remember { mutableStateOf(false) }
+    val defaultTextOrder = remember {
+        listOf(
+            "checklist", "text_color", "highlight_color", "text_style", "font_size",
+            "bold", "italic", "underline", "strike", "align_left", "align_center",
+            "align_right", "bullets", "numbers", "indent", "symbols", "voice", "link", "note_color"
+        )
+    }
+    var textBarOrder by remember {
+        mutableStateOf(
+            run {
+                val saved = ctxFormat.getSharedPreferences("dlnotes_toolbar_prefs", android.content.Context.MODE_PRIVATE)
+                    .getString("text_toolbar_order_v1", null)
+                    ?.split(",")
+                    ?.filter { it in defaultTextOrder }
+                    ?: emptyList()
+                (saved + defaultTextOrder.filterNot { it in saved })
+            }
+        )
+    }
+    fun persistTextBarOrder(newOrder: List<String>) {
+        textBarOrder = newOrder
+        ctxFormat.getSharedPreferences("dlnotes_toolbar_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putString("text_toolbar_order_v1", newOrder.joinToString(",")).apply()
+    }
+    var textHiddenTools by remember {
+        mutableStateOf(
+            ctxFormat.getSharedPreferences("dlnotes_toolbar_prefs", android.content.Context.MODE_PRIVATE)
+                .getString("text_toolbar_hidden_v1", "")
+                ?.split(",")
+                ?.filter { it.isNotBlank() && it in defaultTextOrder }
+                ?.toSet()
+                ?: emptySet()
+        )
+    }
+    fun persistTextHidden(newHidden: Set<String>) {
+        textHiddenTools = newHidden
+        ctxFormat.getSharedPreferences("dlnotes_toolbar_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putString("text_toolbar_hidden_v1", newHidden.joinToString(",")).apply()
+    }
+
     @Composable
-    fun FormatItems() {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(if (isDraggingBar) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .then(barDragModifier),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Default.DragIndicator, "Segure e arraste para mover a barra", Modifier.size(17.dp),
-                tint = if (isDraggingBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    fun FixedSwitchToPenButton() {
         IconButton(
             onClick = onSwitchToPen,
-            modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
+            modifier = Modifier.size(34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            Icon(Icons.Default.Gesture, "Modo S Pen / Desenho", Modifier.size(17.dp))
+            Icon(Icons.Default.Gesture, "Alternar para modo caneta", Modifier.size(18.dp))
         }
-        IconButton(onAddCheck, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.CheckBox, "Caixa de seleção", Modifier.size(18.dp)) }
+    }
 
-        Box(
-            Modifier.clip(MaterialTheme.shapes.small)
-                .background(if (palette == "text") MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable { palette = if (palette == "text") null else "text" }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("A", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Box(
-                    Modifier.size(18.dp, 3.dp).clip(CircleShape)
-                        .background(if (s.color != Color.Unspecified) s.color else MaterialTheme.colorScheme.primary)
-                )
+    @Composable
+    fun FormatItems() {
+        textBarOrder.forEach { itemId ->
+            if (itemId in textHiddenTools) return@forEach
+            when (itemId) {
+                "checklist" -> {
+                    IconButton(onAddCheck, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.CheckBox, "Caixa de seleção", Modifier.size(18.dp)) }
+                }
+                "text_color" -> {
+                    Box(
+                        Modifier.size(34.dp).clip(MaterialTheme.shapes.small)
+                            .background(if (palette == "text") MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable { palette = if (palette == "text") null else "text" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("A", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Box(
+                                Modifier.size(16.dp, 3.dp).clip(CircleShape)
+                                    .background(if (s.color != Color.Unspecified) s.color else MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                    }
+                }
+                "highlight_color" -> {
+                    Box(
+                        Modifier.size(34.dp).clip(MaterialTheme.shapes.small)
+                            .background(if (palette == "highlight") MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable { palette = if (palette == "highlight") null else "highlight" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Default.FormatColorFill, "Cor de fundo do texto", Modifier.size(18.dp))
+                            Box(
+                                Modifier.size(16.dp, 3.dp).clip(CircleShape)
+                                    .background(if (s.background != Color.Unspecified) s.background else Color(0xFFFACC15))
+                            )
+                        }
+                    }
+                }
+                "text_style" -> {
+                    Box(
+                        Modifier.height(34.dp).clip(MaterialTheme.shapes.small)
+                            .background(if (palette == "style") MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable { palette = if (palette == "style") null else "style" }
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text("Aa", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold) }
+                }
+                "font_size" -> {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = if (palette == "size") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.height(32.dp).clip(MaterialTheme.shapes.small).clickable { palette = if (palette == "size") null else "size" }
+                    ) {
+                        Box(Modifier.padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
+                            Text("$currentFontSize", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                "bold" -> ToggleIcon(Icons.Default.FormatBold, "Negrito", s.fontWeight == FontWeight.Bold) { rich.toggleSpanStyle(SpanStyle(fontWeight = FontWeight.Bold)) }
+                "italic" -> ToggleIcon(Icons.Default.FormatItalic, "Itálico", s.fontStyle == FontStyle.Italic) { rich.toggleSpanStyle(SpanStyle(fontStyle = FontStyle.Italic)) }
+                "underline" -> ToggleIcon(Icons.Default.FormatUnderlined, "Sublinhado", s.textDecoration?.contains(TextDecoration.Underline) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.Underline)) }
+                "strike" -> ToggleIcon(Icons.Default.StrikethroughS, "Tachado", s.textDecoration?.contains(TextDecoration.LineThrough) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) }
+                "align_left" -> ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignLeft, "Alinhar à esquerda", p.textAlign == TextAlign.Start) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Start)) }
+                "align_center" -> ToggleIcon(Icons.Default.FormatAlignCenter, "Centralizar", p.textAlign == TextAlign.Center) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Center)) }
+                "align_right" -> ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignRight, "Alinhar à direita", p.textAlign == TextAlign.End) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.End)) }
+                "bullets" -> ToggleIcon(Icons.AutoMirrored.Filled.FormatListBulleted, "Marcadores", rich.isUnorderedList) { rich.toggleUnorderedList() }
+                "numbers" -> ToggleIcon(Icons.Default.FormatListNumbered, "Numeração", rich.isOrderedList) { rich.toggleOrderedList() }
+                "indent" -> IconButton(
+                    onClick = { rich.addTextAfterSelection("    ") },
+                    modifier = Modifier.size(34.dp)
+                ) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Aumentar recuo", Modifier.size(18.dp)) }
+                "symbols" -> ToggleIcon(Icons.Default.Functions, "Símbolos jurídicos e matemáticos (§, ±, √)", palette == "symbols") {
+                    palette = if (palette == "symbols") null else "symbols"
+                }
+                "voice" -> IconButton(onClick = onDictateVoice, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Mic, "Ditado por voz (Fala → Texto)", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+                "link" -> IconButton({ linkDialog = true }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.AddLink, "Inserir link", Modifier.size(18.dp)) }
+                "note_color" -> ToggleIcon(Icons.Default.Palette, "Cor da nota", palette == "note") { palette = if (palette == "note") null else "note" }
             }
         }
-
-        Box(
-            Modifier.clip(MaterialTheme.shapes.small)
-                .background(if (palette == "highlight") MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .clickable { palette = if (palette == "highlight") null else "highlight" }
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Default.FormatColorFill, "Cor de fundo do texto", Modifier.size(20.dp))
-                Box(
-                    Modifier.size(18.dp, 3.dp).clip(CircleShape)
-                        .background(if (s.background != Color.Unspecified) s.background else Color(0xFFFACC15))
-                )
-            }
-        }
-
-        TextButton({ palette = if (palette == "style") null else "style" }) { Text("Aa ▾") }
-
-        Surface(
-            shape = MaterialTheme.shapes.small,
-            color = if (palette == "size") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { palette = if (palette == "size") null else "size" }
-        ) {
-            Text(
-                "$currentFontSize ▾",
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-            )
-        }
-
-        ToggleIcon(Icons.Default.FormatBold, "Negrito", s.fontWeight == FontWeight.Bold) { rich.toggleSpanStyle(SpanStyle(fontWeight = FontWeight.Bold)) }
-        ToggleIcon(Icons.Default.FormatItalic, "Itálico", s.fontStyle == FontStyle.Italic) { rich.toggleSpanStyle(SpanStyle(fontStyle = FontStyle.Italic)) }
-        ToggleIcon(Icons.Default.FormatUnderlined, "Sublinhado", s.textDecoration?.contains(TextDecoration.Underline) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.Underline)) }
-        ToggleIcon(Icons.Default.StrikethroughS, "Tachado", s.textDecoration?.contains(TextDecoration.LineThrough) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) }
-        ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignLeft, "Alinhar à esquerda", p.textAlign == TextAlign.Start) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Start)) }
-        ToggleIcon(Icons.Default.FormatAlignCenter, "Centralizar", p.textAlign == TextAlign.Center) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Center)) }
-        ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignRight, "Alinhar à direita", p.textAlign == TextAlign.End) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.End)) }
-        ToggleIcon(Icons.AutoMirrored.Filled.FormatListBulleted, "Marcadores", rich.isUnorderedList) { rich.toggleUnorderedList() }
-        ToggleIcon(Icons.Default.FormatListNumbered, "Numeração", rich.isOrderedList) { rich.toggleOrderedList() }
-        IconButton(
-            onClick = { rich.addTextAfterSelection("    ") },
-            modifier = Modifier.size(32.dp)
-        ) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Aumentar recuo", Modifier.size(18.dp)) }
-        ToggleIcon(Icons.Default.Functions, "Símbolos jurídicos e matemáticos (§, ±, √)", palette == "symbols") {
-            palette = if (palette == "symbols") null else "symbols"
-        }
-        IconButton(onClick = onDictateVoice, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Default.Mic, "Ditado por voz (Fala → Texto)", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-        }
-        IconButton({ linkDialog = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.AddLink, "Inserir link", Modifier.size(18.dp)) }
-        ToggleIcon(Icons.Default.Palette, "Cor da nota", palette == "note") { palette = if (palette == "note") null else "note" }
-        IconButton(
-            onClick = {
-                val order = listOf("BOTTOM", "RIGHT", "LEFT", "TOP", "FLOAT")
-                val next = order[(order.indexOf(dock).coerceAtLeast(0) + 1) % order.size]
-                onDockChange(next)
-            },
-            modifier = Modifier.size(30.dp)
-        ) {
-            Icon(
-                if (dock == "FLOAT") Icons.Default.Dock else Icons.Default.OpenWith,
-                "Alternar posição da barra (Embaixo / Lateral / Topo / Flutuante)",
-                Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        IconButton(onClick = { showCustomizeTextBar = true }, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Default.Tune, "Personalizar barra de texto", Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 
     if (dock == "FLOAT") {
-        Column(Modifier.widthIn(max = 320.dp)) {
+        Column(Modifier.widthIn(max = if (isTabletFormatBar) 560.dp else 348.dp)) {
             Surface(
                 shape = CircleShape,
                 tonalElevation = if (isDraggingBar) 12.dp else 8.dp,
@@ -527,12 +563,24 @@ internal fun FormatToolbar(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
                 modifier = barDragModifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f), CircleShape)
             ) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    FormatItems()
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified) {
+                    Row(
+                        Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FixedSwitchToPenButton()
+                        VerticalDivider(
+                            modifier = Modifier.height(20.dp).padding(horizontal = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        )
+                        Row(
+                            Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(if (isTabletFormatBar) 6.dp else 3.dp)
+                        ) {
+                            FormatItems()
+                        }
+                    }
                 }
             }
             FormatPalettePopup(Modifier.widthIn(max = 310.dp))
@@ -549,12 +597,24 @@ internal fun FormatToolbar(
                 shadowElevation = if (isDraggingBar) 12.dp else 6.dp,
                 modifier = barDragModifier
             ) {
-                Column(
-                    Modifier.width(46.dp).heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    FormatItems()
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified) {
+                    Column(
+                        Modifier.width(46.dp).heightIn(max = 460.dp).padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        FixedSwitchToPenButton()
+                        HorizontalDivider(
+                            modifier = Modifier.width(24.dp).padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        )
+                        Column(
+                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(if (isTabletFormatBar) 6.dp else 3.dp)
+                        ) {
+                            FormatItems()
+                        }
+                    }
                 }
             }
             if (dock == "LEFT") FormatPalettePopup(Modifier.widthIn(max = 290.dp))
@@ -567,16 +627,126 @@ internal fun FormatToolbar(
                 shadowElevation = if (isDraggingBar) 8.dp else 0.dp,
                 modifier = barDragModifier
             ) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    FormatItems()
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FixedSwitchToPenButton()
+                        VerticalDivider(
+                            modifier = Modifier.height(22.dp).padding(horizontal = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        )
+                        Row(
+                            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(if (isTabletFormatBar) 6.dp else 3.dp)
+                        ) {
+                            FormatItems()
+                        }
+                    }
                 }
             }
             if (dock == "TOP") FormatPalettePopup(Modifier.fillMaxWidth())
         }
+    }
+
+    if (showCustomizeTextBar) {
+        val textLabelMap = remember {
+            mapOf(
+                "checklist" to "Caixa de seleção (Checklist)",
+                "text_color" to "Cor do texto",
+                "highlight_color" to "Marca-texto no texto",
+                "text_style" to "Estilo de texto (Aa)",
+                "font_size" to "Tamanho da fonte",
+                "bold" to "Negrito",
+                "italic" to "Itálico",
+                "underline" to "Sublinhado",
+                "strike" to "Tachado",
+                "align_left" to "Alinhar à esquerda",
+                "align_center" to "Centralizar",
+                "align_right" to "Alinhar à direita",
+                "bullets" to "Lista com marcadores",
+                "numbers" to "Lista numerada",
+                "indent" to "Aumentar recuo",
+                "symbols" to "Símbolos jurídicos/matemáticos",
+                "voice" to "Ditado por voz",
+                "link" to "Inserir link",
+                "note_color" to "Cor do papel / nota"
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showCustomizeTextBar = false },
+            title = { Text("Personalizar barra do teclado") },
+            text = {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(textBarOrder.size) { idx ->
+                        val id = textBarOrder[idx]
+                        val isHidden = id in textHiddenTools
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                textLabelMap[id] ?: id,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isHidden) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = {
+                                    persistTextHidden(if (isHidden) textHiddenTools - id else textHiddenTools + id)
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    if (isHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    if (isHidden) "Mostrar" else "Ocultar",
+                                    Modifier.size(17.dp),
+                                    tint = if (isHidden) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (idx > 0) {
+                                        val m = textBarOrder.toMutableList()
+                                        val tmp = m[idx - 1]; m[idx - 1] = m[idx]; m[idx] = tmp
+                                        persistTextBarOrder(m)
+                                    }
+                                },
+                                enabled = idx > 0,
+                                modifier = Modifier.size(30.dp)
+                            ) { Icon(Icons.Default.KeyboardArrowUp, "Subir", Modifier.size(18.dp)) }
+                            IconButton(
+                                onClick = {
+                                    if (idx < textBarOrder.lastIndex) {
+                                        val m = textBarOrder.toMutableList()
+                                        val tmp = m[idx + 1]; m[idx + 1] = m[idx]; m[idx] = tmp
+                                        persistTextBarOrder(m)
+                                    }
+                                },
+                                enabled = idx < textBarOrder.lastIndex,
+                                modifier = Modifier.size(30.dp)
+                            ) { Icon(Icons.Default.KeyboardArrowDown, "Descer", Modifier.size(18.dp)) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showCustomizeTextBar = false }) { Text("Concluir") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    persistTextBarOrder(defaultTextOrder)
+                    persistTextHidden(emptySet())
+                }) { Text("Restaurar padrão") }
+            }
+        )
     }
 
     fullPickerMode?.let { modeKey ->
