@@ -76,8 +76,21 @@ object MindMapStyleManager {
         }
     }
 
-    fun applyTheme(doc: MindMapDocument, preset: MindMapThemePreset, appIsDark: Boolean): MindMapDocument {
-        val cfg = configForPreset(preset, appIsDark)
+    fun applyTheme(
+        doc: MindMapDocument,
+        preset: MindMapThemePreset,
+        appIsDark: Boolean,
+        preserveEdgeAndSpacing: Boolean = false,
+    ): MindMapDocument {
+        val baseCfg = configForPreset(preset, appIsDark)
+        val cfg = if (preserveEdgeAndSpacing) {
+            baseCfg.copy(
+                defaultEdgeStyle = doc.theme.defaultEdgeStyle,
+                defaultEdgeWidth = doc.theme.defaultEdgeWidth,
+                nodeSpacingH = doc.theme.nodeSpacingH,
+                nodeSpacingV = doc.theme.nodeSpacingV,
+            )
+        } else baseCfg
         val rootColor = cfg.paletteColors.firstOrNull() ?: DefaultBranchPalette[0]
         fun styleSubtree(n: MindMapNode, depth: Int, branchCol: Int): MindMapNode {
             val shape = if (depth == 1) NodeShape.ROUNDED_RECT else n.style.shape

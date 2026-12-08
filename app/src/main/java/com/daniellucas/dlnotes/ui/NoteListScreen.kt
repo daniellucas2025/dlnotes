@@ -92,7 +92,7 @@ private data class FolderDialogState(val editing: Folder? = null, val parentId: 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Unit, onNewMindMap: (String) -> Unit = {}, onTrash: () -> Unit, onSettings: () -> Unit) {
+fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Unit, onNewMindMap: (String) -> Unit = {}, onNewFlashcards: () -> Unit = {}, onTrash: () -> Unit, onSettings: () -> Unit) {
     val ctx = LocalContext.current
     val notes by vm.notes.collectAsStateWithLifecycle()
     val folders by vm.folders.collectAsStateWithLifecycle()
@@ -745,6 +745,15 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             }
                             IconButton({ newMindMapDialog = true }) {
                                 Icon(Icons.Default.AccountTree, "Novo mapa mental")
+                            }
+                            IconButton({
+                                if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
+                                    showLimitedTestDialog = true
+                                } else {
+                                    onNewFlashcards()
+                                }
+                            }) {
+                                Icon(Icons.Default.Style, "Novo baralho de flashcards")
                             }
                             IconButton({ pdfImportLauncher.launch(arrayOf("application/pdf")) }) {
                                 Icon(Icons.Default.PictureAsPdf, "Importar PDF")

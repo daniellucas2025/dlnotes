@@ -16,6 +16,7 @@ enum class SearchSourceFilter(val label: String) {
     NOTES("Notas"),
     PDFS("PDFs"),
     MINDMAPS("Mapas"),
+    FLASHCARDS("Flashcards"),
     OCR("OCR"),
 }
 
@@ -167,7 +168,8 @@ object UnifiedSearchEngine {
         if (nq.isBlank()) return null
 
         val isMindMap = note.docType == "MINDMAP" || note.mindMapData.isNotBlank()
-        val hasPdf = !isMindMap && isPdfNote(note)
+        val isFlashcard = note.docType == "FLASHCARD"
+        val hasPdf = !isMindMap && !isFlashcard && isPdfNote(note)
 
         // 1. OCR Manuscrito
         if (filter == SearchSourceFilter.ALL || filter == SearchSourceFilter.OCR) {
@@ -198,6 +200,20 @@ object UnifiedSearchEngine {
                     noteId = note.id,
                     sourceLabel = "Mapa Mental",
                     snippet = extractSnippet(note.plain.ifBlank { note.title }, nq),
+                )
+            }
+            return null
+        }
+
+        // 2b. Baralho de Flashcards
+        if (isFlashcard) {
+            if (filter != SearchSourceFilter.ALL && filter != SearchSourceFilter.FLASHCARDS) return null
+            val deckText = listOf(note.title, note.plain, note.tags).filter { it.isNotBlank() }.joinToString("\n")
+            if (normalize(deckText).contains(nq)) {
+                return UnifiedSearchHit(
+                    noteId = note.id,
+                    sourceLabel = "Flashcards",
+                    snippet = extractSnippet(deckText, nq),
                 )
             }
             return null

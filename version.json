@@ -1,7 +1,7 @@
 {
-  "versionCode": 102,
-  "versionName": "1.0.18",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.18-Teste.apk",
+  "versionCode": 103,
+  "versionName": "1.0.19",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.19-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.18 — Novo Modo Flashcards, Busca Global Unificada & Exportação Completa de Mapas\n• Modo Flashcards totalmente reformulado: cartão amplo com animação 3D de virada, avaliação em 4 níveis (Errei / Difícil / Bom / Fácil), opção Inverter Frente ↔ Verso, leitura em voz alta (TTS), filtros por categoria, criação rápida de cartões manuais (+), revisão focada apenas nos cartões difíceis/errados e registro automático no Progresso de Estudo\n• Busca Global Unificada na tela inicial: pesquisa sem acentos em Notas, PDFs (anotações, tabelas e marcadores), Mapas Mentais (tópicos, notas e comentários) e escrita à mão (OCR indexado), com filtros rápidos (Todos / Notas / PDFs / Mapas / OCR) e prévia do trecho encontrado em cada resultado\n• Exportação de Mapas Mentais em PNG, JPG, PDF, JXL e SVG atualizada para desenhar fielmente todos os 5 estilos de linha (Curva Suave, Reta, Cotovelo Curvo, Ortogonal 90° e Orgânica Afunilada) com roteamento sem cruzamentos"
+  "changelog": "DL Notes v1.0.19 — Modo Flashcards Independente + Estrutura, Linha e Tema Diretos no Mapa Mental\n• Novo Modo Flashcards totalmente independente na tela inicial (botão próprio ao lado de Mapas Mentais): crie baralhos completos com título, cor, categorias, cartões ilimitados, edição, duplicação, importação em lote (Pergunta :: Resposta) e estudo ativo em 3D (4 níveis, Inverter Frente ↔ Verso e TTS), integrado à Busca Global, Pastas, Perfis e Google Drive (removido temporariamente dos outros modos para manter autonomia limpa)\n• Botão direto de Paleta (Estrutura, Linha e Tema) na barra superior do editor de Mapas Mentais para alterar estrutura do mapa, tipo de linha/ramo e tema de cores a qualquer momento em qualquer mapa já criado\n• Trocar o tema de cores agora preserva o estilo de linha/ramo e o espaçamento escolhidos, e trocar a estrutura reenquadra automaticamente o mapa"
 }

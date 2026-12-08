@@ -679,8 +679,8 @@ fun MindMapLayoutAndThemeSheet(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Estrutura e Aparência", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Escolha o formato do mapa", style = MaterialTheme.typography.labelLarge)
+            Text("Estrutura, Linha e Tema", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("1. Estrutura do mapa", style = MaterialTheme.typography.labelLarge)
             PrimaryMindMapLayouts.chunked(2).forEach { rowLayouts ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -744,21 +744,7 @@ fun MindMapLayoutAndThemeSheet(
             }
 
             HorizontalDivider()
-            Text("Tema visual", style = MaterialTheme.typography.labelLarge)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-                MindMapThemePreset.entries.filter { it != MindMapThemePreset.CUSTOM }.forEach { preset ->
-                    FilterChip(
-                        selected = doc.theme.preset == preset,
-                        onClick = { onPickTheme(preset) },
-                        label = { Text(preset.label) },
-                    )
-                }
-            }
-
-            Text("Estilo de linha / ramo", style = MaterialTheme.typography.labelLarge)
+            Text("2. Tipo de linha / ramo", style = MaterialTheme.typography.labelLarge)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -776,6 +762,30 @@ fun MindMapLayoutAndThemeSheet(
                             )
                         },
                         label = { Text(es.label) },
+                    )
+                }
+            }
+
+            HorizontalDivider()
+            Text("3. Tema de cores", style = MaterialTheme.typography.labelLarge)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                MindMapThemePreset.entries.filter { it != MindMapThemePreset.CUSTOM }.forEach { preset ->
+                    val swatchColor = Color(MindMapStyleManager.configForPreset(preset, appIsDark).paletteColors.firstOrNull() ?: DefaultBranchPalette[0])
+                    FilterChip(
+                        selected = doc.theme.preset == preset,
+                        onClick = { onPickTheme(preset) },
+                        leadingIcon = {
+                            Box(
+                                Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchColor)
+                            )
+                        },
+                        label = { Text(preset.label) },
                     )
                 }
             }

@@ -233,13 +233,25 @@ class MainActivity : ComponentActivity() {
                     composable("list") {
                         NoteListScreen(vm,
                             onOpen = { id ->
-                                val isMap = vm.notes.value.firstOrNull { it.id == id }?.docType == "MINDMAP"
-                                if (isMap) nav.navigate("mindmap/$id") else nav.navigate("editor/$id")
+                                when (vm.notes.value.firstOrNull { it.id == id }?.docType) {
+                                    "MINDMAP" -> nav.navigate("mindmap/$id")
+                                    "FLASHCARD" -> nav.navigate("flashcards/$id")
+                                    else -> nav.navigate("editor/$id")
+                                }
                             },
                             onNew = { nav.navigate("editor/new") },
                             onNewMindMap = { tplId -> nav.navigate("mindmap/new?template=$tplId") },
+                            onNewFlashcards = { nav.navigate("flashcards/new") },
                             onTrash = { nav.navigate("trash") },
                             onSettings = { nav.navigate("settings") })
+                    }
+                    composable("flashcards/{id}") { e ->
+                        val id = e.arguments?.getString("id")!!
+                        FlashcardDeckScreen(
+                            vm = vm,
+                            noteId = id.takeIf { it != "new" },
+                            onBack = { if (!nav.popBackStack()) nav.navigate("list") { popUpTo(0) } }
+                        )
                     }
                     composable("editor/{id}?shared={shared}") { e ->
                         val id = e.arguments?.getString("id")!!

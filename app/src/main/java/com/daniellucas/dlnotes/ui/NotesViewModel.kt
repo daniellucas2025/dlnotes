@@ -61,8 +61,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                     val byType = when (sourceFilter) {
                         SearchSourceFilter.ALL -> byFav
                         SearchSourceFilter.MINDMAPS -> byFav.filter { it.docType == "MINDMAP" || it.mindMapData.isNotBlank() }
-                        SearchSourceFilter.PDFS -> byFav.filter { it.docType != "MINDMAP" && (it.attachments.contains("\"PDF\"", true) || it.attachments.contains(".pdf", true)) }
-                        SearchSourceFilter.NOTES -> byFav.filter { it.docType != "MINDMAP" && !it.attachments.contains("\"PDF\"", true) && !it.attachments.contains(".pdf", true) }
+                        SearchSourceFilter.FLASHCARDS -> byFav.filter { it.docType == "FLASHCARD" }
+                        SearchSourceFilter.PDFS -> byFav.filter { it.docType != "MINDMAP" && it.docType != "FLASHCARD" && (it.attachments.contains("\"PDF\"", true) || it.attachments.contains(".pdf", true)) }
+                        SearchSourceFilter.NOTES -> byFav.filter { it.docType != "MINDMAP" && it.docType != "FLASHCARD" && !it.attachments.contains("\"PDF\"", true) && !it.attachments.contains(".pdf", true) }
                         SearchSourceFilter.OCR -> {
                             val ocrMap = NoteOcrIndexStore.snapshot(getApplication())
                             byFav.filter { !ocrMap[it.id].isNullOrBlank() }
@@ -341,6 +342,20 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     fun saveMindMapNote(note: Note) = viewModelScope.launch {
         if (note.mindMapData.isBlank()) return@launch
         db.notes().upsert(note.copy(docType = "MINDMAP", updatedAt = System.currentTimeMillis()))
+        maybeSync()
+    }
+
+    fun saveFlashcardDeckNote(note: Note) = viewModelScope.launch {
+        val s = settings.value
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+        val existing = db.notes().get(note.id)
+        val saved = note.copy(
+            docType = "FLASHCARD",
+            folderId = existing?.folderId ?: note.folderId ?: activeFolder ?: safeDefaultFolderId(s),
+            workspace = existing?.workspace?.ifBlank { s.currentWorkspace } ?: s.currentWorkspace,
+            updatedAt = System.currentTimeMillis(),
+        )
+        db.notes().upsert(saved)
         maybeSync()
     }
 

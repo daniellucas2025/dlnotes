@@ -1797,11 +1797,6 @@ fun EditorScreen(
                                         onClick = { moreSubmenu = null }
                                     )
                                     HorizontalDivider()
-                                    DropdownMenuItem(
-                                        text = { Text("Revisão Ativa (Flashcards)") },
-                                        leadingIcon = { Icon(Icons.Default.Style, null) },
-                                        onClick = { moreMenu = false; moreSubmenu = null; flashcardsDialog = true }
-                                    )
                                     if (hasPdf) {
                                         DropdownMenuItem(
                                             text = { Text("Recortar região do PDF (Print)") },

@@ -360,10 +360,17 @@ fun MindMapEditorScreen(
     }
 
     var didInitialFit by remember(currentDoc.id) { mutableStateOf(false) }
+    var pendingLayoutFit by remember { mutableStateOf(false) }
     LaunchedEffect(currentDoc.id, viewportSize) {
         if (!didInitialFit && viewportSize.width > 0 && viewportSize.height > 0) {
             fitMapToScreen()
             didInitialFit = true
+        }
+    }
+    LaunchedEffect(layoutResult, pendingLayoutFit) {
+        if (pendingLayoutFit && viewportSize.width > 0 && viewportSize.height > 0) {
+            fitMapToScreen()
+            pendingLayoutFit = false
         }
     }
 
@@ -555,8 +562,13 @@ fun MindMapEditorScreen(
                                 modifier = topIcoMod,
                             )
                         }
-                        IconButton(modifier = topBtnMod, onClick = { showMindMapFlashcards = true }) {
-                            Icon(Icons.Default.Style, "Revisão Ativa (Flashcards)", topIcoMod)
+                        IconButton(modifier = topBtnMod, onClick = { layoutThemeSheet = true }) {
+                            Icon(
+                                Icons.Default.Palette,
+                                "Estrutura, Linha e Tema",
+                                tint = if (layoutThemeSheet) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                modifier = topIcoMod,
+                            )
                         }
                         IconButton(modifier = topBtnMod, onClick = { fitMapToScreen() }) {
                             Icon(Icons.Default.CenterFocusStrong, "Ajustar à tela", topIcoMod)
@@ -581,12 +593,7 @@ fun MindMapEditorScreen(
                             }
                             DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("Revisão Ativa (Flashcards)") },
-                                    leadingIcon = { Icon(Icons.Default.Style, null) },
-                                    onClick = { moreMenu = false; showMindMapFlashcards = true },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Estruturas e Temas") },
+                                    text = { Text("Estrutura, Linha e Tema") },
                                     leadingIcon = { Icon(Icons.Default.Palette, null) },
                                     onClick = { moreMenu = false; layoutThemeSheet = true },
                                 )
@@ -1821,10 +1828,11 @@ fun MindMapEditorScreen(
                 val cur = latestDoc
                 val clearedRoot = MindMapTreeOps.updateAll(cur.root) { it.copy(manualOffsetX = 0f, manualOffsetY = 0f) }
                 commitDoc(cur.copy(layout = l, root = clearedRoot))
-                scale = 0.92f
-                pan = Offset.Zero
+                pendingLayoutFit = true
             },
-            onPickTheme = { t -> commitDoc(MindMapStyleManager.applyTheme(latestDoc, t, appIsDark)) },
+            onPickTheme = { t ->
+                commitDoc(MindMapStyleManager.applyTheme(latestDoc, t, appIsDark, preserveEdgeAndSpacing = true))
+            },
             onPickEdgeStyle = { es ->
                 val cur = latestDoc
                 commitDoc(cur.copy(theme = cur.theme.copy(defaultEdgeStyle = es)))

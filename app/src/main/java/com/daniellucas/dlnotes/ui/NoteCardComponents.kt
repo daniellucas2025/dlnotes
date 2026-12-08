@@ -195,13 +195,14 @@ fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
         hasColoredBg -> Color(0xFF374151)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val preview = n.plain.ifBlank { htmlToPlain(n.content) }
+    val preview = if (n.docType == "FLASHCARD") n.plain else n.plain.ifBlank { htmlToPlain(n.content) }
     Card(modifier.fillMaxWidth(), colors = if (hasColoredBg) CardDefaults.cardColors(containerColor = bg, contentColor = primaryTextCol) else CardDefaults.cardColors()) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (n.title.isNotBlank()) Text(n.title, style = MaterialTheme.typography.titleMedium, maxLines = if (simple) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 else Spacer(Modifier.weight(1f))
                 if (n.docType == "MINDMAP") Icon(Icons.Default.AccountTree, "Mapa mental", Modifier.size(14.dp), tint = if (hasColoredBg) Color(0xFF1D4ED8) else MaterialTheme.colorScheme.primary)
+                if (n.docType == "FLASHCARD") Icon(Icons.Default.Style, "Flashcards", Modifier.size(15.dp), tint = if (isDarkCard) Color.White else MaterialTheme.colorScheme.primary)
                 if (n.attachments.contains("\"pdf\"")) Icon(Icons.Default.PictureAsPdf, "PDF", Modifier.size(14.dp))
                 if (n.attachments.contains("\"image\"")) Icon(Icons.Default.Image, "Imagem", Modifier.size(14.dp))
                 if (n.attachments.contains("\"audio\"")) Icon(Icons.Default.Mic, "Áudio", Modifier.size(14.dp))

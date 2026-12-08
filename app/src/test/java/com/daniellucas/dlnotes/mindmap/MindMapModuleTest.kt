@@ -320,4 +320,61 @@ class MindMapModuleTest {
         assertNotNull(noteHit)
         assertEquals("Nota", noteHit!!.sourceLabel)
     }
+
+    @Test
+    fun `changing theme on existing mindmap preserves chosen edge style and spacing`() {
+        val base = MindMapTemplates.all.first { it.id == "study_summary" }.builder()
+        val customized = base.copy(
+            theme = base.theme.copy(
+                defaultEdgeStyle = EdgeStyle.ROUNDED_ORTHOGONAL,
+                nodeSpacingH = 88f,
+                nodeSpacingV = 34f,
+            )
+        )
+        val rethemed = MindMapStyleManager.applyTheme(
+            doc = customized,
+            preset = MindMapThemePreset.DARK_SLATE,
+            appIsDark = true,
+            preserveEdgeAndSpacing = true,
+        )
+        assertEquals(MindMapThemePreset.DARK_SLATE, rethemed.theme.preset)
+        assertEquals(EdgeStyle.ROUNDED_ORTHOGONAL, rethemed.theme.defaultEdgeStyle)
+        assertEquals(88f, rethemed.theme.nodeSpacingH)
+        assertEquals(34f, rethemed.theme.nodeSpacingV)
+    }
+
+    @Test
+    fun `standalone flashcard deck storage roundtrip batch import and unified search work`() {
+        val batch = com.daniellucas.dlnotes.ui.FlashcardDeckStorage.parseBatchText(
+            "Capital do Brasil :: Brasília\nPrincípio LIMPE :: Legalidade, Impessoalidade, Moralidade, Publicidade e Eficiência",
+            defaultCategory = "Direito",
+        )
+        assertEquals(2, batch.size)
+        val deck = com.daniellucas.dlnotes.ui.FlashcardDeckData(
+            title = "Baralho Concurso",
+            description = "Revisão diária",
+            cards = batch,
+        )
+        val json = com.daniellucas.dlnotes.ui.FlashcardDeckStorage.toJson(deck)
+        val restored = com.daniellucas.dlnotes.ui.FlashcardDeckStorage.fromJson(json)
+        assertEquals("Baralho Concurso", restored.title)
+        assertEquals(2, restored.cards.size)
+        assertEquals("Brasília", restored.cards[0].back)
+
+        val fcNote = com.daniellucas.dlnotes.data.Note(
+            id = "fc_1",
+            title = deck.title,
+            docType = "FLASHCARD",
+            content = json,
+            plain = com.daniellucas.dlnotes.ui.FlashcardDeckStorage.toSearchPlain(deck),
+        )
+        val hit = com.daniellucas.dlnotes.data.UnifiedSearchEngine.match(
+            fcNote,
+            "",
+            "brasilia",
+            com.daniellucas.dlnotes.data.SearchSourceFilter.FLASHCARDS,
+        )
+        assertNotNull(hit)
+        assertEquals("Flashcards", hit!!.sourceLabel)
+    }
 }
