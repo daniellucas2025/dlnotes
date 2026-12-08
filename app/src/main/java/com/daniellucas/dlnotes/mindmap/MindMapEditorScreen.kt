@@ -598,6 +598,11 @@ fun MindMapEditorScreen(
                                     onClick = { moreMenu = false; layoutThemeSheet = true },
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Enviar para Baralho de Flashcards") },
+                                    leadingIcon = { Icon(Icons.Default.Style, null) },
+                                    onClick = { moreMenu = false; showMindMapFlashcards = true },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Exportar / Importar") },
                                     leadingIcon = { Icon(Icons.Default.ImportExport, null) },
                                     onClick = { moreMenu = false; exportDialogOpen = true },
@@ -2145,14 +2150,27 @@ fun MindMapEditorScreen(
     }
 
     if (showMindMapFlashcards) {
-        val mmCards = remember(currentDoc.root) {
-            com.daniellucas.dlnotes.ui.buildMindMapFlashcards(currentDoc.root)
+        val mmCards = remember(currentDoc) {
+            val mapTitle = currentDoc.title.ifBlank { currentDoc.root.text }
+            com.daniellucas.dlnotes.ui.buildMindMapFlashcards(currentDoc.root).map { fc ->
+                com.daniellucas.dlnotes.ui.DeckCard(
+                    front = fc.prompt,
+                    back = fc.answer,
+                    category = mapTitle,
+                    sourceNoteId = backingNote?.id ?: currentDoc.id,
+                    sourceLabel = "Mapa: $mapTitle",
+                    sourcePageIndex = -1,
+                )
+            }
         }
-        com.daniellucas.dlnotes.ui.FlashcardsReviewDialog(
-            cards = mmCards,
-            onJumpToPage = {},
+        com.daniellucas.dlnotes.ui.SendToFlashcardDeckDialog(
+            vm = vm,
+            cardsToSend = mmCards,
+            suggestedDeckTitle = currentDoc.title.ifBlank { currentDoc.root.text },
             onDismiss = { showMindMapFlashcards = false },
-            title = "Flashcards do Mapa Mental",
+            onSent = { _, count ->
+                Toast.makeText(ctx, "$count cartão(ões) enviado(s) para o Baralho!", Toast.LENGTH_SHORT).show()
+            },
         )
     }
 

@@ -1,7 +1,7 @@
 {
-  "versionCode": 103,
-  "versionName": "1.0.19",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.19-Teste.apk",
+  "versionCode": 104,
+  "versionName": "1.0.20",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.20-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.19 — Modo Flashcards Independente + Estrutura, Linha e Tema Diretos no Mapa Mental\n• Novo Modo Flashcards totalmente independente na tela inicial (botão próprio ao lado de Mapas Mentais): crie baralhos completos com título, cor, categorias, cartões ilimitados, edição, duplicação, importação em lote (Pergunta :: Resposta) e estudo ativo em 3D (4 níveis, Inverter Frente ↔ Verso e TTS), integrado à Busca Global, Pastas, Perfis e Google Drive (removido temporariamente dos outros modos para manter autonomia limpa)\n• Botão direto de Paleta (Estrutura, Linha e Tema) na barra superior do editor de Mapas Mentais para alterar estrutura do mapa, tipo de linha/ramo e tema de cores a qualquer momento em qualquer mapa já criado\n• Trocar o tema de cores agora preserva o estilo de linha/ramo e o espaçamento escolhidos, e trocar a estrutura reenquadra automaticamente o mapa"
+  "changelog": "DL Notes v1.0.20 — Ecossistema de Revisão Espaçada (SM-2), Caderno de Erros, Lacunas & Ponte entre Modos\n• Caderno de Erros intuitivo dentro de cada Baralho de Flashcards: aba dedicada com cartões errados/difíceis ordenados por frequência, botão para estudar só os erros, marcar erro como superado e gerar automaticamente uma Nota 'Caderno de Erros' ou um Mapa Mental\n• Revisão Espaçada real por data (SM-2): aba 'Hoje' dentro do baralho e selos 'X p/ hoje' e 'Y erros' direto nos cards da tela inicial\n• Cartões de Lacuna (Complete a Frase): use {{palavra}} na Frente (com botão auxiliar '+ Lacuna') para ocultar o termo na pergunta e destacar na resposta\n• Ponte bidirecional entre todos os modos: ação leve 'Enviar para Baralho' em Notas, PDFs e Mapas Mentais, puxar cartões com prévia selecionável e anti-duplicata de dentro do Baralho, e botão 'Ver origem' no cartão para saltar direto à Nota/PDF/Mapa original"
 }

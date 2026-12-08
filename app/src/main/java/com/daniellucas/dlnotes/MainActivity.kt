@@ -250,6 +250,13 @@ class MainActivity : ComponentActivity() {
                         FlashcardDeckScreen(
                             vm = vm,
                             noteId = id.takeIf { it != "new" },
+                            onOpenDocument = { targetId ->
+                                when (vm.notes.value.firstOrNull { it.id == targetId }?.docType) {
+                                    "MINDMAP" -> nav.navigate("mindmap/$targetId")
+                                    "FLASHCARD" -> nav.navigate("flashcards/$targetId")
+                                    else -> nav.navigate("editor/$targetId")
+                                }
+                            },
                             onBack = { if (!nav.popBackStack()) nav.navigate("list") { popUpTo(0) } }
                         )
                     }

@@ -377,4 +377,39 @@ class MindMapModuleTest {
         assertNotNull(hit)
         assertEquals("Flashcards", hit!!.sourceLabel)
     }
+
+    @Test
+    fun `flashcard sm2 scheduling cloze rendering error notebook and deck to mindmap work`() {
+        val now = 1_700_000_000_000L
+        val card = com.daniellucas.dlnotes.ui.DeckCard(
+            front = "A casa é {{asilo inviolável}} do indivíduo",
+            back = "Art. 5º, XI da CF",
+            category = "Constitucional",
+            sourceNoteId = "note_42",
+            sourceLabel = "CF/88 • Pág. 2",
+        )
+        assertTrue(com.daniellucas.dlnotes.ui.FlashcardDeckStorage.hasCloze(card.front))
+        assertEquals("A casa é _____ do indivíduo", com.daniellucas.dlnotes.ui.FlashcardDeckStorage.renderClozeFront(card.front))
+        assertTrue(com.daniellucas.dlnotes.ui.FlashcardDeckStorage.renderClozeBack(card.front, card.back).contains("[asilo inviolável]"))
+
+        val missed = com.daniellucas.dlnotes.ui.FlashcardDeckStorage.applySm2Rating(card, 0, now)
+        assertEquals(1, missed.errorCount)
+        assertTrue(com.daniellucas.dlnotes.ui.FlashcardDeckStorage.isDueToday(missed, now))
+
+        val good = com.daniellucas.dlnotes.ui.FlashcardDeckStorage.applySm2Rating(missed, 2, now)
+        assertEquals(3, good.intervalDays)
+        assertFalse(com.daniellucas.dlnotes.ui.FlashcardDeckStorage.isDueToday(good, now))
+
+        val deck = com.daniellucas.dlnotes.ui.FlashcardDeckData(title = "Direito", cards = listOf(missed))
+        val json = com.daniellucas.dlnotes.ui.FlashcardDeckStorage.toJson(deck)
+        assertEquals(1, com.daniellucas.dlnotes.ui.FlashcardDeckStorage.countDueToday(json, now))
+        assertEquals(1, com.daniellucas.dlnotes.ui.FlashcardDeckStorage.countErrorsFast(json))
+
+        val errMd = com.daniellucas.dlnotes.ui.FlashcardDeckStorage.buildErrorNotebookMarkdown(deck)
+        assertTrue(errMd.contains("CADERNO DE ERROS") && errMd.contains("1× erro"))
+
+        val mm = com.daniellucas.dlnotes.ui.FlashcardDeckStorage.buildMindMapFromDeck(deck, onlyErrors = true)
+        assertEquals(1, mm.root.children.size)
+        assertEquals("Constitucional", mm.root.children.first().text)
+    }
 }

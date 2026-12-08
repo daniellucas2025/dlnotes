@@ -213,6 +213,46 @@ fun NoteCard(n: Note, modifier: Modifier = Modifier, simple: Boolean = false) {
             if (!simple) {
                 if (n.isLocked) {
                     Text("🔒 Nota protegida", style = MaterialTheme.typography.bodyMedium, color = secondaryTextCol)
+                } else if (n.docType == "FLASHCARD") {
+                    val dueCount = remember(n.content, n.updatedAt) { FlashcardDeckStorage.countDueToday(n.content) }
+                    val errCount = remember(n.content, n.updatedAt) { FlashcardDeckStorage.countErrorsFast(n.content) }
+                    if (dueCount > 0 || errCount > 0) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (dueCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isDarkCard) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                ) {
+                                    Text(
+                                        "$dueCount p/ hoje",
+                                        color = if (isDarkCard) Color.White else MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            if (errCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isDarkCard) Color(0xFFFCA5A5).copy(alpha = 0.25f) else Color(0xFFDC2626).copy(alpha = 0.14f),
+                                ) {
+                                    Text(
+                                        "$errCount erros",
+                                        color = if (isDarkCard) Color(0xFFFECACA) else Color(0xFFDC2626),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (preview.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(preview, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    }
                 } else if (preview.isNotBlank()) {
                     Text(preview, style = MaterialTheme.typography.bodyMedium, maxLines = 8, overflow = TextOverflow.Ellipsis)
                 }

@@ -1797,6 +1797,11 @@ fun EditorScreen(
                                         onClick = { moreSubmenu = null }
                                     )
                                     HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Enviar para Baralho de Flashcards") },
+                                        leadingIcon = { Icon(Icons.Default.Style, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; flashcardsDialog = true }
+                                    )
                                     if (hasPdf) {
                                         DropdownMenuItem(
                                             text = { Text("Recortar região do PDF (Print)") },
@@ -4902,18 +4907,23 @@ fun EditorScreen(
                             )
                         }
                     }
-                    FlashcardsReviewDialog(
-                        cards = cards,
-                        onJumpToPage = { pIdx ->
-                            if (cards.isNotEmpty()) StudyStatsStore.recordReviewSession(ctx, cards.size)
-                            flashcardsDialog = false
-                            if (hasPdf) targetPdfSearchPage = pIdx
-                            else scope.launch { runCatching { listState.animateScrollToItem(pIdx) } }
+                    SendToFlashcardDeckDialog(
+                        vm = vm,
+                        cardsToSend = cards.map { fc ->
+                            DeckCard(
+                                front = fc.prompt,
+                                back = fc.answer,
+                                category = fc.category,
+                                sourceNoteId = resolvedNoteId ?: n.id,
+                                sourceLabel = "${n.title.ifBlank { "Nota" }}${if (fc.pageIndex >= 0) " • Pág. ${fc.pageIndex + 1}" else ""}",
+                                sourcePageIndex = fc.pageIndex,
+                            )
                         },
-                        onDismiss = {
-                            if (cards.isNotEmpty()) StudyStatsStore.recordReviewSession(ctx, cards.size)
-                            flashcardsDialog = false
-                        }
+                        suggestedDeckTitle = n.title.ifBlank { "Baralho da Nota" },
+                        onDismiss = { flashcardsDialog = false },
+                        onSent = { _, count ->
+                            android.widget.Toast.makeText(ctx, "$count cartão(ões) enviado(s) para o Baralho!", android.widget.Toast.LENGTH_SHORT).show()
+                        },
                     )
                 }
                 if (saveAsTemplateDialog) {

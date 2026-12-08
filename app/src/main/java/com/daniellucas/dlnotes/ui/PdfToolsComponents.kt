@@ -380,6 +380,9 @@ data class FlashcardItem(
     val prompt: String,
     val answer: String,
     val category: String = "Nota",
+    val cardId: String = "",
+    val sourceNoteId: String? = null,
+    val sourceLabel: String = "",
 )
 
 fun buildMindMapFlashcards(root: com.daniellucas.dlnotes.mindmap.MindMapNode): List<FlashcardItem> {
@@ -420,6 +423,8 @@ fun FlashcardsReviewDialog(
     onJumpToPage: (Int) -> Unit,
     onDismiss: () -> Unit,
     title: String = "Revisão Ativa (Flashcards)",
+    onRateCard: (FlashcardItem, Int) -> Unit = { _, _ -> },
+    onOpenSource: ((String, Int) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
@@ -514,6 +519,7 @@ fun FlashcardsReviewDialog(
         // level: 0 = Errei (volta em 2), 1 = Difícil (volta em 4), 2 = Bom (domina), 3 = Fácil (domina + destaque)
         val current = cur ?: return
         stopSpeech()
+        onRateCard(current, level)
         totalRatings++
         val rest = queue.drop(1)
         when (level) {
@@ -789,9 +795,16 @@ fun FlashcardsReviewDialog(
                         }
                     }
                 } else {
-                    val frontText = if (invertSides) cur.answer else cur.prompt
-                    val backText = if (invertSides) cur.prompt else cur.answer
-                    val frontLabel = if (invertSides) "VERSO → LEMBRAR PERGUNTA" else "PERGUNTA"
+                    val rawFront = if (invertSides) cur.answer else cur.prompt
+                    val rawBack = if (invertSides) cur.prompt else cur.answer
+                    val hasCloze = !invertSides && FlashcardDeckStorage.hasCloze(cur.prompt)
+                    val frontText = if (hasCloze) FlashcardDeckStorage.renderClozeFront(cur.prompt) else rawFront
+                    val backText = if (hasCloze) FlashcardDeckStorage.renderClozeBack(cur.prompt, cur.answer) else rawBack
+                    val frontLabel = when {
+                        invertSides -> "VERSO → LEMBRAR PERGUNTA"
+                        hasCloze -> "COMPLETE A LACUNA"
+                        else -> "PERGUNTA"
+                    }
                     val backLabel = if (invertSides) "PERGUNTA ORIGINAL" else "RESPOSTA"
                     val progress = (masteredCount.toFloat() / totalInitial.toFloat()).coerceIn(0f, 1f)
 
@@ -1012,10 +1025,26 @@ fun FlashcardsReviewDialog(
                         }
                     }
 
-                    if (cur.pageIndex >= 0) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { stopSpeech(); onJumpToPage(cur.pageIndex) }) {
-                                Text("Ir para página ${cur.pageIndex + 1}")
+                    if (cur.pageIndex >= 0 || (!cur.sourceNoteId.isNullOrBlank() && onOpenSource != null)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (!cur.sourceNoteId.isNullOrBlank() && onOpenSource != null) {
+                                TextButton(onClick = {
+                                    stopSpeech()
+                                    onOpenSource(cur.sourceNoteId, cur.pageIndex)
+                                }) {
+                                    Text(
+                                        if (cur.sourceLabel.isNotBlank()) "Ver origem: ${cur.sourceLabel}"
+                                        else "Ver origem"
+                                    )
+                                }
+                            } else if (cur.pageIndex >= 0) {
+                                TextButton(onClick = { stopSpeech(); onJumpToPage(cur.pageIndex) }) {
+                                    Text("Ir para página ${cur.pageIndex + 1}")
+                                }
                             }
                         }
                     }

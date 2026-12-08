@@ -359,6 +359,26 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         maybeSync()
     }
 
+    suspend fun createMindMapFromDocument(doc: com.daniellucas.dlnotes.mindmap.MindMapDocument): String {
+        val s = settings.value
+        val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
+        val plain = com.daniellucas.dlnotes.mindmap.MindMapTreeOps.collectAllNodes(doc.root)
+            .joinToString("\n") { it.text }
+        val n = Note(
+            id = doc.id,
+            title = doc.title.ifBlank { doc.root.text },
+            plain = plain,
+            docType = "MINDMAP",
+            mindMapData = com.daniellucas.dlnotes.mindmap.MindMapStorage.toJson(doc),
+            folderId = activeFolder ?: safeDefaultFolderId(s),
+            workspace = s.currentWorkspace,
+            updatedAt = System.currentTimeMillis(),
+        )
+        db.notes().upsert(n)
+        maybeSync()
+        return n.id
+    }
+
     suspend fun createNoteFromMarkdown(title: String, markdown: String): String {
         val s = settings.value
         val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
