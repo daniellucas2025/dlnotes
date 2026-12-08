@@ -494,7 +494,8 @@ private class LayoutRun(
             rowH[i / cols] = max(rowH[i / cols], b.second)
         }
         val gridW = colW.sum() + hGap * (cols - 1).coerceAtLeast(0)
-        out += PositionedMindNode(root, gridW / 2f - rw / 2f, -rh - vGap * 2f, rw, rh, 0, null, effectiveBranchColor = rootColor(root))
+        val rootCenterX = if (cols == 2) colW[0] + hGap / 2f else gridW / 2f
+        out += PositionedMindNode(root, rootCenterX - rw / 2f, -rh - vGap * 2f, rw, rh, 0, null, effectiveBranchColor = rootColor(root))
 
         var y0 = 0f
         for (r in 0 until rows) {
@@ -502,7 +503,8 @@ private class LayoutRun(
             for (c in 0 until cols) {
                 val i = r * cols + c
                 if (i >= n) break
-                placeList(out, blocks[i].first, x0, y0, 1, indent, gap, headerSide = 1)
+                val sideHint = if (cols == 2) (if (c == 0) -1 else 1) else 1
+                placeList(out, blocks[i].first, x0, y0, 1, indent, gap, headerSide = sideHint)
                 x0 += colW[c] + hGap
             }
             y0 += rowH[r] + vGap * 1.5f

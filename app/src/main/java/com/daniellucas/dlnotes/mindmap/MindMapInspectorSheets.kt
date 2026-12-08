@@ -29,9 +29,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.daniellucas.dlnotes.data.Note
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -752,15 +758,23 @@ fun MindMapLayoutAndThemeSheet(
                 }
             }
 
-            Text("Estilo de conexão", style = MaterialTheme.typography.labelLarge)
+            Text("Estilo de linha / ramo", style = MaterialTheme.typography.labelLarge)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
             ) {
                 EdgeStyle.entries.forEach { es ->
+                    val selected = doc.theme.defaultEdgeStyle == es
                     FilterChip(
-                        selected = doc.theme.defaultEdgeStyle == es,
+                        selected = selected,
                         onClick = { onPickEdgeStyle(es) },
+                        leadingIcon = {
+                            MindMapEdgeStyleMiniPreview(
+                                edgeStyle = es,
+                                accent = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(width = 24.dp, height = 16.dp),
+                            )
+                        },
                         label = { Text(es.label) },
                     )
                 }
@@ -791,7 +805,356 @@ fun MindMapLayoutAndThemeSheet(
 }
 
 @Composable
-private fun MindMapLayoutMiniPreview(
+fun MindMapCreationDialog(
+    onCreate: (launchSpec: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selectedCategory by remember { mutableStateOf(MindMapTemplateCategory.ALL) }
+    var selectedTemplate by remember { mutableStateOf(MindMapTemplates.all.first()) }
+    var blankLayout by remember { mutableStateOf(MindMapLayoutType.CLASSIC) }
+    var selectedEdgeStyle by remember { mutableStateOf<EdgeStyle?>(null) } // null = padrão do modelo
+    var selectedTheme by remember { mutableStateOf(MindMapThemePreset.SYSTEM_AUTO) }
+
+    val filteredTemplates = remember(selectedCategory) {
+        if (selectedCategory == MindMapTemplateCategory.ALL) MindMapTemplates.all
+        else MindMapTemplates.all.filter { it.id == "blank" || it.category == selectedCategory }
+    }
+
+    val effectiveEdge = selectedEdgeStyle ?: selectedTemplate.defaultEdgeStyle
+    val blankStructureOptions = remember {
+        listOf(
+            MindMapLayoutType.CLASSIC,
+            MindMapLayoutType.HORIZONTAL_RIGHT,
+            MindMapLayoutType.ORG_CHART,
+            MindMapLayoutType.TIMELINE,
+        )
+    }
+    val quickThemes = remember {
+        listOf(
+            MindMapThemePreset.SYSTEM_AUTO to Color(0xFF2563EB),
+            MindMapThemePreset.ONE_UI_BLUE to Color(0xFF3B82F6),
+            MindMapThemePreset.LIGHT_CLEAN to Color(0xFF475569),
+            MindMapThemePreset.FOREST_GREEN to Color(0xFF059669),
+            MindMapThemePreset.SUNSET_AMBER to Color(0xFFD97706),
+            MindMapThemePreset.DARK_SLATE to Color(0xFF0F172A),
+            MindMapThemePreset.ROYAL_PURPLE to Color(0xFF7C3AED),
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            tonalElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .widthIn(max = 580.dp)
+                .fillMaxHeight(0.88f),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Cabeçalho
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Novo Mapa Mental",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "Escolha um modelo visual, o tipo de linha e o tema",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, "Fechar")
+                    }
+                }
+
+                // Filtros por categoria
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    MindMapTemplateCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(cat.label) },
+                        )
+                    }
+                }
+
+                // Galeria visual em 2 colunas
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    filteredTemplates.chunked(2).forEach { rowTemplates ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            rowTemplates.forEach { tpl ->
+                                val isSelected = selectedTemplate.id == tpl.id
+                                val previewLayout = if (tpl.id == "blank") blankLayout else tpl.layout
+                                val cardAccent = Color(tpl.accentHex)
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                                    border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                    else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            selectedTemplate = tpl
+                                        },
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(60.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                                                .padding(6.dp),
+                                        ) {
+                                            MindMapLayoutMiniPreview(
+                                                layout = previewLayout,
+                                                accent = if (isSelected) MaterialTheme.colorScheme.primary else cardAccent,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                tpl.title,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (isSelected) {
+                                                Icon(
+                                                    Icons.Default.CheckCircle,
+                                                    null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            tpl.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                            if (rowTemplates.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+
+                    // Se "Em Branco" estiver selecionado, permite escolher a estrutura inicial
+                    if (selectedTemplate.id == "blank") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    "Estrutura inicial do mapa em branco",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                ) {
+                                    blankStructureOptions.forEach { l ->
+                                        FilterChip(
+                                            selected = blankLayout == l,
+                                            onClick = { blankLayout = l },
+                                            label = { Text(l.label) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // Seletor visual de estilo de linha / ramo
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Tipo de linha / ramo", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        EdgeStyle.entries.forEach { es ->
+                            val isSelected = effectiveEdge == es
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedEdgeStyle = es },
+                                leadingIcon = {
+                                    MindMapEdgeStyleMiniPreview(
+                                        edgeStyle = es,
+                                        accent = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(width = 22.dp, height = 14.dp),
+                                    )
+                                },
+                                label = { Text(es.label) },
+                            )
+                        }
+                    }
+                }
+
+                // Seletor rápido de tema
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Tema de cores", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) {
+                        quickThemes.forEach { (preset, dotCol) ->
+                            FilterChip(
+                                selected = selectedTheme == preset,
+                                onClick = { selectedTheme = preset },
+                                leadingIcon = {
+                                    Box(
+                                        Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(dotCol)
+                                    )
+                                },
+                                label = { Text(preset.label) },
+                            )
+                        }
+                    }
+                }
+
+                // Botões de ação
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Cancelar") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            val spec = MindMapTemplates.encodeLaunchSpec(
+                                templateId = selectedTemplate.id,
+                                themePreset = selectedTheme,
+                                edgeStyle = selectedEdgeStyle,
+                                layoutOverride = if (selectedTemplate.id == "blank") blankLayout else null,
+                            )
+                            onCreate(spec)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Criar Mapa")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MindMapEdgeStyleMiniPreview(
+    edgeStyle: EdgeStyle,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sx = w * 0.08f
+        val sy = h * 0.78f
+        val ex = w * 0.92f
+        val ey = h * 0.22f
+        val midX = (sx + ex) / 2f
+        val sw = 2.2f
+
+        when (edgeStyle) {
+            EdgeStyle.STRAIGHT -> {
+                drawLine(accent, Offset(sx, sy), Offset(ex, ey), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+            EdgeStyle.ORTHOGONAL -> {
+                val p = Path().apply {
+                    moveTo(sx, sy)
+                    lineTo(midX, sy)
+                    lineTo(midX, ey)
+                    lineTo(ex, ey)
+                }
+                drawPath(p, accent, style = Stroke(sw, cap = StrokeCap.Round))
+            }
+            EdgeStyle.ROUNDED_ORTHOGONAL -> {
+                val r = (h * 0.22f).coerceAtMost(4f)
+                val p = Path().apply {
+                    moveTo(sx, sy)
+                    lineTo(midX - r, sy)
+                    quadraticTo(midX, sy, midX, sy - r)
+                    lineTo(midX, ey + r)
+                    quadraticTo(midX, ey, midX + r, ey)
+                    lineTo(ex, ey)
+                }
+                drawPath(p, accent, style = Stroke(sw, cap = StrokeCap.Round))
+            }
+            EdgeStyle.ORGANIC_TAPERED -> {
+                val p = Path().apply {
+                    moveTo(sx, sy - 2.4f)
+                    cubicTo(midX, sy - 1.6f, midX, ey - 0.7f, ex, ey - 0.7f)
+                    lineTo(ex, ey + 0.7f)
+                    cubicTo(midX, ey + 0.7f, midX, sy + 1.6f, sx, sy + 2.4f)
+                    close()
+                }
+                drawPath(p, accent, style = Fill)
+            }
+            EdgeStyle.CURVED_BEZIER -> {
+                val p = Path().apply {
+                    moveTo(sx, sy)
+                    cubicTo(midX, sy, midX, ey, ex, ey)
+                }
+                drawPath(p, accent, style = Stroke(sw, cap = StrokeCap.Round))
+            }
+        }
+    }
+}
+
+@Composable
+fun MindMapLayoutMiniPreview(
     layout: MindMapLayoutType,
     accent: Color,
     modifier: Modifier = Modifier

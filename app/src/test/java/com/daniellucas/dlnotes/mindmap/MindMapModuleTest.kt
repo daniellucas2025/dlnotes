@@ -221,4 +221,43 @@ class MindMapModuleTest {
         val hits = MindMapSearch.search(bigDoc, "15.20")
         assertEquals(1, hits.size)
     }
+
+    @Test
+    fun `all 10 mindmap templates compute layout with zero node overlaps`() {
+        assertEquals(10, MindMapTemplates.all.size)
+        MindMapTemplates.all.forEach { tpl ->
+            val doc = tpl.builder()
+            val result = MindMapLayoutEngine.compute(doc)
+            assertTrue("Template ${tpl.id} should have nodes", result.nodes.isNotEmpty())
+            val nodes = result.nodes
+            for (i in nodes.indices) {
+                for (j in i + 1 until nodes.size) {
+                    val a = nodes[i]
+                    val b = nodes[j]
+                    val overlapX = a.x < b.x + b.width && a.x + a.width > b.x
+                    val overlapY = a.y < b.y + b.height && a.y + a.height > b.y
+                    assertFalse(
+                        "Template ${tpl.id} overlapped nodes '${a.node.text}' and '${b.node.text}'",
+                        overlapX && overlapY
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `launch spec encodes and builds template with custom theme edge style and layout`() {
+        val spec = MindMapTemplates.encodeLaunchSpec(
+            templateId = "blank",
+            themePreset = MindMapThemePreset.FOREST_GREEN,
+            edgeStyle = EdgeStyle.ROUNDED_ORTHOGONAL,
+            layoutOverride = MindMapLayoutType.TIMELINE,
+        )
+        assertFalse(spec.contains("|"))
+        val doc = MindMapTemplates.buildFromLaunchSpec(spec, appIsDark = false)
+        assertEquals(MindMapLayoutType.TIMELINE, doc.layout)
+        assertEquals(MindMapThemePreset.FOREST_GREEN, doc.theme.preset)
+        assertEquals(EdgeStyle.ROUNDED_ORTHOGONAL, doc.theme.defaultEdgeStyle)
+        assertEquals(5, EdgeStyle.entries.size)
+    }
 }

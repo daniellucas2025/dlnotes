@@ -41,7 +41,8 @@ enum class NodeShape(val label: String) {
 enum class EdgeStyle(val label: String) {
     CURVED_BEZIER("Curva Suave"),
     STRAIGHT("Reta"),
-    ORTHOGONAL("Ortogonal"),
+    ROUNDED_ORTHOGONAL("Cotovelo Curvo"),
+    ORTHOGONAL("Ortogonal 90°"),
     ORGANIC_TAPERED("Orgânica"),
 }
 

@@ -1,7 +1,7 @@
 {
-  "versionCode": 100,
-  "versionName": "1.0.16",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.16-Teste.apk",
+  "versionCode": 101,
+  "versionName": "1.0.17",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.17-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.16 — Mapas Mentais Visuais, Desfazer no Texto & Blindagem Total\n• Galeria de tipos de Mapa Mental totalmente refeita: grade visual em 2 colunas com mini-diagramas desenhados para cada um dos 8 formatos distintos (Clássico, Fluxo à Direita, Organograma, Linha do Tempo, Espinha de Peixe, Comparação, Matriz e Lista em Árvore) + reenquadramento automático ao trocar o formato\n• Desfazer (↩) e Refazer (↪) completos também para texto rico digitado na barra superior do Editor (além de tabelas, traços e ações em lote)\n• Blindagem geral contra fechamentos inesperados: Google Drive Sync sem NPE, importação segura de pacotes .dlnote corrompidos e proteção em todas as ações externas de compartilhamento/abertura\n• Limpeza geral de APIs deprecadas e ampliação dos testes automatizados (32 testes unitários)"
+  "changelog": "DL Notes v1.0.17 — Nova Galeria de Modelos & Linhas Sem Cruzamentos nos Mapas Mentais\n• Tela de criação de Mapas Mentais totalmente refeita: galeria visual em 2 colunas com mini-diagramas desenhados, filtros por categoria (Todos, Estudos, Projetos, Organização) e 10 modelos práticos prontos (Em Branco com escolha de estrutura, Resumo de Estudos, Brainstorming Criativo, Esquema Passo a Passo, Planejamento & Metas, Organograma, Linha do Tempo, Comparação Prós × Contras, Matriz 2×2 / SWOT e Causa e Efeito)\n• 5 estilos de linha/ramo selecionáveis na criação e no editor com prévia visual: Curva Suave, Reta, Cotovelo Curvo, Ortogonal 90° e Orgânica Afunilada\n• Roteamento redesenhado sem cruzamentos: Linha do Tempo com eixo central limpo, Matriz 2×2 com tronco no corredor central, Espinha de Peixe ajustada e subtópicos em lista sem atravessar caixas\n• Centralização e enquadramento automático ao abrir qualquer mapa mental novo ou salvo"
 }

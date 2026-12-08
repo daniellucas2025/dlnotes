@@ -179,10 +179,7 @@ fun MindMapEditorScreen(
                 draft
             }
             parsed != null -> parsed
-            else -> {
-                val tpl = MindMapTemplates.all.firstOrNull { it.id == templateId } ?: MindMapTemplates.all.first()
-                MindMapStyleManager.applyTheme(tpl.builder(), MindMapThemePreset.SYSTEM_AUTO, appIsDark)
-            }
+            else -> MindMapTemplates.buildFromLaunchSpec(templateId, appIsDark)
         }
         doc = initialDoc
         selectedIds = setOf(initialDoc.root.id)
@@ -360,6 +357,14 @@ fun MindMapEditorScreen(
         val centerY = (layoutResult.minY + layoutResult.maxY) / 2f
         scale = nextScale
         pan = Offset(-centerX * nextScale, -centerY * nextScale)
+    }
+
+    var didInitialFit by remember(currentDoc.id) { mutableStateOf(false) }
+    LaunchedEffect(currentDoc.id, viewportSize) {
+        if (!didInitialFit && viewportSize.width > 0 && viewportSize.height > 0) {
+            fitMapToScreen()
+            didInitialFit = true
+        }
     }
 
     val searchMatches = remember(currentDoc, searchQuery, filterMode) {

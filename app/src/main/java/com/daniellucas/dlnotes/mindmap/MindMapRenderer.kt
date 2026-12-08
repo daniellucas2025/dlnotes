@@ -11,10 +11,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 import kotlin.math.sin
 
 /** Funções de renderização de alto desempenho em Canvas Compose para conexões, limites, resumos, formas e traços S Pen. */
@@ -99,52 +102,164 @@ object MindMapRenderer {
         nodes: List<PositionedMindNode>,
         visibleRect: Rect,
     ) {
-        if (layoutType == MindMapLayoutType.FISHBONE) {
-            val root = nodes.firstOrNull { it.depth == 0 }
-            if (root != null) {
-                val minX = nodes.minOfOrNull { it.x } ?: 0f
-                val spineY = root.y + root.height / 2f
-                scope.drawLine(
-                    color = Color(root.effectiveBranchColor),
-                    start = Offset(minX - 24f, spineY),
-                    end = Offset(root.x, spineY),
-                    strokeWidth = edgeWidth * 1.4f,
-                    cap = StrokeCap.Round,
-                )
+        val rootNode = nodes.firstOrNull { it.depth == 0 }
+
+        // Eixos estruturais limpos (evitam linhas cruzando tópicos na Espinha de Peixe, Linha do Tempo e Matriz)
+        when (layoutType) {
+            MindMapLayoutType.FISHBONE -> {
+                if (rootNode != null) {
+                    val minX = nodes.minOfOrNull { it.x } ?: 0f
+                    val spineY = rootNode.y + rootNode.height / 2f
+                    val spineCol = Color(rootNode.effectiveBranchColor)
+                    scope.drawLine(
+                        color = spineCol,
+                        start = Offset(minX - 24f, spineY),
+                        end = Offset(rootNode.x, spineY),
+                        strokeWidth = edgeWidth * 1.45f,
+                        cap = StrokeCap.Round,
+                    )
+                }
             }
+            MindMapLayoutType.TIMELINE -> {
+                if (rootNode != null) {
+                    val milestones = nodes.filter { it.depth == 1 }
+                    if (milestones.isNotEmpty()) {
+                        val spineY = rootNode.y + rootNode.height / 2f
+                        val startX = rootNode.x + rootNode.width
+                        val endX = milestones.maxOf { it.x + it.width / 2f } + 18f
+                        val spineCol = Color(rootNode.effectiveBranchColor)
+                        scope.drawLine(
+                            color = spineCol.copy(alpha = 0.78f),
+                            start = Offset(startX, spineY),
+                            end = Offset(endX, spineY),
+                            strokeWidth = edgeWidth * 1.35f,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            }
+            MindMapLayoutType.MATRIX -> {
+                if (rootNode != null) {
+                    val cells = nodes.filter { it.depth == 1 }
+                    val hasTwoCols = cells.any { it.side < 0 } && cells.any { it.side > 0 }
+                    if (hasTwoCols && cells.isNotEmpty()) {
+                        val trunkX = rootNode.x + rootNode.width / 2f
+                        val startY = rootNode.y + rootNode.height
+                        val endY = cells.maxOf { it.y + it.height / 2f }
+                        scope.drawLine(
+                            color = Color(rootNode.effectiveBranchColor).copy(alpha = 0.65f),
+                            start = Offset(trunkX, startY),
+                            end = Offset(trunkX, endY),
+                            strokeWidth = edgeWidth * 1.15f,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            }
+            else -> Unit
         }
+
+        val matrixHasTwoCols = layoutType == MindMapLayoutType.MATRIX &&
+            nodes.any { it.depth == 1 && it.side < 0 } &&
+            nodes.any { it.depth == 1 && it.side > 0 }
 
         nodes.forEach { p ->
             if (p.parentId == null) return@forEach
+            val col = Color(p.effectiveBranchColor)
+
+            // 1. Itens em lista vertical (subtópicos de Linha do Tempo, Espinha, Matriz, Comparação, Lista em Árvore)
+            if (p.side == 3) {
+                val childMidY = p.y + p.height / 2f
+                val parentMidY = p.parentY + p.parentH / 2f
+                val isAbove = childMidY < parentMidY
+                val sx = p.parentX + 12f
+                val sy = if (isAbove) p.parentY else p.parentY + p.parentH
+                val ex = p.x
+                val ey = childMidY
+                val edgeBounds = Rect(min(sx, ex) - 24f, min(sy, ey) - 24f, max(sx, ex) + 24f, max(sy, ey) + 24f)
+                if (!edgeBounds.overlaps(visibleRect)) return@forEach
+                drawListConnector(scope, sx, sy, ex, ey, edgeStyle, col, edgeWidth)
+                return@forEach
+            }
+
+            // 2. Marcos da Linha do Tempo conectados diretamente ao eixo horizontal (0 cruzamentos)
+            if (layoutType == MindMapLayoutType.TIMELINE && p.depth == 1 && rootNode != null) {
+                val spineY = rootNode.y + rootNode.height / 2f
+                val anchorX = p.x + p.width / 2f
+                val targetY = if (p.side < 0) p.y + p.height else p.y
+                val edgeBounds = Rect(anchorX - 24f, min(spineY, targetY) - 24f, anchorX + 24f, max(spineY, targetY) + 24f)
+                if (!edgeBounds.overlaps(visibleRect)) return@forEach
+                drawStyledConnector(
+                    scope = scope,
+                    sx = anchorX,
+                    sy = spineY,
+                    ex = anchorX,
+                    ey = targetY,
+                    verticalFlow = true,
+                    edgeStyle = edgeStyle,
+                    col = col,
+                    width = edgeWidth,
+                    isPrimaryBranch = true,
+                )
+                scope.drawCircle(color = col, radius = max(5.5f, edgeWidth * 2.1f), center = Offset(anchorX, spineY))
+                return@forEach
+            }
+
+            // 3. Quadrantes da Matriz 2x2 conectados pelo corredor central (0 cruzamentos)
+            if (layoutType == MindMapLayoutType.MATRIX && p.depth == 1 && matrixHasTwoCols && rootNode != null) {
+                val trunkX = rootNode.x + rootNode.width / 2f
+                val ey = p.y + p.height / 2f
+                val ex = if (p.side < 0) p.x + p.width else p.x
+                val edgeBounds = Rect(min(trunkX, ex) - 24f, ey - 24f, max(trunkX, ex) + 24f, ey + 24f)
+                if (!edgeBounds.overlaps(visibleRect)) return@forEach
+                drawStyledConnector(
+                    scope = scope,
+                    sx = trunkX,
+                    sy = ey,
+                    ex = ex,
+                    ey = ey,
+                    verticalFlow = false,
+                    edgeStyle = edgeStyle,
+                    col = col,
+                    width = edgeWidth,
+                    isPrimaryBranch = true,
+                )
+                scope.drawCircle(color = col, radius = max(4f, edgeWidth * 1.4f), center = Offset(trunkX, ey))
+                return@forEach
+            }
+
             val sx: Float
             val sy: Float
             val ex: Float
             val ey: Float
+            val verticalFlow: Boolean
 
             when {
-                p.side == 3 -> {
-                    sx = p.parentX + 10f
-                    sy = p.parentY + p.parentH
-                    ex = p.x
-                    ey = p.y + p.height / 2f
-                }
-                layoutType == MindMapLayoutType.VERTICAL_DOWN || layoutType == MindMapLayoutType.HIERARCHY_TREE || layoutType == MindMapLayoutType.ORG_CHART || layoutType == MindMapLayoutType.COMPARISON -> {
+                layoutType == MindMapLayoutType.VERTICAL_DOWN ||
+                    layoutType == MindMapLayoutType.HIERARCHY_TREE ||
+                    layoutType == MindMapLayoutType.ORG_CHART ||
+                    layoutType == MindMapLayoutType.COMPARISON ||
+                    layoutType == MindMapLayoutType.MATRIX -> {
                     sx = p.parentX + p.parentW / 2f
                     sy = p.parentY + p.parentH
                     ex = p.x + p.width / 2f
                     ey = p.y
+                    verticalFlow = true
                 }
                 layoutType == MindMapLayoutType.FISHBONE -> {
                     if (p.depth == 1) {
-                        sx = p.x + p.width + 60f
+                        val gapToRoot = ((rootNode?.x ?: (p.parentX)) - (p.x + p.width)).coerceAtLeast(16f)
+                        sx = min((rootNode?.x ?: p.parentX) - 14f, p.x + p.width + min(38f, gapToRoot * 0.42f))
                         sy = p.parentY + p.parentH / 2f
                         ex = p.x + p.width / 2f
                         ey = if (p.side < 0) p.y + p.height else p.y
+                        verticalFlow = true
                     } else {
                         sx = p.parentX + p.parentW / 2f
                         sy = p.parentY + p.parentH / 2f
                         ex = p.x + p.width
                         ey = p.y + p.height / 2f
+                        verticalFlow = false
                     }
                 }
                 else -> {
@@ -159,6 +274,7 @@ object MindMapRenderer {
                     }
                     sy = p.parentY + p.parentH / 2f
                     ey = p.y + p.height / 2f
+                    verticalFlow = false
                 }
             }
 
@@ -166,48 +282,172 @@ object MindMapRenderer {
             val edgeBounds = Rect(min(sx, ex) - 30f, min(sy, ey) - 30f, max(sx, ex) + 30f, max(sy, ey) + 30f)
             if (!edgeBounds.overlaps(visibleRect)) return@forEach
 
-            val col = Color(p.effectiveBranchColor)
-            val width = if (edgeStyle == EdgeStyle.ORGANIC_TAPERED && p.depth == 1) edgeWidth * 1.45f else edgeWidth
+            drawStyledConnector(
+                scope = scope,
+                sx = sx,
+                sy = sy,
+                ex = ex,
+                ey = ey,
+                verticalFlow = verticalFlow,
+                edgeStyle = edgeStyle,
+                col = col,
+                width = edgeWidth,
+                isPrimaryBranch = p.depth == 1,
+            )
+        }
+    }
 
-            val path = Path()
-            when {
-                p.side == 3 -> {
-                    path.moveTo(sx, sy)
-                    path.lineTo(sx, ey)
-                    path.lineTo(ex, ey)
-                }
-                layoutType == MindMapLayoutType.ORG_CHART || layoutType == MindMapLayoutType.HIERARCHY_TREE || edgeStyle == EdgeStyle.ORTHOGONAL -> {
-                    if (layoutType == MindMapLayoutType.ORG_CHART || layoutType == MindMapLayoutType.HIERARCHY_TREE) {
-                        val midY = (sy + ey) / 2f
-                        path.moveTo(sx, sy)
-                        path.lineTo(sx, midY)
-                        path.lineTo(ex, midY)
-                        path.lineTo(ex, ey)
-                    } else {
-                        val midX = (sx + ex) / 2f
-                        path.moveTo(sx, sy)
-                        path.lineTo(midX, sy)
-                        path.lineTo(midX, ey)
-                        path.lineTo(ex, ey)
-                    }
-                }
-                edgeStyle == EdgeStyle.STRAIGHT || layoutType == MindMapLayoutType.FISHBONE -> {
-                    path.moveTo(sx, sy)
-                    path.lineTo(ex, ey)
-                }
-                else -> {
-                    if (layoutType == MindMapLayoutType.VERTICAL_DOWN || layoutType == MindMapLayoutType.COMPARISON) {
-                        val midY = (sy + ey) / 2f
-                        path.moveTo(sx, sy)
-                        path.cubicTo(sx, midY, ex, midY, ex, ey)
-                    } else {
-                        val midX = (sx + ex) / 2f
-                        path.moveTo(sx, sy)
-                        path.cubicTo(midX, sy, midX, ey, ex, ey)
-                    }
-                }
+    private fun drawListConnector(
+        scope: DrawScope,
+        sx: Float,
+        sy: Float,
+        ex: Float,
+        ey: Float,
+        edgeStyle: EdgeStyle,
+        col: Color,
+        width: Float,
+    ) {
+        val path = Path()
+        val dx = ex - sx
+        val dy = ey - sy
+        val radius = min(10f, min(abs(dx), abs(dy)) * 0.5f)
+        when (edgeStyle) {
+            EdgeStyle.STRAIGHT -> {
+                path.moveTo(sx, sy)
+                path.lineTo(sx, ey)
+                path.lineTo(ex, ey)
             }
-            scope.drawPath(path, color = col, style = Stroke(width = width, cap = StrokeCap.Round))
+            EdgeStyle.ORTHOGONAL -> {
+                path.moveTo(sx, sy)
+                path.lineTo(sx, ey)
+                path.lineTo(ex, ey)
+            }
+            EdgeStyle.ROUNDED_ORTHOGONAL -> {
+                path.moveTo(sx, sy)
+                if (radius > 1f) {
+                    path.lineTo(sx, ey - sign(dy) * radius)
+                    path.quadraticTo(sx, ey, sx + sign(dx) * radius, ey)
+                } else {
+                    path.lineTo(sx, ey)
+                }
+                path.lineTo(ex, ey)
+            }
+            EdgeStyle.CURVED_BEZIER, EdgeStyle.ORGANIC_TAPERED -> {
+                path.moveTo(sx, sy)
+                path.quadraticTo(sx, ey, ex, ey)
+            }
+        }
+        scope.drawPath(path, color = col, style = Stroke(width = width, cap = StrokeCap.Round))
+    }
+
+    private fun drawStyledConnector(
+        scope: DrawScope,
+        sx: Float,
+        sy: Float,
+        ex: Float,
+        ey: Float,
+        verticalFlow: Boolean,
+        edgeStyle: EdgeStyle,
+        col: Color,
+        width: Float,
+        isPrimaryBranch: Boolean,
+    ) {
+        when (edgeStyle) {
+            EdgeStyle.STRAIGHT -> {
+                scope.drawLine(
+                    color = col,
+                    start = Offset(sx, sy),
+                    end = Offset(ex, ey),
+                    strokeWidth = width,
+                    cap = StrokeCap.Round,
+                )
+            }
+            EdgeStyle.ORTHOGONAL -> {
+                val path = Path().apply {
+                    moveTo(sx, sy)
+                    if (verticalFlow) {
+                        val midY = (sy + ey) / 2f
+                        lineTo(sx, midY)
+                        lineTo(ex, midY)
+                        lineTo(ex, ey)
+                    } else {
+                        val midX = (sx + ex) / 2f
+                        lineTo(midX, sy)
+                        lineTo(midX, ey)
+                        lineTo(ex, ey)
+                    }
+                }
+                scope.drawPath(path, color = col, style = Stroke(width = width, cap = StrokeCap.Round))
+            }
+            EdgeStyle.ROUNDED_ORTHOGONAL -> {
+                val dx = ex - sx
+                val dy = ey - sy
+                val r = min(14f, min(abs(dx) * 0.45f, abs(dy) * 0.45f))
+                val path = Path().apply {
+                    moveTo(sx, sy)
+                    if (r < 1.5f) {
+                        lineTo(ex, ey)
+                    } else if (verticalFlow) {
+                        val midY = (sy + ey) / 2f
+                        val syDir = sign(dy)
+                        val sxDir = sign(dx)
+                        lineTo(sx, midY - syDir * r)
+                        quadraticTo(sx, midY, sx + sxDir * r, midY)
+                        lineTo(ex - sxDir * r, midY)
+                        quadraticTo(ex, midY, ex, midY + syDir * r)
+                        lineTo(ex, ey)
+                    } else {
+                        val midX = (sx + ex) / 2f
+                        val sxDir = sign(dx)
+                        val syDir = sign(dy)
+                        lineTo(midX - sxDir * r, sy)
+                        quadraticTo(midX, sy, midX, sy + syDir * r)
+                        lineTo(midX, ey - syDir * r)
+                        quadraticTo(midX, ey, midX + sxDir * r, ey)
+                        lineTo(ex, ey)
+                    }
+                }
+                scope.drawPath(path, color = col, style = Stroke(width = width, cap = StrokeCap.Round))
+            }
+            EdgeStyle.ORGANIC_TAPERED -> {
+                val startHalf = width * if (isPrimaryBranch) 1.55f else 0.95f
+                val endHalf = (width * 0.42f).coerceAtLeast(0.9f)
+                val dist = hypot(ex - sx, ey - sy)
+                if (dist < 4f) {
+                    scope.drawLine(col, Offset(sx, sy), Offset(ex, ey), strokeWidth = width, cap = StrokeCap.Round)
+                    return
+                }
+                val path = Path()
+                if (verticalFlow) {
+                    val midY = (sy + ey) / 2f
+                    path.moveTo(sx - startHalf, sy)
+                    path.cubicTo(sx - startHalf * 0.65f, midY, ex - endHalf, midY, ex - endHalf, ey)
+                    path.lineTo(ex + endHalf, ey)
+                    path.cubicTo(ex + endHalf, midY, sx + startHalf * 0.65f, midY, sx + startHalf, sy)
+                    path.close()
+                } else {
+                    val midX = (sx + ex) / 2f
+                    path.moveTo(sx, sy - startHalf)
+                    path.cubicTo(midX, sy - startHalf * 0.65f, midX, ey - endHalf, ex, ey - endHalf)
+                    path.lineTo(ex, ey + endHalf)
+                    path.cubicTo(midX, ey + endHalf, midX, sy + startHalf * 0.65f, sx, sy + startHalf)
+                    path.close()
+                }
+                scope.drawPath(path, color = col, style = Fill)
+            }
+            EdgeStyle.CURVED_BEZIER -> {
+                val path = Path().apply {
+                    moveTo(sx, sy)
+                    if (verticalFlow) {
+                        val midY = (sy + ey) / 2f
+                        cubicTo(sx, midY, ex, midY, ex, ey)
+                    } else {
+                        val midX = (sx + ex) / 2f
+                        cubicTo(midX, sy, midX, ey, ex, ey)
+                    }
+                }
+                scope.drawPath(path, color = col, style = Stroke(width = width, cap = StrokeCap.Round))
+            }
         }
     }
 

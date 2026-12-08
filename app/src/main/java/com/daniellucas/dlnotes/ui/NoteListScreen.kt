@@ -1317,33 +1317,16 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     }
 
     if (newMindMapDialog) {
-        AlertDialog(
-            onDismissRequest = { newMindMapDialog = false },
-            title = { Text("Novo Mapa Mental") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    com.daniellucas.dlnotes.mindmap.MindMapTemplates.all.forEach { tpl ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                newMindMapDialog = false
-                                if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
-                                    showLimitedTestDialog = true
-                                } else {
-                                    onNewMindMap(tpl.id)
-                                }
-                            }
-                        ) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text(tpl.title, fontWeight = FontWeight.SemiBold)
-                                Text(tpl.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
+        com.daniellucas.dlnotes.mindmap.MindMapCreationDialog(
+            onCreate = { launchSpec ->
+                newMindMapDialog = false
+                if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
+                    showLimitedTestDialog = true
+                } else {
+                    onNewMindMap(launchSpec)
                 }
             },
-            confirmButton = { TextButton({ newMindMapDialog = false }) { Text("Cancelar") } }
+            onDismiss = { newMindMapDialog = false },
         )
     }
 
