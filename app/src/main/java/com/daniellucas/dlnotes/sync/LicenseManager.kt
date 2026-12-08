@@ -114,6 +114,7 @@ object LicenseManager {
             val online = validateOnline(ctx, serverUrl, serverKey, email, code)
             if (online is LicenseResult.Success) {
                 saveActivated(ctx, email, code)
+                sendDailyUsagePing(ctx, force = true)
                 return@withContext online
             } else if (online is LicenseResult.Error) {
                 return@withContext online
@@ -124,6 +125,7 @@ object LicenseManager {
         val expected = computeOfflineCode(email)
         if (code.uppercase() == expected) {
             saveActivated(ctx, email, code.uppercase())
+            sendDailyUsagePing(ctx, force = true)
             LicenseResult.Success(email, "offline")
         } else {
             LicenseResult.Error("Código não corresponde a este e-mail.")
@@ -138,6 +140,49 @@ object LicenseManager {
             .apply()
         unlockedState = true
         syncLauncherAlias(ctx)
+    }
+
+    /**
+     * Envia um ping anônimo leve (1x por dia) ao Supabase para contabilizar aparelhos ativos
+     * (inclusive na versão Teste) usando o mesmo device_id do LicenseManager.
+     */
+    suspend fun sendDailyUsagePing(ctx: Context, force: Boolean = false) = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = BuildConfig.LICENSE_SERVER_URL.trim().trimEnd('/')
+            val apiKey = BuildConfig.LICENSE_SERVER_KEY.trim()
+            if (baseUrl.isBlank() || apiKey.isBlank()) return@runCatching
+
+            val prefs = ctx.getSharedPreferences("dlnotes_telemetry_prefs", Context.MODE_PRIVATE)
+            val todayKey = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            val isActivated = !isLimitedMode(ctx)
+            val pingSignature = "$todayKey|${BuildConfig.VERSION_NAME}|$isActivated"
+            if (!force && prefs.getString("last_ping_sig", "") == pingSignature) return@runCatching
+
+            val isTablet = ctx.resources.configuration.smallestScreenWidthDp >= 600
+            val payload = JSONObject().apply {
+                put("p_device_id", getDeviceId(ctx))
+                put("p_app_version", BuildConfig.VERSION_NAME)
+                put("p_edition", if (BuildConfig.IS_LIMITED_TEST) "teste" else "completo")
+                put("p_is_activated", isActivated)
+                put("p_device_type", if (isTablet) "tablet" else "celular")
+            }.toString()
+
+            val conn = (URL("$baseUrl/rest/v1/rpc/record_app_ping").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("apikey", apiKey)
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Content-Type", "application/json")
+                outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            conn.disconnect()
+            if (code in 200..299) {
+                prefs.edit().putString("last_ping_sig", pingSignature).apply()
+            }
+        }
     }
 
     private fun validateOnline(

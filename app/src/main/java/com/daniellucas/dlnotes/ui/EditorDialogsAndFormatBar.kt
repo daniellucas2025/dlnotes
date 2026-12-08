@@ -467,14 +467,22 @@ internal fun FormatToolbar(
     }
 
     @Composable
-    fun FormatItems() {
+    fun FormatItems(slotWidth: androidx.compose.ui.unit.Dp? = null) {
+        @Composable
+        fun Slot(content: @Composable () -> Unit) {
+            if (slotWidth != null) {
+                Box(Modifier.width(slotWidth), contentAlignment = Alignment.Center) { content() }
+            } else {
+                content()
+            }
+        }
         textBarOrder.forEach { itemId ->
             if (itemId in textHiddenTools) return@forEach
             when (itemId) {
-                "checklist" -> {
+                "checklist" -> Slot {
                     IconButton(onAddCheck, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.CheckBox, "Caixa de seleção", Modifier.size(18.dp)) }
                 }
-                "text_color" -> {
+                "text_color" -> Slot {
                     Box(
                         Modifier.size(34.dp).clip(MaterialTheme.shapes.small)
                             .background(if (palette == "text") MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
@@ -490,7 +498,7 @@ internal fun FormatToolbar(
                         }
                     }
                 }
-                "highlight_color" -> {
+                "highlight_color" -> Slot {
                     Box(
                         Modifier.size(34.dp).clip(MaterialTheme.shapes.small)
                             .background(if (palette == "highlight") MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
@@ -506,7 +514,7 @@ internal fun FormatToolbar(
                         }
                     }
                 }
-                "text_style" -> {
+                "text_style" -> Slot {
                     Box(
                         Modifier.height(34.dp).clip(MaterialTheme.shapes.small)
                             .background(if (palette == "style") MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
@@ -515,7 +523,7 @@ internal fun FormatToolbar(
                         contentAlignment = Alignment.Center
                     ) { Text("Aa", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold) }
                 }
-                "font_size" -> {
+                "font_size" -> Slot {
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = if (palette == "size") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
@@ -526,31 +534,39 @@ internal fun FormatToolbar(
                         }
                     }
                 }
-                "bold" -> ToggleIcon(Icons.Default.FormatBold, "Negrito", s.fontWeight == FontWeight.Bold) { rich.toggleSpanStyle(SpanStyle(fontWeight = FontWeight.Bold)) }
-                "italic" -> ToggleIcon(Icons.Default.FormatItalic, "Itálico", s.fontStyle == FontStyle.Italic) { rich.toggleSpanStyle(SpanStyle(fontStyle = FontStyle.Italic)) }
-                "underline" -> ToggleIcon(Icons.Default.FormatUnderlined, "Sublinhado", s.textDecoration?.contains(TextDecoration.Underline) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.Underline)) }
-                "strike" -> ToggleIcon(Icons.Default.StrikethroughS, "Tachado", s.textDecoration?.contains(TextDecoration.LineThrough) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) }
-                "align_left" -> ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignLeft, "Alinhar à esquerda", p.textAlign == TextAlign.Start) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Start)) }
-                "align_center" -> ToggleIcon(Icons.Default.FormatAlignCenter, "Centralizar", p.textAlign == TextAlign.Center) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Center)) }
-                "align_right" -> ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignRight, "Alinhar à direita", p.textAlign == TextAlign.End) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.End)) }
-                "bullets" -> ToggleIcon(Icons.AutoMirrored.Filled.FormatListBulleted, "Marcadores", rich.isUnorderedList) { rich.toggleUnorderedList() }
-                "numbers" -> ToggleIcon(Icons.Default.FormatListNumbered, "Numeração", rich.isOrderedList) { rich.toggleOrderedList() }
-                "indent" -> IconButton(
-                    onClick = { rich.addTextAfterSelection("    ") },
-                    modifier = Modifier.size(34.dp)
-                ) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Aumentar recuo", Modifier.size(18.dp)) }
-                "symbols" -> ToggleIcon(Icons.Default.Functions, "Símbolos jurídicos e matemáticos (§, ±, √)", palette == "symbols") {
-                    palette = if (palette == "symbols") null else "symbols"
+                "bold" -> Slot { ToggleIcon(Icons.Default.FormatBold, "Negrito", s.fontWeight == FontWeight.Bold) { rich.toggleSpanStyle(SpanStyle(fontWeight = FontWeight.Bold)) } }
+                "italic" -> Slot { ToggleIcon(Icons.Default.FormatItalic, "Itálico", s.fontStyle == FontStyle.Italic) { rich.toggleSpanStyle(SpanStyle(fontStyle = FontStyle.Italic)) } }
+                "underline" -> Slot { ToggleIcon(Icons.Default.FormatUnderlined, "Sublinhado", s.textDecoration?.contains(TextDecoration.Underline) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.Underline)) } }
+                "strike" -> Slot { ToggleIcon(Icons.Default.StrikethroughS, "Tachado", s.textDecoration?.contains(TextDecoration.LineThrough) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) } }
+                "align_left" -> Slot { ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignLeft, "Alinhar à esquerda", p.textAlign == TextAlign.Start) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Start)) } }
+                "align_center" -> Slot { ToggleIcon(Icons.Default.FormatAlignCenter, "Centralizar", p.textAlign == TextAlign.Center) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.Center)) } }
+                "align_right" -> Slot { ToggleIcon(Icons.AutoMirrored.Filled.FormatAlignRight, "Alinhar à direita", p.textAlign == TextAlign.End) { rich.toggleParagraphStyle(ParagraphStyle(textAlign = TextAlign.End)) } }
+                "bullets" -> Slot { ToggleIcon(Icons.AutoMirrored.Filled.FormatListBulleted, "Marcadores", rich.isUnorderedList) { rich.toggleUnorderedList() } }
+                "numbers" -> Slot { ToggleIcon(Icons.Default.FormatListNumbered, "Numeração", rich.isOrderedList) { rich.toggleOrderedList() } }
+                "indent" -> Slot {
+                    IconButton(
+                        onClick = { rich.addTextAfterSelection("    ") },
+                        modifier = Modifier.size(34.dp)
+                    ) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Aumentar recuo", Modifier.size(18.dp)) }
                 }
-                "voice" -> IconButton(onClick = onDictateVoice, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.Mic, "Ditado por voz (Fala → Texto)", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                "symbols" -> Slot {
+                    ToggleIcon(Icons.Default.Functions, "Símbolos jurídicos e matemáticos (§, ±, √)", palette == "symbols") {
+                        palette = if (palette == "symbols") null else "symbols"
+                    }
                 }
-                "link" -> IconButton({ linkDialog = true }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.AddLink, "Inserir link", Modifier.size(18.dp)) }
-                "note_color" -> ToggleIcon(Icons.Default.Palette, "Cor da nota", palette == "note") { palette = if (palette == "note") null else "note" }
+                "voice" -> Slot {
+                    IconButton(onClick = onDictateVoice, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Mic, "Ditado por voz (Fala → Texto)", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                "link" -> Slot { IconButton({ linkDialog = true }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.AddLink, "Inserir link", Modifier.size(18.dp)) } }
+                "note_color" -> Slot { ToggleIcon(Icons.Default.Palette, "Cor da nota", palette == "note") { palette = if (palette == "note") null else "note" } }
             }
         }
-        IconButton(onClick = { showCustomizeTextBar = true }, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Default.Tune, "Personalizar barra de texto", Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slot {
+            IconButton(onClick = { showCustomizeTextBar = true }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.Tune, "Personalizar barra de texto", Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 
@@ -637,12 +653,15 @@ internal fun FormatToolbar(
                             modifier = Modifier.height(22.dp).padding(horizontal = 4.dp),
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
                         )
-                        Row(
-                            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(if (isTabletFormatBar) 6.dp else 3.dp)
-                        ) {
-                            FormatItems()
+                        BoxWithConstraints(Modifier.weight(1f)) {
+                            val phoneSlotW = if (!isTabletFormatBar) (maxWidth / 8f).coerceAtLeast(36.dp) else null
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = if (phoneSlotW != null) Arrangement.spacedBy(0.dp) else Arrangement.spacedBy(12.dp)
+                            ) {
+                                FormatItems(slotWidth = phoneSlotW)
+                            }
                         }
                     }
                 }

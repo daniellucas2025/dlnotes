@@ -1,6 +1,7 @@
 package com.daniellucas.dlnotes.ui
 
 import android.view.MotionEvent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -36,6 +38,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -1358,6 +1361,20 @@ fun PenToolbar(
     var showToolPopup by remember { mutableStateOf(false) }
     var showCustomizeOrderDialog by remember { mutableStateOf(false) }
     val ctxToolbar = androidx.compose.ui.platform.LocalContext.current
+    var favoritesPinned by remember {
+        mutableStateOf(
+            ctxToolbar.getSharedPreferences("dlnotes_toolbar_prefs", android.content.Context.MODE_PRIVATE)
+                .getBoolean("pen_favorites_pinned", false)
+        )
+    }
+    var showFavoritesTray by remember { mutableStateOf(favoritesPinned) }
+    fun toggleFavoritesPinned() {
+        val next = !favoritesPinned
+        favoritesPinned = next
+        showFavoritesTray = next
+        ctxToolbar.getSharedPreferences("dlnotes_toolbar_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("pen_favorites_pinned", next).apply()
+    }
     val defaultOrder = remember {
         listOf(
             "hand_pan", "pen", "highlighter", "eraser", "lasso",
@@ -1858,11 +1875,105 @@ fun PenToolbar(
     }
 
     @Composable
-    fun ToolbarItems() {
+    fun FavoritesTray(modifier: Modifier = Modifier) {
+        if (!showFavoritesTray && !favoritesPinned) return
+        val curPreset = PenPreset(pen, color, width)
+        val canSaveCurrent = pen !in listOf(PenType.ERASER, PenType.LASSO, PenType.LASER)
+        val alreadySaved = canSaveCurrent && curPreset in favorites
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 6.dp,
+            shadowElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.97f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                favorites.forEach { fav ->
+                    val isCur = pen == fav.pen && color == fav.color && abs(width - fav.width) < 0.5f
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isCur) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = if (isCur) 1.8.dp else 1.dp,
+                            color = if (isCur) MaterialTheme.colorScheme.primary else Color(fav.color).copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    showToolPopup = false
+                                    onApplyFavorite(fav)
+                                    if (!favoritesPinned) showFavoritesTray = false
+                                },
+                                onLongClick = { onRemoveFavorite(fav) }
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            PenIllustration(fav.pen, Color(fav.color))
+                            Text(
+                                "${fav.width.toInt()}px",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isCur) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                if (canSaveCurrent) {
+                    FilledTonalButton(
+                        onClick = { if (alreadySaved) onRemoveFavorite(curPreset) else onSaveFavorite() },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(
+                            if (alreadySaved) Icons.Default.Star else Icons.Default.Add,
+                            null,
+                            Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (alreadySaved) "Salvo" else "Salvar atual", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                IconButton(
+                    onClick = { toggleFavoritesPinned() },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        Icons.Default.PushPin,
+                        if (favoritesPinned) "Desafixar favoritos" else "Fixar barra de favoritos",
+                        Modifier.size(16.dp),
+                        tint = if (favoritesPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun ToolbarItems(slotWidth: androidx.compose.ui.unit.Dp? = null) {
+        @Composable
+        fun Slot(content: @Composable () -> Unit) {
+            if (slotWidth != null) {
+                Box(Modifier.width(slotWidth), contentAlignment = Alignment.Center) { content() }
+            } else {
+                content()
+            }
+        }
         toolbarOrder.forEach { itemId ->
             if (itemId in hiddenTools) return@forEach
             when (itemId) {
-                "hand_pan" -> {
+                "hand_pan" -> Slot {
                     TipIconButton(
                         if (handPanMode) "Desativar modo Mão (voltar a escrever/grifar)" else "Modo Mão (rolar com 1 dedo sem riscar)",
                         onToggleHandPan,
@@ -1876,7 +1987,7 @@ fun PenToolbar(
                         )
                     }
                 }
-                "pen" -> {
+                "pen" -> Slot {
                     val activeMainPenColor = if (isMainPen) color else colorOf(lastDrawingPen)
                     Box(
                         Modifier.size(34.dp).clip(CircleShape)
@@ -1890,7 +2001,7 @@ fun PenToolbar(
                         PenIllustration(lastDrawingPen, Color(activeMainPenColor))
                     }
                 }
-                "highlighter" -> {
+                "highlighter" -> Slot {
                     val hiColor = if (pen == PenType.HIGHLIGHTER) color else colorOf(PenType.HIGHLIGHTER)
                     Box(
                         Modifier.size(34.dp).clip(CircleShape)
@@ -1904,7 +2015,7 @@ fun PenToolbar(
                         PenIllustration(PenType.HIGHLIGHTER, Color(hiColor))
                     }
                 }
-                "tape" -> {
+                "tape" -> Slot {
                     val tapeColor = if (pen == PenType.TAPE) color else colorOf(PenType.TAPE)
                     Box(
                         Modifier.size(34.dp).clip(CircleShape)
@@ -1918,7 +2029,7 @@ fun PenToolbar(
                         Icon(Icons.Default.Style, "Fita de estudo", Modifier.size(19.dp), tint = Color(tapeColor))
                     }
                 }
-                "eraser" -> {
+                "eraser" -> Slot {
                     Box(
                         Modifier.size(34.dp).clip(CircleShape)
                             .background(if (pen == PenType.ERASER) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
@@ -1931,7 +2042,7 @@ fun PenToolbar(
                         PenIllustration(PenType.ERASER, Color(0xFFF472B6))
                     }
                 }
-                "lasso" -> {
+                "lasso" -> Slot {
                     Box(
                         Modifier.size(34.dp).clip(CircleShape)
                             .background(if (pen == PenType.LASSO) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
@@ -1944,52 +2055,26 @@ fun PenToolbar(
                         PenIllustration(PenType.LASSO, MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                "undo" -> {
+                "undo" -> Slot {
                     IconButton(onUndo, enabled = canUndo, modifier = Modifier.size(34.dp)) { Icon(Icons.AutoMirrored.Filled.Undo, "Desfazer traço", Modifier.size(18.dp)) }
                 }
-                "redo" -> {
+                "redo" -> Slot {
                     IconButton(onRedo, enabled = canRedo, modifier = Modifier.size(34.dp)) { Icon(Icons.AutoMirrored.Filled.Redo, "Refazer traço", Modifier.size(18.dp)) }
                 }
-                "favorites" -> {
-                    favorites.take(4).forEach { fav ->
-                        val isCur = pen == fav.pen && color == fav.color && abs(width - fav.width) < 0.5f
-                        val dotDp = (fav.width * 0.45f).coerceIn(5f, 13f).dp
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color(fav.color).copy(alpha = 0.18f))
-                                .border(
-                                    width = if (isCur) 2.dp else 1.dp,
-                                    color = if (isCur) MaterialTheme.colorScheme.primary else Color(fav.color),
-                                    shape = CircleShape
-                                )
-                                .combinedClickable(
-                                    onClick = { showToolPopup = false; onApplyFavorite(fav) },
-                                    onLongClick = { onRemoveFavorite(fav) }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(Modifier.size(dotDp).clip(CircleShape).background(Color(fav.color)))
-                        }
-                    }
-                    if (pen !in listOf(PenType.ERASER, PenType.LASSO, PenType.LASER)) {
-                        val curPreset = PenPreset(pen, color, width)
-                        val saved = curPreset in favorites
-                        IconButton(
-                            onClick = { if (saved) onRemoveFavorite(curPreset) else onSaveFavorite() },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                if (saved) Icons.Default.Star else Icons.Default.AddCircleOutline,
-                                if (saved) "Remover preset atual" else "Salvar caneta atual como preset rápido",
-                                Modifier.size(16.dp),
-                                tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                "favorites" -> Slot {
+                    TipIconButton("Canetas e marca-textos favoritos", {
+                        showToolPopup = false
+                        showFavoritesTray = !showFavoritesTray
+                    }, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Default.Star,
+                            "Favoritos",
+                            Modifier.size(19.dp),
+                            tint = if (showFavoritesTray || favoritesPinned) MaterialTheme.colorScheme.primary else Color(0xFFF59E0B)
+                        )
                     }
                 }
-                "laser" -> {
+                "laser" -> Slot {
                     val laserColor = if (pen == PenType.LASER) color else colorOf(PenType.LASER)
                     Box(
                         Modifier.size(34.dp).clip(CircleShape)
@@ -2003,7 +2088,7 @@ fun PenToolbar(
                         PenIllustration(PenType.LASER, Color(laserColor))
                     }
                 }
-                "zoom_lock" -> {
+                "zoom_lock" -> Slot {
                     TipIconButton("Bloquear/Desbloquear zoom (mover com 2 dedos)", onToggleReadOnlyPan, modifier = Modifier.size(34.dp)) {
                         Icon(
                             if (readOnlyPanMode) Icons.Default.Lock else Icons.Default.LockOpen,
@@ -2013,7 +2098,7 @@ fun PenToolbar(
                         )
                     }
                 }
-                "stabilizer" -> {
+                "stabilizer" -> Slot {
                     TipIconButton(if (stabilizerEnabled) "Desativar estabilizador de traço" else "Estabilizador de traço", onToggleStabilizer, modifier = Modifier.size(34.dp)) {
                         Icon(
                             Icons.Default.Gesture,
@@ -2025,26 +2110,30 @@ fun PenToolbar(
                 }
                 "reveal_tapes" -> {
                     if (hasStudyTapes) {
-                        TipIconButton(if (allTapesRevealed) "Ocultar fitas de estudo" else "Revelar fitas de estudo", onToggleRevealTapes, modifier = Modifier.size(34.dp)) {
-                            Icon(
-                                if (allTapesRevealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                if (allTapesRevealed) "Ocultar fitas de estudo" else "Revelar fitas de estudo",
-                                tint = if (allTapesRevealed) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                                modifier = Modifier.size(17.dp)
-                            )
+                        Slot {
+                            TipIconButton(if (allTapesRevealed) "Ocultar fitas de estudo" else "Revelar fitas de estudo", onToggleRevealTapes, modifier = Modifier.size(34.dp)) {
+                                Icon(
+                                    if (allTapesRevealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    if (allTapesRevealed) "Ocultar fitas de estudo" else "Revelar fitas de estudo",
+                                    tint = if (allTapesRevealed) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        TipIconButton("Personalizar ordem da barra móvel", { showCustomizeOrderDialog = true }, modifier = Modifier.size(32.dp)) {
-            Icon(
-                Icons.Default.Tune,
-                "Personalizar ordem da barra móvel",
-                Modifier.size(17.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Slot {
+            TipIconButton("Personalizar ordem da barra móvel", { showCustomizeOrderDialog = true }, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Default.Tune,
+                    "Personalizar ordem da barra móvel",
+                    Modifier.size(17.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 
@@ -2118,13 +2207,19 @@ fun PenToolbar(
                 }
             }
             ToolPopupSection(Modifier.widthIn(max = 310.dp))
+            FavoritesTray(Modifier.widthIn(max = if (isTabletBar) 520.dp else 340.dp))
         }
     } else if (isVertical) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.navigationBarsPadding().padding(vertical = 6.dp)
         ) {
-            if (dock == "RIGHT") ToolPopupSection(Modifier.widthIn(max = 290.dp))
+            if (dock == "RIGHT") {
+                Column(horizontalAlignment = Alignment.End) {
+                    ToolPopupSection(Modifier.widthIn(max = 290.dp))
+                    FavoritesTray(Modifier.widthIn(max = 280.dp))
+                }
+            }
             Surface(
                 shape = MaterialTheme.shapes.large,
                 tonalElevation = if (isDraggingBar) 12.dp else 6.dp,
@@ -2144,45 +2239,57 @@ fun PenToolbar(
                         Column(
                             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(if (isTabletBar) 6.dp else 3.dp)
+                            verticalArrangement = Arrangement.spacedBy(if (isTabletBar) 10.dp else 4.dp)
                         ) {
                             ToolbarItems()
                         }
                     }
                 }
             }
-            if (dock == "LEFT") ToolPopupSection(Modifier.widthIn(max = 290.dp))
+            if (dock == "LEFT") {
+                Column(horizontalAlignment = Alignment.Start) {
+                    ToolPopupSection(Modifier.widthIn(max = 290.dp))
+                    FavoritesTray(Modifier.widthIn(max = 280.dp))
+                }
+            }
         }
     } else {
         var barHeightPx by remember { mutableIntStateOf(160) }
         Box(Modifier.fillMaxWidth().let { if (dock == "BOTTOM") it.navigationBarsPadding() else it }) {
-            Surface(
-                tonalElevation = if (isDraggingBar) 10.dp else 4.dp,
-                shadowElevation = if (isDraggingBar) 8.dp else 0.dp,
-                modifier = barDragModifier.onSizeChanged { barHeightPx = it.height }
-            ) {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    SelectionBar()
-                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FixedSwitchToTextButton()
-                            VerticalDivider(
-                                modifier = Modifier.height(22.dp).padding(horizontal = 4.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                            )
+            Column(Modifier.fillMaxWidth()) {
+                if (dock == "BOTTOM") FavoritesTray(Modifier.fillMaxWidth())
+                Surface(
+                    tonalElevation = if (isDraggingBar) 10.dp else 4.dp,
+                    shadowElevation = if (isDraggingBar) 8.dp else 0.dp,
+                    modifier = barDragModifier.onSizeChanged { barHeightPx = it.height }
+                ) {
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        SelectionBar()
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified) {
                             Row(
-                                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(if (isTabletBar) 8.dp else 4.dp),
+                                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                ToolbarItems()
+                                FixedSwitchToTextButton()
+                                VerticalDivider(
+                                    modifier = Modifier.height(22.dp).padding(horizontal = 4.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                )
+                                BoxWithConstraints(Modifier.weight(1f)) {
+                                    val phoneSlotW = if (!isTabletBar) (maxWidth / 8f).coerceAtLeast(36.dp) else null
+                                    Row(
+                                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = if (phoneSlotW != null) Arrangement.spacedBy(0.dp) else Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        ToolbarItems(slotWidth = phoneSlotW)
+                                    }
+                                }
                             }
                         }
                     }
                 }
+                if (dock == "TOP") FavoritesTray(Modifier.fillMaxWidth())
             }
             if (showToolPopup) {
                 androidx.compose.ui.window.Popup(

@@ -195,6 +195,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    com.daniellucas.dlnotes.sync.LicenseManager.sendDailyUsagePing(ctx)
+                }
                 androidx.compose.runtime.LaunchedEffect(settings.syncEnabled, settings.googleEmail) {
                     if (settings.syncEnabled && !settings.googleEmail.isNullOrBlank()) {
                         // Sincronização imediata ao abrir o app + verificação leve de metadados a cada 5s

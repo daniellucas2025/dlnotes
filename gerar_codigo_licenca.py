@@ -60,12 +60,14 @@ class LicenseGeneratorApp:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("DL Notes — Gerador de Licenças & Supabase")
-        self.root.geometry("920x620")
+        self.root.geometry("1100x660")
         self.root.configure(bg="#0B1120")
 
         cfg = load_config()
         self.url_var = tk.StringVar(value=cfg.get("url", DEFAULT_SUPABASE_URL))
         self.key_var = tk.StringVar(value=cfg.get("key", DEFAULT_SUPABASE_KEY))
+        self.name_var = tk.StringVar()
+        self.phone_var = tk.StringVar()
         self.email_var = tk.StringVar()
         self.code_var = tk.StringVar(value="DLN-XXXX-XXXX-XXXX")
         self.max_dev_var = tk.IntVar(value=4)
@@ -88,6 +90,8 @@ class LicenseGeneratorApp:
         tk.Label(hdr, text="DL Notes • Central de Licenças", font=("Segoe UI", 16, "bold"), fg="#F8FAFC", bg="#0F172A").pack(side="left")
         tk.Button(hdr, text="⚙ Configurar Supabase", command=self.open_config_dialog, bg="#1E293B", fg="#38BDF8",
                   relief="flat", padx=12, pady=6, cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="right")
+        tk.Button(hdr, text="📊 Ver Acessos (Teste & Ativos)", command=self.open_analytics_dialog, bg="#0F766E", fg="#F0FDFA",
+                  relief="flat", padx=12, pady=6, cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="right", padx=(0, 8))
 
         main = tk.Frame(self.root, bg="#0B1120", padx=18, pady=14)
         main.pack(fill="both", expand=True)
@@ -97,6 +101,14 @@ class LicenseGeneratorApp:
         left.pack(side="left", fill="y", padx=(0, 14))
 
         tk.Label(left, text="Nova Licença", font=("Segoe UI", 13, "bold"), fg="#38BDF8", bg="#111827").pack(anchor="w", pady=(0, 12))
+
+        tk.Label(left, text="Nome do comprador (opcional):", font=("Segoe UI", 9, "bold"), fg="#CBD5E1", bg="#111827").pack(anchor="w")
+        tk.Entry(left, textvariable=self.name_var, font=("Segoe UI", 10), bg="#0F172A", fg="#F8FAFC",
+                 insertbackground="#38BDF8", relief="flat", width=32).pack(fill="x", ipady=6, pady=(4, 10))
+
+        tk.Label(left, text="Telefone / WhatsApp (opcional):", font=("Segoe UI", 9, "bold"), fg="#CBD5E1", bg="#111827").pack(anchor="w")
+        tk.Entry(left, textvariable=self.phone_var, font=("Segoe UI", 10), bg="#0F172A", fg="#F8FAFC",
+                 insertbackground="#38BDF8", relief="flat", width=32).pack(fill="x", ipady=6, pady=(4, 10))
 
         tk.Label(left, text="E-mail do comprador:", font=("Segoe UI", 9, "bold"), fg="#CBD5E1", bg="#111827").pack(anchor="w")
         email_entry = tk.Entry(left, textvariable=self.email_var, font=("Segoe UI", 11), bg="#0F172A", fg="#F8FAFC",
@@ -136,16 +148,21 @@ class LicenseGeneratorApp:
         tk.Button(top_r, text="🔄 Atualizar", command=self.refresh_list, bg="#1E293B", fg="#38BDF8",
                   relief="flat", padx=10, pady=4, cursor="hand2", font=("Segoe UI", 9, "bold")).pack(side="right")
 
-        cols = ("email", "code", "status", "devices")
+        cols = ("name", "phone", "email", "code", "status", "devices")
         self.tree = ttk.Treeview(right, columns=cols, show="headings", selectmode="browse")
+        self.tree.heading("name", text="Nome")
+        self.tree.heading("phone", text="Telefone")
         self.tree.heading("email", text="E-mail")
         self.tree.heading("code", text="Código")
         self.tree.heading("status", text="Status")
         self.tree.heading("devices", text="Aparelhos")
-        self.tree.column("email", width=210)
-        self.tree.column("code", width=155)
-        self.tree.column("status", width=80, anchor="center")
-        self.tree.column("devices", width=85, anchor="center")
+        self.tree.column("name", width=135)
+        self.tree.column("phone", width=115)
+        self.tree.column("email", width=185)
+        self.tree.column("code", width=145)
+        self.tree.column("status", width=65, anchor="center")
+        self.tree.column("devices", width=75, anchor="center")
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         self.tree.pack(fill="both", expand=True)
 
         actions_r = tk.Frame(right, bg="#111827", pady=8)
@@ -193,8 +210,20 @@ class LicenseGeneratorApp:
         self.root.clipboard_append(msg)
         self.status_var.set(f"Mensagem pronta para {em} copiada!")
 
+    def _on_tree_select(self, *_):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        vals = self.tree.item(sel[0], "values")
+        if len(vals) >= 3:
+            self.name_var.set(vals[0])
+            self.phone_var.set(vals[1])
+            self.email_var.set(vals[2])
+
     def sync_license(self):
         em = self.email_var.get().strip().lower()
+        name = self.name_var.get().strip()
+        phone = self.phone_var.get().strip()
         if "@" not in em or "." not in em:
             messagebox.showwarning("E-mail inválido", "Informe um e-mail válido do comprador.")
             return
@@ -210,18 +239,32 @@ class LicenseGeneratorApp:
                 _, existing = supabase_request(url_base, key, f"/rest/v1/licenses?email=ilike.{enc_email}&select=id,code")
                 if existing:
                     row_id = existing[0]["id"]
+                    payload = {"code": code, "active": True, "max_devices": max_dev}
+                    if name:
+                        payload["customer_name"] = name
+                    if phone:
+                        payload["customer_phone"] = phone
                     supabase_request(
                         url_base, key, f"/rest/v1/licenses?id=eq.{row_id}", method="PATCH",
-                        payload={"code": code, "active": True, "max_devices": max_dev}
+                        payload=payload
                     )
-                    msg = f"Licença atualizada no Supabase para {em} ({code})!"
+                    msg = f"Licença atualizada no Supabase para {name or em} ({code})!"
                 else:
+                    payload = {
+                        "email": em,
+                        "code": code,
+                        "active": True,
+                        "max_devices": max_dev,
+                        "devices": [],
+                        "customer_name": name or None,
+                        "customer_phone": phone or None,
+                    }
                     supabase_request(
                         url_base, key, "/rest/v1/licenses", method="POST",
-                        payload={"email": em, "code": code, "active": True, "max_devices": max_dev, "devices": []},
+                        payload=payload,
                         extra_headers={"Prefer": "return=representation"}
                     )
-                    msg = f"Licença criada no Supabase para {em} ({code})!"
+                    msg = f"Licença criada no Supabase para {name or em} ({code})!"
                 self.root.after(0, lambda: (self.status_var.set(msg), self.refresh_list()))
             except Exception as exc:
                 self.root.after(0, lambda: (self.status_var.set(f"Erro: {exc}"), messagebox.showerror("Erro Supabase", str(exc))))
@@ -241,7 +284,17 @@ class LicenseGeneratorApp:
                         devs = r.get("devices") or []
                         max_d = r.get("max_devices", 2)
                         st = "Ativa" if r.get("active", False) else "Inativa"
-                        self.tree.insert("", "end", iid=str(r["id"]), values=(r.get("email", ""), r.get("code", ""), st, f"{len(devs)}/{max_d}"))
+                        self.tree.insert(
+                            "", "end", iid=str(r["id"]),
+                            values=(
+                                r.get("customer_name") or "",
+                                r.get("customer_phone") or "",
+                                r.get("email", ""),
+                                r.get("code", ""),
+                                st,
+                                f"{len(devs)}/{max_d}"
+                            )
+                        )
                     self.status_var.set(f"{len(rows or [])} licença(s) carregada(s) do Supabase.")
                 self.root.after(0, update_ui)
             except Exception as exc:
@@ -254,7 +307,7 @@ class LicenseGeneratorApp:
         if not sel:
             return
         row_id = sel[0]
-        cur_status = self.tree.item(row_id, "values")[2]
+        cur_status = self.tree.item(row_id, "values")[4]
         new_active = cur_status != "Ativa"
 
         def worker():
@@ -286,7 +339,7 @@ class LicenseGeneratorApp:
         if not sel:
             return
         row_id = sel[0]
-        email = self.tree.item(row_id, "values")[0]
+        email = self.tree.item(row_id, "values")[2]
         if not messagebox.askyesno("Excluir Licença", f"Tem certeza que deseja excluir permanentemente a licença de:\n\n{email}?"):
             return
         self.status_var.set(f"Excluindo licença de {email}...")
@@ -317,6 +370,68 @@ class LicenseGeneratorApp:
 
         tk.Button(dlg, text="Salvar e Recarregar", command=save, bg="#0284C7", fg="#FFFFFF",
                   relief="flat", pady=8, font=("Segoe UI", 9, "bold")).pack(fill="x", padx=16, pady=16)
+
+    def open_analytics_dialog(self):
+        dlg = tk.Toplevel(self.root)
+        dlg.title("DL Notes — Acessos (Teste & Ativos)")
+        dlg.geometry("920x520")
+        dlg.configure(bg="#0B1120")
+
+        summary_var = tk.StringVar(value="Carregando estatísticas do Supabase...")
+        tk.Label(dlg, textvariable=summary_var, font=("Segoe UI", 10, "bold"), fg="#38BDF8",
+                 bg="#0F172A", padx=14, pady=12, anchor="w", justify="left").pack(fill="x")
+
+        cols = ("status", "nome", "telefone", "email", "versao", "tela", "acessos", "ultimo")
+        tree = ttk.Treeview(dlg, columns=cols, show="headings")
+        headers = [
+            ("status", "Status", 130),
+            ("nome", "Nome", 125),
+            ("telefone", "Telefone", 110),
+            ("email", "E-mail", 170),
+            ("versao", "Versão", 65),
+            ("tela", "Tela", 65),
+            ("acessos", "Acessos", 65),
+            ("ultimo", "Último acesso", 140),
+        ]
+        for key, title, width in headers:
+            tree.heading(key, text=title)
+            tree.column(key, width=width)
+        tree.pack(fill="both", expand=True, padx=12, pady=12)
+
+        def load_stats():
+            try:
+                _, resumo = supabase_request(self.url_var.get(), self.key_var.get(), "/rest/v1/dlnotes_stats_resumo?select=*")
+                _, detalhes = supabase_request(self.url_var.get(), self.key_var.get(), "/rest/v1/dlnotes_aparelhos_detalhes?select=*&limit=200")
+                def render():
+                    if resumo:
+                        r = resumo[0]
+                        summary_var.set(
+                            f"Total aparelhos: {r.get('total_aparelhos_unicos', 0)}   •   "
+                            f"Ativos 24h: {r.get('ativos_24h', 0)}   •   "
+                            f"Ativos 7d: {r.get('ativos_7d', 0)}   •   "
+                            f"Ativados: {r.get('ativados', 0)}   •   "
+                            f"Em teste (anônimos): {r.get('em_teste_nao_ativados', 0)}   •   "
+                            f"Celulares: {r.get('celulares', 0)} / Tablets: {r.get('tablets', 0)}"
+                        )
+                    else:
+                        summary_var.set("Nenhum acesso registrado ainda.")
+                    for row in (detalhes or []):
+                        ult = (row.get("ultimo_acesso") or "")[:19].replace("T", " ")
+                        tree.insert("", "end", values=(
+                            row.get("status", ""),
+                            row.get("nome_cliente", ""),
+                            row.get("telefone_cliente", ""),
+                            row.get("email_licenca", ""),
+                            row.get("versao", ""),
+                            row.get("tipo_tela", ""),
+                            row.get("acessos", 0),
+                            ult,
+                        ))
+                dlg.after(0, render)
+            except Exception as exc:
+                dlg.after(0, lambda: summary_var.set(f"Erro ao carregar (execute supabase_rls_and_rpc.sql no Supabase): {exc}"))
+
+        threading.Thread(target=load_stats, daemon=True).start()
 
 
 if __name__ == "__main__":

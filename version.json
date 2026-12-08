@@ -1,7 +1,7 @@
 {
-  "versionCode": 108,
-  "versionName": "1.0.24",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.24-Teste.apk",
+  "versionCode": 109,
+  "versionName": "1.0.25",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.25-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.24 — Sincronização Ao Vivo & Ultrarrápida entre Aparelhos (em poucos segundos)\n• Auto-save contínuo enquanto desenha ou digita (1,2s após soltar a caneta/teclado) + atualização ao vivo da nota e do mapa mental já abertos no outro aparelho sem precisar fechar e reabrir o arquivo\n• Correção de gargalo crítico no Google Drive Sync: hash determinístico (sem timestamp dinâmico), eliminando reenvios e downloads repetidos desnecessários a cada ciclo\n• Verificação leve por metadados (modifiedTime + md5Checksum) a cada 5 segundos com cache de token OAuth e envio de mídia sob demanda — refletindo desenhos e edições entre tablet e celular em poucos segundos"
+  "changelog": "DL Notes v1.0.25 — Barra Móvel Refinada, Favoritos de Canetas Redesenhados e Persistência Total\n• Barra móvel no celular ajustada com precisão: exibe exatamente 9 ícones fixos até a Fita de Estudo sem vazar ícones extras (demais ferramentas aparecem ao deslizar lateralmente); no tablet, espaçamento ampliado para leitura ainda mais confortável\n• Favoritos de canetas e marca-textos totalmente redesenhados: 1 único ícone de estrela na barra abre a bandeja visual com miniatura real da ponta, cor e espessura em px, opção '+ Salvar atual', remoção por toque longo e botão de fixar na tela\n• Todas as configurações personalizadas (posição da barra móvel, favoritos, cores, espessuras e ordem dos ícones) são preservadas automaticamente ao atualizar o app\n• Telemetria anônima diária leve para acompanhamento de instalações e uso ativo"
 }
