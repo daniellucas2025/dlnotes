@@ -26,6 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.Help
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -170,21 +175,21 @@ val StudyStickers = listOf(
     StudyStickerSpec("ATENCAO", "Atenção", Icons.Default.Warning, 0xFFD97706.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
     StudyStickerSpec("ESTRELA", "Destaque", Icons.Default.Star, 0xFFEAB308.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
     StudyStickerSpec("DICA", "Dica / Bizu", Icons.Default.Lightbulb, 0xFF0284C7.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
-    StudyStickerSpec("DUVIDA", "Dúvida", Icons.Default.Help, 0xFFDB2777.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
+    StudyStickerSpec("DUVIDA", "Dúvida", Icons.AutoMirrored.Filled.Help, 0xFFDB2777.toInt(), "stickers_essenciais", "Marcadores & Destaques"),
 
     // 2. Pack Setas & Conectores Visuais
     StudyStickerSpec("SETA_DIR", "Seta →", Icons.AutoMirrored.Filled.ArrowForward, 0xFF2563EB.toInt(), "stickers_setas", "Setas & Conectores"),
     StudyStickerSpec("SETA_BAIXO", "Seta ↓", Icons.Default.ArrowDownward, 0xFF2563EB.toInt(), "stickers_setas", "Setas & Conectores"),
-    StudyStickerSpec("SETA_DUPLA", "Conexão ↔", Icons.Default.CompareArrows, 0xFF0284C7.toInt(), "stickers_setas", "Setas & Conectores"),
+    StudyStickerSpec("SETA_DUPLA", "Conexão ↔", Icons.AutoMirrored.Filled.CompareArrows, 0xFF0284C7.toInt(), "stickers_setas", "Setas & Conectores"),
     StudyStickerSpec("FLUXO", "Fluxo / Ideia", Icons.Default.AccountTree, 0xFF0D9488.toInt(), "stickers_setas", "Setas & Conectores"),
     StudyStickerSpec("ALVO", "Foco / Meta", Icons.Default.TrackChanges, 0xFFE11D48.toInt(), "stickers_setas", "Setas & Conectores"),
     StudyStickerSpec("LINK_CONCEITO", "Conectar", Icons.Default.Hub, 0xFF4F46E5.toInt(), "stickers_setas", "Setas & Conectores"),
 
     // 3. Pack Post-its & Lembretes Neon
-    StudyStickerSpec("POSTIT_AMARELO", "Post-it Amarelo", Icons.Default.StickyNote2, 0xFFEAB308.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
-    StudyStickerSpec("POSTIT_ROSA", "Post-it Rosa Neon", Icons.Default.StickyNote2, 0xFFEC4899.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
-    StudyStickerSpec("POSTIT_VERDE", "Post-it Verde Neon", Icons.Default.StickyNote2, 0xFF10B981.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
-    StudyStickerSpec("POSTIT_AZUL", "Post-it Azul Neon", Icons.Default.StickyNote2, 0xFF06B6D4.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
+    StudyStickerSpec("POSTIT_AMARELO", "Post-it Amarelo", Icons.AutoMirrored.Filled.StickyNote2, 0xFFEAB308.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
+    StudyStickerSpec("POSTIT_ROSA", "Post-it Rosa Neon", Icons.AutoMirrored.Filled.StickyNote2, 0xFFEC4899.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
+    StudyStickerSpec("POSTIT_VERDE", "Post-it Verde Neon", Icons.AutoMirrored.Filled.StickyNote2, 0xFF10B981.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
+    StudyStickerSpec("POSTIT_AZUL", "Post-it Azul Neon", Icons.AutoMirrored.Filled.StickyNote2, 0xFF06B6D4.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
     StudyStickerSpec("LEMBRETE_URGENTE", "Lembrete Urgente!", Icons.Default.NotificationImportant, 0xFFF97316.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
     StudyStickerSpec("PRAZO_LIMITE", "Prazo / Deadline", Icons.Default.Alarm, 0xFFEF4444.toInt(), "stickers_postits", "Post-its & Lembretes Neon"),
 
@@ -1050,7 +1055,7 @@ fun PomodoroConfigDialog(
                 }
                 if (ambType != AmbientSoundType.OFF) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.VolumeUp, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                         Slider(
                             value = ambVol,
                             onValueChange = {
@@ -1268,7 +1273,7 @@ fun SplitSecondNotePane(
                         Icon(Icons.Default.SwapHoriz, "Inverter lados", Modifier.size(16.dp))
                     }
                     IconButton(onClick = onOpenFull, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.OpenInNew, "Abrir em tela cheia", Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, "Abrir em tela cheia", Modifier.size(16.dp))
                     }
                     IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.Close, "Fechar divisão", Modifier.size(16.dp))

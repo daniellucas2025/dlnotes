@@ -279,7 +279,7 @@ object StudyStatsStore {
         val (curStreak, bestStreak) = computeStudyStreak(activeDays, today)
 
         val sdfKey = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val sdfDay = SimpleDateFormat("EEE", Locale("pt", "BR"))
+        val sdfDay = SimpleDateFormat("EEE", Locale.Builder().setLanguage("pt").setRegion("BR").build())
         val cal = Calendar.getInstance()
         cal.add(Calendar.DAY_OF_YEAR, -6)
         val last7 = (0 until 7).map {
@@ -501,7 +501,7 @@ class TtsReaderController(
     init {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val res = tts?.setLanguage(Locale("pt", "BR"))
+                val res = tts?.setLanguage(Locale.Builder().setLanguage("pt").setRegion("BR").build())
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts?.setLanguage(Locale.getDefault())
                 }
@@ -802,5 +802,59 @@ fun TtsFloatingBar(
                 }
             }
         }
+    }
+}
+
+// ============================================================================
+// 4. HISTÓRICO DE DESFAZER / REFAZER PARA TEXTO RICO DIGITADO
+// ============================================================================
+
+/**
+ * Pilha leve de Desfazer / Refazer para edições de texto HTML do editor.
+ * Função/classe pura 100% testável em unit tests.
+ */
+class TextHistoryBuffer(private val maxEntries: Int = 30) {
+    private val undoStack = ArrayDeque<String>()
+    private val redoStack = ArrayDeque<String>()
+    private var lastCommitted: String? = null
+
+    val canUndo: Boolean get() = undoStack.isNotEmpty()
+    val canRedo: Boolean get() = redoStack.isNotEmpty()
+
+    fun reset(initialHtml: String) {
+        undoStack.clear()
+        redoStack.clear()
+        lastCommitted = initialHtml
+    }
+
+    fun record(newHtml: String) {
+        val prev = lastCommitted
+        if (prev == null) {
+            lastCommitted = newHtml
+            return
+        }
+        if (newHtml == prev) return
+        if (undoStack.size >= maxEntries) undoStack.removeFirst()
+        undoStack.addLast(prev)
+        redoStack.clear()
+        lastCommitted = newHtml
+    }
+
+    fun undo(currentHtml: String): String? {
+        if (undoStack.isEmpty()) return null
+        val prev = undoStack.removeLast()
+        if (redoStack.size >= maxEntries) redoStack.removeFirst()
+        redoStack.addLast(currentHtml)
+        lastCommitted = prev
+        return prev
+    }
+
+    fun redo(currentHtml: String): String? {
+        if (redoStack.isEmpty()) return null
+        val next = redoStack.removeLast()
+        if (undoStack.size >= maxEntries) undoStack.removeFirst()
+        undoStack.addLast(currentHtml)
+        lastCommitted = next
+        return next
     }
 }

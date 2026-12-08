@@ -1646,10 +1646,12 @@ suspend fun exportAndSharePdf(
         out
     }
     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-    ctx.startActivity(Intent.createChooser(
-        Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        "Exportar PDF com anotações"
-    ))
+    runCatching {
+        ctx.startActivity(Intent.createChooser(
+            Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            "Exportar PDF com anotações"
+        ))
+    }
 }
 
 suspend fun exportAndShareMarkdown(ctx: Context, title: String, plain: String, attachments: List<NoteAttachment>) {
@@ -1676,10 +1678,12 @@ suspend fun exportAndShareMarkdown(ctx: Context, title: String, plain: String, a
         out
     }
     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-    ctx.startActivity(Intent.createChooser(
-        Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        "Exportar Markdown"
-    ))
+    runCatching {
+        ctx.startActivity(Intent.createChooser(
+            Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            "Exportar Markdown"
+        ))
+    }
 }
 
 suspend fun exportAndSharePng(ctx: Context, title: String, plain: String, attachments: List<NoteAttachment>, strokes: List<InkStroke>, paperSpec: String = "") {
@@ -1732,10 +1736,12 @@ suspend fun exportAndSharePng(ctx: Context, title: String, plain: String, attach
         out
     }
     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-    ctx.startActivity(Intent.createChooser(
-        Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        "Exportar Imagem PNG"
-    ))
+    runCatching {
+        ctx.startActivity(Intent.createChooser(
+            Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            "Exportar Imagem PNG"
+        ))
+    }
 }
 
 suspend fun printNoteAsPdf(ctx: Context, title: String, plain: String, attachments: List<NoteAttachment>, strokes: List<InkStroke>, paperSpec: String = "") {
@@ -1792,10 +1798,12 @@ suspend fun printNoteAsPdf(ctx: Context, title: String, plain: String, attachmen
         }
     }
     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-    ctx.startActivity(Intent.createChooser(
-        Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        "Imprimir / Salvar PDF"
-    ))
+    runCatching {
+        ctx.startActivity(Intent.createChooser(
+            Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            "Imprimir / Salvar PDF"
+        ))
+    }
 }
 
 fun virtualPaperTemplateFor(srcPage: Int, fallback: com.daniellucas.dlnotes.data.PaperTemplate = com.daniellucas.dlnotes.data.PaperTemplate.BLANK): com.daniellucas.dlnotes.data.PaperTemplate =
@@ -1961,13 +1969,15 @@ suspend fun exportAndShareLongImage(
         out
     }
     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-    ctx.startActivity(
-        Intent.createChooser(
-            Intent(Intent.ACTION_SEND)
-                .setType("image/png")
-                .putExtra(Intent.EXTRA_STREAM, uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-            "Compartilhar imagem contínua"
+    runCatching {
+        ctx.startActivity(
+            Intent.createChooser(
+                Intent(Intent.ACTION_SEND)
+                    .setType("image/png")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                "Compartilhar imagem contínua"
+            )
         )
-    )
+    }
 }

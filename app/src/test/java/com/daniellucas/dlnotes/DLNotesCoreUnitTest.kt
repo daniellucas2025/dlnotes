@@ -400,4 +400,50 @@ class DLNotesCoreUnitTest {
         assertEquals(listOf(44f, 62f), parsed.rowHeights)
         assertEquals("GREEN", parsed.styleTheme)
     }
+
+    @Test
+    fun textHistoryBuffer_undoesAndRedoesRichTextEditsProperly() {
+        val hist = TextHistoryBuffer(maxEntries = 10)
+        hist.reset("<p>Inicial</p>")
+        assertFalse(hist.canUndo)
+
+        hist.record("<p>Inicial editado</p>")
+        hist.record("<p>Inicial editado mais</p>")
+        assertTrue(hist.canUndo)
+        assertFalse(hist.canRedo)
+
+        val afterUndo1 = hist.undo("<p>Inicial editado mais</p>")
+        assertEquals("<p>Inicial editado</p>", afterUndo1)
+        assertTrue(hist.canRedo)
+
+        val afterUndo2 = hist.undo(afterUndo1!!)
+        assertEquals("<p>Inicial</p>", afterUndo2)
+        assertFalse(hist.canUndo)
+
+        val afterRedo = hist.redo(afterUndo2!!)
+        assertEquals("<p>Inicial editado</p>", afterRedo)
+    }
+
+    @Test
+    fun textHistoryBuffer_clearsRedoWhenNewEditArrives() {
+        val hist = TextHistoryBuffer(maxEntries = 5)
+        hist.reset("v1")
+        hist.record("v2")
+        val u = hist.undo("v2")
+        assertEquals("v1", u)
+        assertTrue(hist.canRedo)
+        hist.record("v3")
+        assertFalse(hist.canRedo)
+        assertEquals("v1", hist.undo("v3"))
+    }
+
+    @Test
+    fun primaryMindMapLayouts_containsEightDistinctCleanFormats() {
+        val layouts = com.daniellucas.dlnotes.mindmap.PrimaryMindMapLayouts
+        assertEquals(8, layouts.size)
+        assertEquals(8, layouts.distinct().size)
+        assertTrue(com.daniellucas.dlnotes.mindmap.MindMapLayoutType.CLASSIC in layouts)
+        assertTrue(com.daniellucas.dlnotes.mindmap.MindMapLayoutType.ORG_CHART in layouts)
+        assertTrue(com.daniellucas.dlnotes.mindmap.MindMapLayoutType.TIMELINE in layouts)
+    }
 }

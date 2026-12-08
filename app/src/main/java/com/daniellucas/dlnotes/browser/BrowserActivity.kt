@@ -32,11 +32,13 @@ class BrowserActivity : ComponentActivity() {
 
     companion object {
         fun open(ctx: Context, url: String) {
-            ctx.startActivity(
-                Intent(ctx, BrowserActivity::class.java)
-                    .setData(Uri.parse(url))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            )
+            runCatching {
+                ctx.startActivity(
+                    Intent(ctx, BrowserActivity::class.java)
+                        .setData(Uri.parse(url))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                )
+            }
         }
     }
 
@@ -74,13 +76,17 @@ fun BrowserScreen(startUrl: String, onClose: () -> Unit) {
                 actions = {
                     IconButton(onClick = { webView?.reload() }) { Icon(Icons.Default.Refresh, "Recarregar") }
                     IconButton(onClick = {
-                        ctx.startActivity(Intent.createChooser(
-                            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), "Compartilhar"))
+                        runCatching {
+                            ctx.startActivity(Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), "Compartilhar"))
+                        }
                     }) { Icon(Icons.Default.Share, "Compartilhar") }
                     IconButton(onClick = {
                         // Abre no navegador externo explicitamente
-                        val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
-                        ctx.startActivity(Intent.createChooser(i, "Abrir com"))
+                        runCatching {
+                            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+                            ctx.startActivity(Intent.createChooser(i, "Abrir com"))
+                        }
                     }) { Icon(Icons.Default.OpenInBrowser, "Navegador externo") }
                 }
             )

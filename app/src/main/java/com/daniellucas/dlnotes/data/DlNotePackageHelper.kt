@@ -121,9 +121,9 @@ object DlNotePackageHelper {
             }
         }
 
-        if (manifestJson == null) return null
+        val rawManifest = manifestJson ?: return null
 
-        val obj = JSONObject(manifestJson!!)
+        val obj = runCatching { JSONObject(rawManifest) }.getOrNull() ?: return null
         val newId = UUID.randomUUID().toString()
 
         // Ajustar caminhos dos anexos para o novo dispositivo/caminho

@@ -44,11 +44,15 @@ object DriveSync {
     /** Solicita acesso direto à pasta privada do Drive + e-mail da conta em uma única tela do Google. */
     suspend fun signInAndAuthorize(activity: Activity): AuthOutcome {
         val auth = authorizeDrive(activity)
-        return if (auth.hasResolution()) {
-            AuthOutcome.NeedsConsent(auth.pendingIntent!!)
-        } else {
-            val email = auth.toGoogleSignInAccount()?.email ?: fetchEmail(auth.accessToken!!)
-            AuthOutcome.Ready(email, auth.accessToken!!)
+        val pending = auth.pendingIntent
+        val token = auth.accessToken
+        return when {
+            auth.hasResolution() && pending != null -> AuthOutcome.NeedsConsent(pending)
+            !token.isNullOrBlank() -> {
+                val email = auth.toGoogleSignInAccount()?.email ?: fetchEmail(token)
+                AuthOutcome.Ready(email, token)
+            }
+            else -> error("Não foi possível obter autorização da Conta Google. Tente novamente.")
         }
     }
 
@@ -79,7 +83,7 @@ object DriveSync {
                 error("Autorização do Google Drive expirada. Conecte novamente nas Configurações.")
             }
             syncProgress.value = 15
-            val token = auth.accessToken!!
+            val token = auth.accessToken ?: error("Autorização do Google Drive expirada. Conecte novamente nas Configurações.")
             val db = NotesDb.get(ctx)
 
             val fileId = findBackupFileId(token)

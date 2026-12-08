@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MergeType
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Folder
 import kotlin.math.hypot
@@ -943,7 +944,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                     if (selectedNoteIds.size >= 2) {
                                         DropdownMenuItem(
                                             text = { Text("Mesclar notas / Unir PDFs") },
-                                            leadingIcon = { Icon(Icons.Default.MergeType, null) },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.MergeType, null) },
                                             onClick = {
                                                 selectionMoreMenu = false
                                                 val ids = selectedNoteIds.toList()

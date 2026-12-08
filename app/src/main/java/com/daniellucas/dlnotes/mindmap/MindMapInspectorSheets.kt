@@ -1,7 +1,15 @@
 package com.daniellucas.dlnotes.mindmap
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -255,7 +263,7 @@ private fun MindMapNodePropertiesContent(
                                     onUpdateNode(node.copy(comments = node.comments + newComment.trim()))
                                     newComment = ""
                                 }
-                            }) { Icon(Icons.Default.Send, "Comentar") }
+                            }) { Icon(Icons.AutoMirrored.Filled.Send, "Comentar") }
                         }
                         node.comments.forEachIndexed { idx, c ->
                             Surface(
@@ -546,7 +554,7 @@ private fun MindMapNodePropertiesContent(
                             Text("Vincular nota existente")
                         }
                         FilledTonalButton(onClick = onCreateLinkedNote, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.NoteAdd, null, Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Filled.NoteAdd, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Criar nota para este tópico")
                         }
@@ -599,7 +607,7 @@ private fun MindMapNodePropertiesContent(
                                                 Icon(Icons.Default.Sync, "Sincronizar da nota")
                                             }
                                             IconButton(onClick = { onOpenLinkedNote(att.linkedNoteId) }) {
-                                                Icon(Icons.Default.OpenInNew, "Abrir nota")
+                                                Icon(Icons.AutoMirrored.Filled.OpenInNew, "Abrir nota")
                                             }
                                         }
                                         IconButton(onClick = {
@@ -666,23 +674,66 @@ fun MindMapLayoutAndThemeSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Estrutura e Aparência", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Estrutura do mapa", style = MaterialTheme.typography.labelLarge)
-            MindMapLayoutType.entries.forEach { layout ->
-                val selected = doc.layout == layout
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPickLayout(layout) },
+            Text("Escolha o formato do mapa", style = MaterialTheme.typography.labelLarge)
+            PrimaryMindMapLayouts.chunked(2).forEach { rowLayouts ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(layout.label, fontWeight = FontWeight.SemiBold)
-                            Text(layout.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    rowLayouts.forEach { layout ->
+                        val selected = doc.layout == layout ||
+                            (layout == MindMapLayoutType.HORIZONTAL_RIGHT && doc.layout == MindMapLayoutType.LOGICAL) ||
+                            (layout == MindMapLayoutType.ORG_CHART && (doc.layout == MindMapLayoutType.VERTICAL_DOWN || doc.layout == MindMapLayoutType.HIERARCHY_TREE))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                            else BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onPickLayout(layout) },
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+                                        .padding(6.dp)
+                                ) {
+                                    MindMapLayoutMiniPreview(
+                                        layout = layout,
+                                        accent = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        layout.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (selected) {
+                                        Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                Text(
+                                    layout.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2
+                                )
+                            }
                         }
-                        if (selected) Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
                     }
+                    if (rowLayouts.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
 
@@ -735,6 +786,106 @@ fun MindMapLayoutAndThemeSheet(
                 onValueChange = { v -> onChangeSpacing(doc.theme.nodeSpacingH, v) },
                 valueRange = 10f..90f,
             )
+        }
+    }
+}
+
+@Composable
+private fun MindMapLayoutMiniPreview(
+    layout: MindMapLayoutType,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val lineCol = accent.copy(alpha = 0.55f)
+        val nodeCol = accent.copy(alpha = 0.25f)
+        val rootCol = accent.copy(alpha = 0.90f)
+        val strokeW = 2.2f
+
+        fun box(cx: Float, cy: Float, bw: Float, bh: Float, col: Color = nodeCol) {
+            drawRoundRect(
+                color = col,
+                topLeft = Offset(cx - bw / 2f, cy - bh / 2f),
+                size = Size(bw, bh),
+                cornerRadius = CornerRadius(4f, 4f)
+            )
+        }
+
+        when (layout) {
+            MindMapLayoutType.CLASSIC -> {
+                val ys = listOf(h * 0.22f, h * 0.78f)
+                ys.forEach { y ->
+                    drawLine(lineCol, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.18f, y), strokeW)
+                    drawLine(lineCol, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.82f, y), strokeW)
+                    box(w * 0.16f, y, w * 0.24f, h * 0.24f)
+                    box(w * 0.84f, y, w * 0.24f, h * 0.24f)
+                }
+                box(w * 0.5f, h * 0.5f, w * 0.26f, h * 0.34f, rootCol)
+            }
+            MindMapLayoutType.HORIZONTAL_RIGHT, MindMapLayoutType.LOGICAL -> {
+                val ys = listOf(h * 0.18f, h * 0.50f, h * 0.82f)
+                ys.forEach { y ->
+                    drawLine(lineCol, Offset(w * 0.20f, h * 0.5f), Offset(w * 0.56f, y), strokeW)
+                    drawLine(lineCol, Offset(w * 0.66f, y), Offset(w * 0.86f, y), strokeW)
+                    box(w * 0.58f, y, w * 0.20f, h * 0.20f)
+                    box(w * 0.88f, y, w * 0.16f, h * 0.18f)
+                }
+                box(w * 0.16f, h * 0.5f, w * 0.24f, h * 0.34f, rootCol)
+            }
+            MindMapLayoutType.ORG_CHART, MindMapLayoutType.VERTICAL_DOWN, MindMapLayoutType.HIERARCHY_TREE -> {
+                val xs = listOf(w * 0.18f, w * 0.50f, w * 0.82f)
+                drawLine(lineCol, Offset(w * 0.5f, h * 0.30f), Offset(w * 0.5f, h * 0.52f), strokeW)
+                drawLine(lineCol, Offset(w * 0.18f, h * 0.52f), Offset(w * 0.82f, h * 0.52f), strokeW)
+                xs.forEach { x ->
+                    drawLine(lineCol, Offset(x, h * 0.52f), Offset(x, h * 0.72f), strokeW)
+                    box(x, h * 0.80f, w * 0.22f, h * 0.26f)
+                }
+                box(w * 0.5f, h * 0.20f, w * 0.30f, h * 0.28f, rootCol)
+            }
+            MindMapLayoutType.TIMELINE -> {
+                drawLine(lineCol, Offset(w * 0.08f, h * 0.5f), Offset(w * 0.92f, h * 0.5f), strokeW * 1.2f)
+                listOf(w * 0.20f, w * 0.50f, w * 0.80f).forEachIndexed { idx, x ->
+                    val y = if (idx % 2 == 0) h * 0.22f else h * 0.78f
+                    drawLine(lineCol, Offset(x, h * 0.5f), Offset(x, y), strokeW)
+                    drawCircle(rootCol, radius = 4f, center = Offset(x, h * 0.5f))
+                    box(x, y, w * 0.22f, h * 0.24f)
+                }
+            }
+            MindMapLayoutType.FISHBONE -> {
+                drawLine(lineCol, Offset(w * 0.08f, h * 0.5f), Offset(w * 0.78f, h * 0.5f), strokeW * 1.2f)
+                listOf(w * 0.26f, w * 0.52f).forEach { x ->
+                    drawLine(lineCol, Offset(x + 8f, h * 0.5f), Offset(x - 6f, h * 0.20f), strokeW)
+                    drawLine(lineCol, Offset(x + 8f, h * 0.5f), Offset(x - 6f, h * 0.80f), strokeW)
+                    box(x - 6f, h * 0.18f, w * 0.20f, h * 0.18f)
+                    box(x - 6f, h * 0.82f, w * 0.20f, h * 0.18f)
+                }
+                box(w * 0.84f, h * 0.5f, w * 0.22f, h * 0.36f, rootCol)
+            }
+            MindMapLayoutType.COMPARISON -> {
+                drawLine(lineCol, Offset(w * 0.5f, h * 0.30f), Offset(w * 0.5f, h * 0.90f), strokeW)
+                box(w * 0.5f, h * 0.16f, w * 0.32f, h * 0.24f, rootCol)
+                listOf(h * 0.50f, h * 0.80f).forEach { y ->
+                    box(w * 0.24f, y, w * 0.34f, h * 0.20f)
+                    box(w * 0.76f, y, w * 0.34f, h * 0.20f)
+                }
+            }
+            MindMapLayoutType.MATRIX -> {
+                listOf(w * 0.28f, w * 0.72f).forEach { x ->
+                    listOf(h * 0.28f, h * 0.74f).forEach { y ->
+                        box(x, y, w * 0.36f, h * 0.34f, if (x < w * 0.5f && y < h * 0.5f) rootCol else nodeCol)
+                    }
+                }
+            }
+            MindMapLayoutType.TREE_DIAGRAM -> {
+                box(w * 0.24f, h * 0.18f, w * 0.34f, h * 0.22f, rootCol)
+                drawLine(lineCol, Offset(w * 0.16f, h * 0.30f), Offset(w * 0.16f, h * 0.84f), strokeW)
+                listOf(h * 0.50f, h * 0.80f).forEach { y ->
+                    drawLine(lineCol, Offset(w * 0.16f, y), Offset(w * 0.32f, y), strokeW)
+                    box(w * 0.56f, y, w * 0.44f, h * 0.20f)
+                }
+            }
         }
     }
 }

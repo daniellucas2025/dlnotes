@@ -75,7 +75,7 @@ object AppUpdater {
                 data = Uri.parse("package:${ctx.packageName}")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            ctx.startActivity(intent)
+            runCatching { ctx.startActivity(intent) }
             onError("Ative 'Permitir desta fonte' e toque em Atualizar novamente.")
             return
         }
@@ -118,7 +118,9 @@ object AppUpdater {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        ctx.startActivity(installIntent)
+        runCatching { ctx.startActivity(installIntent) }.onFailure {
+            onError("Não foi possível abrir o instalador de pacotes neste aparelho.")
+        }
     }
 }
 

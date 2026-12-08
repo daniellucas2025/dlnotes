@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.*
@@ -134,7 +135,7 @@ internal fun ManageAttachmentsDialog(
                             is NoteAttachment.ImageItem -> Icons.Default.Image to "Imagem"
                             is NoteAttachment.AudioItem -> Icons.Default.AudioFile to a.name
                             is NoteAttachment.CheckItem -> Icons.Default.CheckBox to a.text.ifBlank { "Item de lista" }
-                            is NoteAttachment.TextBoxItem -> Icons.Default.StickyNote2 to a.text.ifBlank { "Nota na página ${a.pageIndex + 1}" }
+                            is NoteAttachment.TextBoxItem -> Icons.AutoMirrored.Filled.StickyNote2 to a.text.ifBlank { "Nota na página ${a.pageIndex + 1}" }
                             is NoteAttachment.StickerItem -> Icons.Default.Star to "Adesivo: ${a.kind}"
                             is NoteAttachment.LinkItem -> Icons.Default.Link to "Link: ${a.label}"
                             is NoteAttachment.StudyTapeItem -> Icons.Default.VisibilityOff to "Fita de estudo"
@@ -780,7 +781,7 @@ internal fun StickyTextBoxCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(Icons.Default.StickyNote2, null, tint = fg, modifier = Modifier.size(15.dp))
+                Icon(Icons.AutoMirrored.Filled.StickyNote2, null, tint = fg, modifier = Modifier.size(15.dp))
                 Text(
                     text = item.title.ifBlank { item.text.ifBlank { "Nota" } },
                     color = fg,

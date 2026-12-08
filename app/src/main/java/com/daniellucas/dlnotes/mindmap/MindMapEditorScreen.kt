@@ -1816,6 +1816,7 @@ fun MindMapEditorScreen(
                 val cur = latestDoc
                 val clearedRoot = MindMapTreeOps.updateAll(cur.root) { it.copy(manualOffsetX = 0f, manualOffsetY = 0f) }
                 commitDoc(cur.copy(layout = l, root = clearedRoot))
+                scale = 0.92f
                 pan = Offset.Zero
             },
             onPickTheme = { t -> commitDoc(MindMapStyleManager.applyTheme(latestDoc, t, appIsDark)) },
@@ -1831,8 +1832,8 @@ fun MindMapEditorScreen(
         )
     }
 
-    if (metaInspectNodeId != null) {
-        val metaNode = MindMapTreeOps.findNode(currentDoc.root, metaInspectNodeId!!)
+    metaInspectNodeId?.let { inspectId ->
+        val metaNode = MindMapTreeOps.findNode(currentDoc.root, inspectId)
         if (metaNode != null) {
             AlertDialog(
                 onDismissRequest = { metaInspectNodeId = null },
@@ -1892,10 +1893,14 @@ fun MindMapEditorScreen(
 
     if (exportDialogOpen) {
         fun shareFile(file: File, mime: String) {
-            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            ctx.startActivity(Intent.createChooser(intent, "Compartilhar Mapa Mental"))
+            runCatching {
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                val intent = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                ctx.startActivity(Intent.createChooser(intent, "Compartilhar Mapa Mental"))
+            }.onFailure {
+                Toast.makeText(ctx, "Nenhum aplicativo disponível para compartilhar.", Toast.LENGTH_SHORT).show()
+            }
         }
 
         AlertDialog(

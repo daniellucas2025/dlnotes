@@ -3,18 +3,30 @@ package com.daniellucas.dlnotes.mindmap
 import java.util.UUID
 
 enum class MindMapLayoutType(val label: String, val description: String) {
-    CLASSIC("Mapa Mental Clássico", "Ramificações equilibradas nos dois lados"),
-    HORIZONTAL_RIGHT("Mapa Horizontal", "Hierarquia expandida para a direita"),
-    VERTICAL_DOWN("Mapa Vertical", "Fluxo de cima para baixo"),
+    CLASSIC("Clássico", "Centro no meio, ramos nos dois lados"),
+    HORIZONTAL_RIGHT("Fluxo à Direita", "Abre da esquerda para a direita"),
+    VERTICAL_DOWN("Fluxo Vertical", "De cima para baixo"),
     LOGICAL("Mapa Lógico", "Estrutura lógica direcional"),
     HIERARCHY_TREE("Árvore Hierárquica", "Árvore estruturada por níveis"),
-    ORG_CHART("Organograma", "Estrutura organizacional ortogonal"),
-    FISHBONE("Espinha de Peixe (Ishikawa)", "Análise de causas e efeitos"),
+    ORG_CHART("Organograma", "De cima para baixo com linhas retas"),
+    FISHBONE("Espinha de Peixe", "Causas e efeitos (Ishikawa)"),
     TIMELINE("Linha do Tempo", "Sequência cronológica horizontal"),
-    MATRIX("Matriz", "Organização em grade de quadrantes"),
-    COMPARISON("Comparação", "Lados paralelos para prós/contras"),
-    TREE_DIAGRAM("Diagrama de Árvore", "Indentação em lista ramificada"),
+    MATRIX("Matriz / Grade", "Organização em quadrantes"),
+    COMPARISON("Comparação", "Dois lados paralelos (prós × contras)"),
+    TREE_DIAGRAM("Lista em Árvore", "Tópicos indentados em cascata"),
 }
+
+/** 8 estruturas visualmente distintas exibidas na galeria limpa de Mapas Mentais. */
+val PrimaryMindMapLayouts: List<MindMapLayoutType> = listOf(
+    MindMapLayoutType.CLASSIC,
+    MindMapLayoutType.HORIZONTAL_RIGHT,
+    MindMapLayoutType.ORG_CHART,
+    MindMapLayoutType.TIMELINE,
+    MindMapLayoutType.FISHBONE,
+    MindMapLayoutType.COMPARISON,
+    MindMapLayoutType.MATRIX,
+    MindMapLayoutType.TREE_DIAGRAM,
+)
 
 enum class NodeShape(val label: String) {
     ROUNDED_RECT("Arredondado"),
@@ -43,7 +55,7 @@ enum class MindMapThemePreset(val label: String, val isDark: Boolean) {
     SYSTEM_AUTO("Automático do App", false),
     LIGHT_CLEAN("Claro Minimalista", false),
     DARK_SLATE("Escuro Profundo", true),
-    ONE_UI_BLUE("Azul One UI", false),
+    ONE_UI_BLUE("Azul Moderno", false),
     FOREST_GREEN("Verde Floresta", false),
     SUNSET_AMBER("Âmbar Quente", false),
     ROYAL_PURPLE("Roxo Real", true),

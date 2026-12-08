@@ -441,6 +441,9 @@ fun EditorScreen(
     val batchRedoSnapshots = remember { mutableStateListOf<List<InkStroke>>() }
     val tableUndoSnapshots = remember { mutableStateListOf<List<NoteAttachment.TableItem>>() }
     val tableRedoSnapshots = remember { mutableStateListOf<List<NoteAttachment.TableItem>>() }
+    val textHistory = remember(noteId) { TextHistoryBuffer(maxEntries = 30) }
+    var textHistoryTick by remember(noteId) { mutableIntStateOf(0) }
+    var ignoreNextTextHistory by remember { mutableStateOf(false) }
     var lastTableUndoAtMs by remember { mutableLongStateOf(0L) }
     fun pushBatchStrokeUndo() {
         if (batchUndoSnapshots.size >= 15) batchUndoSnapshots.removeAt(0)
@@ -596,7 +599,11 @@ fun EditorScreen(
             resolvedNoteId = created.id
         }
         note = n
-        rich.setHtml(autoLinkHtml(n.content.ifBlank { n.plain.replace("\n", "<br>") }))
+        val loadedHtml = autoLinkHtml(n.content.ifBlank { n.plain.replace("\n", "<br>") })
+        ignoreNextTextHistory = true
+        rich.setHtml(loadedHtml)
+        textHistory.reset(rich.toHtml())
+        textHistoryTick++
         val (loadedStrokes, loadedAttachments) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             deserializeStrokes(n.strokes) to deserializeAttachments(n.attachments)
         }
@@ -1129,20 +1136,40 @@ fun EditorScreen(
                     }
                 },
                 actions = {
-                    if (mode == EditorMode.TEXT && (tableUndoSnapshots.isNotEmpty() || tableRedoSnapshots.isNotEmpty())) {
-                        TipIconButton("Desfazer na tabela", { undoTableEdit() }, modifier = Modifier.size(actionBtnSize)) {
+                    val canTextUndo = textHistoryTick >= 0 && (tableUndoSnapshots.isNotEmpty() || textHistory.canUndo)
+                    val canTextRedo = textHistoryTick >= 0 && (tableRedoSnapshots.isNotEmpty() || textHistory.canRedo)
+                    if (mode == EditorMode.TEXT && (canTextUndo || canTextRedo)) {
+                        TipIconButton("Desfazer", {
+                            if (!undoTableEdit()) {
+                                val prevHtml = textHistory.undo(rich.toHtml())
+                                if (prevHtml != null) {
+                                    ignoreNextTextHistory = true
+                                    rich.setHtml(prevHtml)
+                                    textHistoryTick++
+                                }
+                            }
+                        }, modifier = Modifier.size(actionBtnSize)) {
                             Icon(
                                 Icons.AutoMirrored.Filled.Undo,
-                                "Desfazer na tabela",
+                                "Desfazer",
                                 modifier = Modifier.size(actionIconSize),
-                                tint = if (tableUndoSnapshots.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                tint = if (canTextUndo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                             )
                         }
-                        if (tableRedoSnapshots.isNotEmpty()) {
-                            TipIconButton("Refazer na tabela", { redoTableEdit() }, modifier = Modifier.size(actionBtnSize)) {
+                        if (canTextRedo) {
+                            TipIconButton("Refazer", {
+                                if (!redoTableEdit()) {
+                                    val nextHtml = textHistory.redo(rich.toHtml())
+                                    if (nextHtml != null) {
+                                        ignoreNextTextHistory = true
+                                        rich.setHtml(nextHtml)
+                                        textHistoryTick++
+                                    }
+                                }
+                            }, modifier = Modifier.size(actionBtnSize)) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.Redo,
-                                    "Refazer na tabela",
+                                    "Refazer",
                                     modifier = Modifier.size(actionIconSize),
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -1472,13 +1499,15 @@ fun EditorScreen(
                                         )
                                         val file = vm.exportDlNote(curNote)
                                         val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-                                        ctx.startActivity(Intent.createChooser(
-                                            Intent(Intent.ACTION_SEND)
-                                                .setType("application/octet-stream")
-                                                .putExtra(Intent.EXTRA_STREAM, uri)
-                                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                                            "Compartilhar Caderno Completo"
-                                        ))
+                                        runCatching {
+                                            ctx.startActivity(Intent.createChooser(
+                                                Intent(Intent.ACTION_SEND)
+                                                    .setType("application/octet-stream")
+                                                    .putExtra(Intent.EXTRA_STREAM, uri)
+                                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                                "Compartilhar Caderno Completo"
+                                            ))
+                                        }
                                     }
                                 }
                             )
@@ -1694,7 +1723,7 @@ fun EditorScreen(
                                                 android.widget.Toast.LENGTH_SHORT
                                             ).show()
                                         })
-                                    DropdownMenuItem({ Text("Adicionar à tela inicial") }, leadingIcon = { Icon(Icons.Default.AddToHomeScreen, null) },
+                                    DropdownMenuItem({ Text("Adicionar à tela inicial") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.AddToHomeScreen, null) },
                                         onClick = {
                                             moreMenu = false; moreSubmenu = null
                                             if (androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)) {
@@ -2030,11 +2059,18 @@ fun EditorScreen(
                     (entered ?: visible.first()).index
                 }
             }
+            LaunchedEffect(rich.annotatedString.text) {
+                if (ignoreNextTextHistory) {
+                    ignoreNextTextHistory = false
+                    return@LaunchedEffect
+                }
+                kotlinx.coroutines.delay(650L)
+                textHistory.record(rich.toHtml())
+                textHistoryTick++
+            }
             LaunchedEffect(activePageIndex, targetPdfSearchPage, pdfScrollHorizontal, twoPageSpread) {
                 if (hasPdf && (pdfScrollHorizontal || twoPageSpread)) {
-                    if (targetPdfSearchPage != null) {
-                        currentVisiblePdfPage = targetPdfSearchPage!!.coerceAtLeast(0)
-                    }
+                    targetPdfSearchPage?.let { currentVisiblePdfPage = it.coerceAtLeast(0) }
                 } else {
                     currentVisiblePdfPage = (targetPdfSearchPage ?: activePageIndex).coerceAtLeast(0)
                 }
@@ -5631,7 +5667,6 @@ fun EditorScreen(
     }
     ocrDialogText?.let { initialOcr ->
         var editableOcr by remember(initialOcr) { mutableStateOf(initialOcr) }
-        val clipMgr = androidx.compose.ui.platform.LocalClipboardManager.current
         AlertDialog(
             onDismissRequest = { ocrDialogText = null },
             title = { Text("Texto reconhecido (OCR)") },
@@ -5647,7 +5682,9 @@ fun EditorScreen(
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(onClick = {
-                        clipMgr.setText(androidx.compose.ui.text.AnnotatedString(editableOcr))
+                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("OCR", editableOcr))
+                        android.widget.Toast.makeText(ctx, "Texto copiado!", android.widget.Toast.LENGTH_SHORT).show()
                         ocrDialogText = null
                     }) { Text("Copiar") }
                     Button(onClick = {
@@ -5812,8 +5849,10 @@ fun EditorScreen(
             plain = htmlToPlain(rich.toHtml()),
             onShareText = {
                 shareDialog = false
-                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, n.title + "\n\n" + htmlToPlain(rich.toHtml())), "Compartilhar"))
+                runCatching {
+                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, n.title + "\n\n" + htmlToPlain(rich.toHtml())), "Compartilhar"))
+                }
             },
             onSavePng = {
                 shareDialog = false

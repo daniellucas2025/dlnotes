@@ -1,7 +1,7 @@
 {
-  "versionCode": 99,
-  "versionName": "1.0.15",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.15-Teste.apk",
+  "versionCode": 100,
+  "versionName": "1.0.16",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.16-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.15 — Novo Visual das Tabelas, Player de Áudio Pro & Correções de Estabilidade\n• Tabelas totalmente remodeladas: mini barra acoplada no topo (sem ícones em cima do cabeçalho), divisórias internas limpas sem bordas duplas nos cantos, botões + Lin / + Col alinhados e 6 temas de cor (Azul, Esmeralda, Roxo, Âmbar, Grafite e Transparente — também na exportação PDF)\n• Player de áudio gravado corrigido e aprimorado: retoma exatamente do ponto onde pausou (sem voltar ao início), com botões -10s / +10s e velocidade de reprodução (1x, 1.25x, 1.5x, 2x)\n• Auto-save de gravação de áudio ao sair da nota (nunca mais perde áudio em andamento ao tocar em Voltar)\n• Nota recém-criada agora salva página/zoom e permite mover para lixeira já na 1ª abertura\n• Proteção de pasta padrão entre Perfis/Workspaces diferentes e Desfazer (↩) completo ao limpar traços da página atual ou limpar tudo"
+  "changelog": "DL Notes v1.0.16 — Mapas Mentais Visuais, Desfazer no Texto & Blindagem Total\n• Galeria de tipos de Mapa Mental totalmente refeita: grade visual em 2 colunas com mini-diagramas desenhados para cada um dos 8 formatos distintos (Clássico, Fluxo à Direita, Organograma, Linha do Tempo, Espinha de Peixe, Comparação, Matriz e Lista em Árvore) + reenquadramento automático ao trocar o formato\n• Desfazer (↩) e Refazer (↪) completos também para texto rico digitado na barra superior do Editor (além de tabelas, traços e ações em lote)\n• Blindagem geral contra fechamentos inesperados: Google Drive Sync sem NPE, importação segura de pacotes .dlnote corrompidos e proteção em todas as ações externas de compartilhamento/abertura\n• Limpeza geral de APIs deprecadas e ampliação dos testes automatizados (32 testes unitários)"
 }
