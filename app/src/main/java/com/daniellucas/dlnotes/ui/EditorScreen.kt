@@ -733,6 +733,46 @@ fun EditorScreen(
             attachments = serializeAttachments(attachments)
         )
     }
+
+    // Auto-save contínuo enquanto desenha ou digita (1.2s após a última alteração) para sincronizar em segundos com outros aparelhos
+    LaunchedEffect(n.id, strokes.size, attachments.size, rich.annotatedString.text, n.title, n.paper, n.color) {
+        if (!settings.autoSave) return@LaunchedEffect
+        kotlinx.coroutines.delay(1200L)
+        if (hasRealChanges()) {
+            val snap = current()
+            val stamped = snap.copy(updatedAt = System.currentTimeMillis())
+            note = stamped
+            vm.save(stamped)
+        }
+    }
+
+    // Atualização ao vivo quando outro aparelho sincroniza alterações para esta mesma nota aberta
+    val remoteSyncTick by com.daniellucas.dlnotes.sync.DriveSync.remoteNotesUpdatedTick.collectAsStateWithLifecycle()
+    LaunchedEffect(remoteSyncTick) {
+        if (remoteSyncTick == 0L) return@LaunchedEffect
+        val cur = note ?: return@LaunchedEffect
+        val fresh = vm.load(cur.id) ?: return@LaunchedEffect
+        if (fresh.updatedAt > cur.updatedAt) {
+            note = fresh
+            if (fresh.strokes != cur.strokes) {
+                val nextStrokes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    deserializeStrokes(fresh.strokes)
+                }
+                strokes.clear(); strokes.addAll(nextStrokes)
+            }
+            if (fresh.attachments != cur.attachments) {
+                val nextAtts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    deserializeAttachments(fresh.attachments)
+                }
+                attachments.clear(); attachments.addAll(nextAtts)
+            }
+            if (fresh.content != cur.content) {
+                val nextHtml = autoLinkHtml(fresh.content.ifBlank { fresh.plain.replace("\n", "<br>") })
+                ignoreNextTextHistory = true
+                rich.setHtml(nextHtml)
+            }
+        }
+    }
     fun persistViewState() {
         val id = resolvedNoteId ?: noteId ?: return
         val pageToSave = currentVisiblePdfPage.coerceAtLeast(0)

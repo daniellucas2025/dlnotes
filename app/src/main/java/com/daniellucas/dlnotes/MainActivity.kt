@@ -195,11 +195,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                androidx.compose.runtime.LaunchedEffect(settings.syncEnabled, settings.googleEmail, settings.syncIntervalMinutes) {
-                    if (settings.syncEnabled && !settings.googleEmail.isNullOrBlank() && settings.syncIntervalMinutes == 0) {
+                androidx.compose.runtime.LaunchedEffect(settings.syncEnabled, settings.googleEmail) {
+                    if (settings.syncEnabled && !settings.googleEmail.isNullOrBlank()) {
+                        // Sincronização imediata ao abrir o app + verificação leve de metadados a cada 5s
+                        vm.syncFastTick()
                         while (true) {
-                            kotlinx.coroutines.delay(25_000L)
-                            vm.syncNow()
+                            kotlinx.coroutines.delay(5_000L)
+                            vm.syncFastTick()
                         }
                     }
                 }

@@ -338,6 +338,19 @@ fun MindMapEditorScreen(
         }
     }
 
+    // Atualização ao vivo quando outro aparelho sincroniza este mesmo mapa aberto
+    val remoteSyncTick by com.daniellucas.dlnotes.sync.DriveSync.remoteNotesUpdatedTick.collectAsStateWithLifecycle()
+    LaunchedEffect(remoteSyncTick) {
+        if (remoteSyncTick == 0L) return@LaunchedEffect
+        val id = backingNote?.id ?: currentDoc.id
+        val freshNote = vm.load(id) ?: return@LaunchedEffect
+        val freshDoc = MindMapStorage.fromJson(freshNote.mindMapData) ?: return@LaunchedEffect
+        if (freshDoc.updatedAt > currentDoc.updatedAt) {
+            backingNote = freshNote
+            doc = freshDoc
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             persistToDb(saveSnapshot = true)

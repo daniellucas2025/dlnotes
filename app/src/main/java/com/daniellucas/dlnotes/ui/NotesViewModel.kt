@@ -169,11 +169,11 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             }
             launch {
                 @OptIn(kotlinx.coroutines.FlowPreview::class)
-                autoSyncEvents.debounce(2000L).collect {
+                autoSyncEvents.debounce(800L).collect {
                     val s = settings.value
-                    if (s.syncEnabled && s.googleEmail != null && s.syncIntervalMinutes == 0) {
+                    if (s.syncEnabled && s.googleEmail != null) {
                         runCatching {
-                            val count = DriveSync.syncNow(getApplication())
+                            val count = DriveSync.syncNow(getApplication(), forceFullMediaCheck = false)
                             val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
                             syncStatus.value = "Sincronizado ($count notas) às $time"
                         }
@@ -204,10 +204,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         DriveSync.schedule(getApplication(), next.syncEnabled && next.googleEmail != null, next.syncWifiOnly, next.syncIntervalMinutes)
     }
 
-    fun syncNow() = viewModelScope.launch {
+    fun syncNow(forceFullMediaCheck: Boolean = true) = viewModelScope.launch {
         syncStatus.value = "Sincronizando…"
         syncStatus.value = runCatching {
-            val count = DriveSync.syncNow(getApplication())
+            val count = DriveSync.syncNow(getApplication(), forceFullMediaCheck = forceFullMediaCheck)
             val fCount = folders.value.size
             val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
             val nLabel = if (count == 1) "1 nota" else "$count notas"
@@ -216,10 +216,19 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrElse { "Erro: ${it.message ?: "falha na conexão"}" }
     }
 
+    /** Verificação silenciosa e ultrarrápida em primeiro plano (baixa/envia apenas quando há mudança real). */
+    fun syncFastTick() = viewModelScope.launch {
+        val s = settings.value
+        if (!s.syncEnabled || s.googleEmail.isNullOrBlank()) return@launch
+        runCatching {
+            DriveSync.syncNow(getApplication(), forceFullMediaCheck = false)
+        }
+    }
+
     private fun maybeSync() {
         val s = settings.value
         if (s.syncEnabled && s.googleEmail != null) {
-            if (s.syncIntervalMinutes == 0) autoSyncEvents.tryEmit(Unit)
+            autoSyncEvents.tryEmit(Unit)
             DriveSync.triggerOnce(getApplication(), s.syncWifiOnly)
         }
     }

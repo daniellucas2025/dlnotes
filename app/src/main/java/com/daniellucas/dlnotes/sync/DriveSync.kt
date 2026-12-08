@@ -35,6 +35,16 @@ object DriveSync {
     private const val LEGACY_BACKUP_NAME = "dlnotes_backup.json"
     val syncProgress = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
     val mediaSyncTick = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val remoteNotesUpdatedTick = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private val syncMutex = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var cachedToken: String? = null
+    @Volatile private var cachedTokenAtMs: Long = 0L
+
+    private data class RemoteFileMeta(
+        val id: String,
+        val modifiedTime: String,
+        val md5Checksum: String,
+    )
 
     sealed class AuthOutcome {
         data class Ready(val email: String?, val token: String) : AuthOutcome()
@@ -71,29 +81,64 @@ object DriveSync {
     }
 
     suspend fun signOut(ctx: Context) {
+        cachedToken = null
+        cachedTokenAtMs = 0L
         runCatching { CredentialManager.create(ctx).clearCredentialState(ClearCredentialStateRequest()) }
     }
 
-    /** Sincroniza notas e pastas com `appDataFolder` no Google Drive (Last-Write-Wins por updatedAt). */
-    suspend fun syncNow(ctx: Context): Int = withContext(Dispatchers.IO) {
-        syncProgress.value = 5
-        try {
-            val auth = authorizeDrive(ctx)
-            if (auth.hasResolution() || auth.accessToken.isNullOrBlank()) {
-                error("Autorização do Google Drive expirada. Conecte novamente nas Configurações.")
-            }
-            syncProgress.value = 15
-            val token = auth.accessToken ?: error("Autorização do Google Drive expirada. Conecte novamente nas Configurações.")
-            val db = NotesDb.get(ctx)
+    private suspend fun getValidToken(ctx: Context, forceRefresh: Boolean = false): String {
+        val now = System.currentTimeMillis()
+        val existing = cachedToken
+        if (!forceRefresh && !existing.isNullOrBlank() && (now - cachedTokenAtMs) < 10 * 60_000L) {
+            return existing
+        }
+        val auth = authorizeDrive(ctx)
+        if (auth.hasResolution() || auth.accessToken.isNullOrBlank()) {
+            cachedToken = null
+            cachedTokenAtMs = 0L
+            error("Autorização do Google Drive expirada. Conecte novamente nas Configurações.")
+        }
+        val token = auth.accessToken ?: error("Autorização do Google Drive expirada. Conecte novamente nas Configurações.")
+        cachedToken = token
+        cachedTokenAtMs = now
+        return token
+    }
 
-            val fileId = findBackupFileId(token)
-            val remote = fileId?.let { downloadJson(token, it) }
-            syncProgress.value = 25
+    /** Sincroniza notas e pastas com `appDataFolder` no Google Drive em poucos segundos (cache de metadados + hash determinístico). */
+    suspend fun syncNow(ctx: Context, forceFullMediaCheck: Boolean = false): Int = withContext(Dispatchers.IO) {
+        if (!syncMutex.tryLock()) {
+            // Já existe uma sincronização em andamento: retorna contagem atual sem duplicar tráfego
+            return@withContext NotesDb.get(ctx).notes().all().count { it.deletedAt == null }
+        }
+        syncProgress.value = 10
+        try {
+            var token = getValidToken(ctx)
+            val db = NotesDb.get(ctx)
+            val prefs = ctx.getSharedPreferences("dlnotes_sync_meta", Context.MODE_PRIVATE)
+
+            val remoteMeta = try {
+                findBackupFileMeta(token)
+            } catch (e: Exception) {
+                if (e.message?.contains("401") == true) {
+                    token = getValidToken(ctx, forceRefresh = true)
+                    findBackupFileMeta(token)
+                } else throw e
+            }
+
+            val lastRemoteMod = prefs.getString("last_remote_mod", "") ?: ""
+            val lastRemoteMd5 = prefs.getString("last_remote_md5", "") ?: ""
+            val remoteChanged = remoteMeta != null && (
+                remoteMeta.modifiedTime != lastRemoteMod ||
+                    (remoteMeta.md5Checksum.isNotBlank() && remoteMeta.md5Checksum != lastRemoteMd5)
+                )
 
             val localFolders = db.folders().all().associateBy { it.id }.toMutableMap()
             val localNotes = db.notes().all().associateBy { it.id }.toMutableMap()
 
-            if (remote != null) {
+            // Baixa o backup remoto SOMENTE se outro aparelho realmente alterou o arquivo no Drive
+            if (remoteMeta != null && remoteChanged) {
+                syncProgress.value = 25
+                val remote = downloadJson(token, remoteMeta.id)
                 val rf = remote.optJSONArray("folders") ?: JSONArray()
                 for (i in 0 until rf.length()) {
                     val f = rf.getJSONObject(i).toFolder()
@@ -103,6 +148,7 @@ object DriveSync {
                     }
                 }
                 val rn = remote.optJSONArray("notes") ?: JSONArray()
+                var anyNoteUpdated = false
                 for (i in 0 until rn.length()) {
                     val n = rn.getJSONObject(i).toNote()
                     val cur = localNotes[n.id]
@@ -111,56 +157,89 @@ object DriveSync {
                             com.daniellucas.dlnotes.data.NoteVersionHistoryStore.recordIfChanged(ctx, cur, force = true)
                         }
                         db.notes().upsert(n); localNotes[n.id] = n
+                        anyNoteUpdated = true
                     }
                 }
+                if (anyNoteUpdated) {
+                    remoteNotesUpdatedTick.value = System.currentTimeMillis()
+                }
             }
-            syncProgress.value = 35
+            syncProgress.value = 40
 
-            val payload = JSONObject().apply {
-                put("version", 1)
-                put("syncedAt", System.currentTimeMillis())
-                put("folders", JSONArray().apply {
-                    localFolders.values.forEach { f ->
-                        val clean = if (f.deletedAt != null && f.deletedAt < 0L) f.copy(name = "") else f
-                        put(clean.toJson())
-                    }
-                })
-                put("notes", JSONArray().apply {
-                    localNotes.values.forEach { n ->
-                        val clean = if (n.deletedAt != null && n.deletedAt < 0L) {
-                            n.copy(title = "", content = "", plain = "", strokes = "", attachments = "", mindMapData = "", coverImage = "", tags = "")
-                        } else n
-                        put(clean.toJson())
-                    }
-                })
-            }.toString()
-
-            val payloadHash = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(payload.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
-            val prefs = ctx.getSharedPreferences("dlnotes_sync_meta", Context.MODE_PRIVATE)
+            // Hash determinístico SEM syncedAt: evita reenvios desnecessários quando nada mudou localmente
+            val foldersArr = JSONArray().apply {
+                localFolders.values.sortedBy { it.id }.forEach { f ->
+                    val clean = if (f.deletedAt != null && f.deletedAt < 0L) f.copy(name = "") else f
+                    put(clean.toJson())
+                }
+            }
+            val notesArr = JSONArray().apply {
+                localNotes.values.sortedBy { it.id }.forEach { n ->
+                    val clean = if (n.deletedAt != null && n.deletedAt < 0L) {
+                        n.copy(title = "", content = "", plain = "", strokes = "", attachments = "", mindMapData = "", coverImage = "", tags = "")
+                    } else n
+                    put(clean.toJson())
+                }
+            }
+            val deterministicBody = "${foldersArr}|${notesArr}"
+            val payloadHash = sha256Hex(deterministicBody)
             val lastHash = prefs.getString("last_backup_hash", "") ?: ""
-            if (fileId == null) {
-                createBackupFile(token, payload)
-                prefs.edit().putString("last_backup_hash", payloadHash).apply()
-            } else if (payloadHash != lastHash) {
-                updateBackupFile(token, fileId, payload)
-                prefs.edit().putString("last_backup_hash", payloadHash).apply()
-            }
-            syncProgress.value = 45
 
-            // Sincroniza arquivos binários de anexos (PDF, imagens, áudios, capas) com a appDataFolder
-            runCatching { syncMediaFiles(ctx, token, localNotes.values) }
-            mediaSyncTick.value = System.currentTimeMillis()
+            var uploaded = false
+            if (remoteMeta == null || payloadHash != lastHash) {
+                val payload = JSONObject().apply {
+                    put("version", 1)
+                    put("syncedAt", System.currentTimeMillis())
+                    put("folders", foldersArr)
+                    put("notes", notesArr)
+                }.toString()
+                val updatedMeta = if (remoteMeta == null) {
+                    createBackupFile(token, payload)
+                } else {
+                    updateBackupFile(token, remoteMeta.id, payload)
+                }
+                prefs.edit()
+                    .putString("last_backup_hash", payloadHash)
+                    .putString("last_remote_mod", updatedMeta?.modifiedTime ?: lastRemoteMod)
+                    .putString("last_remote_md5", updatedMeta?.md5Checksum ?: lastRemoteMd5)
+                    .apply()
+                uploaded = true
+            } else if (remoteChanged && remoteMeta != null) {
+                prefs.edit()
+                    .putString("last_remote_mod", remoteMeta.modifiedTime)
+                    .putString("last_remote_md5", remoteMeta.md5Checksum)
+                    .apply()
+            }
+            syncProgress.value = 60
+
+            // Sincroniza mídia (PDFs/imagens/áudios/capas) apenas quando houve alteração de anexos ou mudança remota
+            val localMediaKeys = collectReferencedLocalFiles(ctx, localNotes.values)
+            val mediaManifestHash = sha256Hex(localMediaKeys.entries.sortedBy { it.key }.joinToString("|") { (k, f) ->
+                "$k:${if (f.exists()) f.length() else -1L}"
+            })
+            val lastMediaHash = prefs.getString("last_media_hash", "") ?: ""
+            if (forceFullMediaCheck || remoteChanged || uploaded || mediaManifestHash != lastMediaHash) {
+                runCatching { syncMediaFiles(ctx, token, localNotes.values) }
+                prefs.edit().putString("last_media_hash", mediaManifestHash).apply()
+                mediaSyncTick.value = System.currentTimeMillis()
+            }
             syncProgress.value = 100
 
-            val repo = SettingsRepo(ctx)
-            repo.update(repo.flow.first().copy(lastSyncAt = System.currentTimeMillis()))
+            if (remoteChanged || uploaded) {
+                val repo = SettingsRepo(ctx)
+                repo.update(repo.flow.first().copy(lastSyncAt = System.currentTimeMillis()))
+            }
             localNotes.values.count { it.deletedAt == null }
         } finally {
             syncProgress.value = null
+            syncMutex.unlock()
         }
     }
+
+    private fun sha256Hex(input: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(input.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     fun schedule(ctx: Context, enabled: Boolean, wifiOnly: Boolean, intervalMinutes: Int = 15) {
         val wm = WorkManager.getInstance(ctx)
@@ -179,14 +258,23 @@ object DriveSync {
         WorkManager.getInstance(ctx).enqueueUniqueWork("drive-sync-now", ExistingWorkPolicy.REPLACE, req)
     }
 
-    private fun findBackupFileId(token: String): String? {
-        for (name in listOf(BACKUP_NAME, LEGACY_BACKUP_NAME)) {
-            val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name%3D%27$name%27&fields=files(id)"
-            val body = http(url, "GET", token)
-            val files = JSONObject(body).optJSONArray("files") ?: continue
-            if (files.length() > 0) return files.getJSONObject(0).getString("id")
+    private fun findBackupFileMeta(token: String): RemoteFileMeta? {
+        val q = "name%3D%27$BACKUP_NAME%27%20or%20name%3D%27$LEGACY_BACKUP_NAME%27"
+        val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$q&fields=files(id,name,modifiedTime,md5Checksum)"
+        val body = http(url, "GET", token)
+        val files = JSONObject(body).optJSONArray("files") ?: return null
+        var fallback: RemoteFileMeta? = null
+        for (i in 0 until files.length()) {
+            val f = files.getJSONObject(i)
+            val meta = RemoteFileMeta(
+                id = f.getString("id"),
+                modifiedTime = f.optString("modifiedTime", ""),
+                md5Checksum = f.optString("md5Checksum", ""),
+            )
+            if (f.optString("name") == BACKUP_NAME) return meta
+            if (fallback == null) fallback = meta
         }
-        return null
+        return fallback
     }
 
     private fun gzipBytes(text: String): ByteArray {
@@ -215,7 +303,7 @@ object DriveSync {
         return JSONObject(gunzipOrUtf8(bytes))
     }
 
-    private fun createBackupFile(token: String, json: String) {
+    private fun createBackupFile(token: String, json: String): RemoteFileMeta? {
         val boundary = "dlnotes_${System.currentTimeMillis()}"
         val meta = """{"name":"$BACKUP_NAME","parents":["appDataFolder"]}"""
         val gz = gzipBytes(json)
@@ -223,14 +311,32 @@ object DriveSync {
             "--$boundary\r\nContent-Type: application/gzip\r\n\r\n").toByteArray(Charsets.UTF_8)
         val tail = "\r\n--$boundary--".toByteArray(Charsets.UTF_8)
         val payloadBytes = head + gz + tail
-        httpBytes("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", "POST", token,
-            contentType = "multipart/related; boundary=$boundary", body = payloadBytes)
+        val resp = httpBytes(
+            "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime,md5Checksum",
+            "POST",
+            token,
+            contentType = "multipart/related; boundary=$boundary",
+            body = payloadBytes,
+        )
+        return runCatching {
+            val o = JSONObject(resp)
+            RemoteFileMeta(o.getString("id"), o.optString("modifiedTime", ""), o.optString("md5Checksum", ""))
+        }.getOrNull()
     }
 
-    private fun updateBackupFile(token: String, fileId: String, json: String) {
+    private fun updateBackupFile(token: String, fileId: String, json: String): RemoteFileMeta? {
         val gz = gzipBytes(json)
-        httpBytes("https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=media", "PATCH", token,
-            contentType = "application/gzip", body = gz)
+        val resp = httpBytes(
+            "https://www.googleapis.com/upload/drive/v3/files/$fileId?uploadType=media&fields=id,modifiedTime,md5Checksum",
+            "PATCH",
+            token,
+            contentType = "application/gzip",
+            body = gz,
+        )
+        return runCatching {
+            val o = JSONObject(resp)
+            RemoteFileMeta(o.optString("id", fileId), o.optString("modifiedTime", ""), o.optString("md5Checksum", ""))
+        }.getOrNull()
     }
 
     private fun httpBytes(url: String, method: String, token: String, contentType: String, body: ByteArray): String {

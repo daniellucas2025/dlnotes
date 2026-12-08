@@ -464,6 +464,18 @@ fun FlashcardDeckScreen(
         persistDeck(currentDeck)
     }
 
+    // Atualização ao vivo quando outro aparelho sincroniza este mesmo baralho aberto
+    val remoteSyncTick by com.daniellucas.dlnotes.sync.DriveSync.remoteNotesUpdatedTick.collectAsStateWithLifecycle()
+    LaunchedEffect(remoteSyncTick) {
+        if (remoteSyncTick == 0L) return@LaunchedEffect
+        val fresh = vm.load(resolvedId) ?: return@LaunchedEffect
+        val curUpdated = backingNote?.updatedAt ?: 0L
+        if (fresh.updatedAt > curUpdated) {
+            backingNote = fresh
+            deck = FlashcardDeckStorage.fromJson(fresh.content, fresh.title.ifBlank { "Baralho de Flashcards" })
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             deck?.let { persistDeck(it) }

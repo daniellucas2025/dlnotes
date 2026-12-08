@@ -1,7 +1,7 @@
 {
-  "versionCode": 107,
-  "versionName": "1.0.23",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.23-Teste.apk",
+  "versionCode": 108,
+  "versionName": "1.0.24",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.24-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.23 — Nova Barra Móvel Limpa (9 Ícones + Botão Fixo) & Topo Adaptativo Celular/Tablet\n• Barra móvel totalmente redesenhada nos modos Caneta e Teclado: removido o ícone '::' (agora basta segurar e arrastar a própria barra), removidos o botão de zoom e o botão de alternar posição ao lado do Personalizar\n• Botão alternador Caneta ↔ Teclado fixo na ponta da barra móvel, enquanto os demais ícones deslizam lateralmente com 9 ícones visíveis no celular\n• Nova ordem padrão no Modo Caneta: Alternar Teclado/Caneta (fixo), Mão, Caneta/Pincel, Marca-texto, Borracha, Laço, Desfazer, Refazer e Fita de Estudo (demais funções ao deslizar)\n• Modo Teclado agora também permite personalizar a ordem e visibilidade dos botões da barra\n• Cabeçalho da Tela Inicial 100% adaptativo: no tablet mantém barra única ampla; no celular exibe topo totalmente legível + faixa limpa com atalhos diretos para Planners, Mapas e Flashcards"
+  "changelog": "DL Notes v1.0.24 — Sincronização Ao Vivo & Ultrarrápida entre Aparelhos (em poucos segundos)\n• Auto-save contínuo enquanto desenha ou digita (1,2s após soltar a caneta/teclado) + atualização ao vivo da nota e do mapa mental já abertos no outro aparelho sem precisar fechar e reabrir o arquivo\n• Correção de gargalo crítico no Google Drive Sync: hash determinístico (sem timestamp dinâmico), eliminando reenvios e downloads repetidos desnecessários a cada ciclo\n• Verificação leve por metadados (modifiedTime + md5Checksum) a cada 5 segundos com cache de token OAuth e envio de mídia sob demanda — refletindo desenhos e edições entre tablet e celular em poucos segundos"
 }
