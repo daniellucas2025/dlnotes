@@ -658,34 +658,45 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                             }
                         },
                         actions = {
-                            // Seletor Rápido de Workspace / Perfil (único na barra de ações para evitar duplicação)
+                            val isCompactTop = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 520
+                            val actBtnMod = if (isCompactTop) Modifier.size(36.dp) else Modifier.size(44.dp)
+                            val actIcoMod = if (isCompactTop) Modifier.size(20.dp) else Modifier.size(22.dp)
+                            // Seletor Rápido de Workspace / Perfil (compacto no celular para nunca sobrepor o menu lateral)
                             Box {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                                    modifier = Modifier.clickable { showWorkspaceMenu = true }
+                                    modifier = Modifier
+                                        .widthIn(max = if (isCompactTop) 96.dp else 148.dp)
+                                        .clickable { showWorkspaceMenu = true }
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(
+                                            horizontal = if (isCompactTop) 7.dp else 10.dp,
+                                            vertical = 5.dp,
+                                        ),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
                                             Icons.Default.AccountCircle,
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(15.dp),
                                             tint = MaterialTheme.colorScheme.onPrimaryContainer
                                         )
-                                        Spacer(Modifier.width(5.dp))
+                                        Spacer(Modifier.width(4.dp))
                                         Text(
                                             text = settings.currentWorkspace,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
                                         Icon(
                                             Icons.Default.ArrowDropDown,
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(15.dp),
                                             tint = MaterialTheme.colorScheme.onPrimaryContainer
                                         )
                                     }
@@ -740,11 +751,11 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                     )
                                 }
                             }
-                            IconButton({ newPlannerDialog = true }) {
-                                Icon(Icons.Default.AutoStories, "Novo planner ou folha")
+                            IconButton({ newPlannerDialog = true }, modifier = actBtnMod) {
+                                Icon(Icons.Default.AutoStories, "Novo planner ou folha", actIcoMod)
                             }
-                            IconButton({ newMindMapDialog = true }) {
-                                Icon(Icons.Default.AccountTree, "Novo mapa mental")
+                            IconButton({ newMindMapDialog = true }, modifier = actBtnMod) {
+                                Icon(Icons.Default.AccountTree, "Novo mapa mental", actIcoMod)
                             }
                             IconButton({
                                 if (com.daniellucas.dlnotes.sync.LicenseManager.isLimitedMode(ctx) && notes.size >= 3) {
@@ -752,11 +763,8 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                 } else {
                                     onNewFlashcards()
                                 }
-                            }) {
-                                Icon(Icons.Default.Style, "Novo baralho de flashcards")
-                            }
-                            IconButton({ pdfImportLauncher.launch(arrayOf("application/pdf")) }) {
-                                Icon(Icons.Default.PictureAsPdf, "Importar PDF")
+                            }, modifier = actBtnMod) {
+                                Icon(Icons.Default.Style, "Novo baralho de flashcards", actIcoMod)
                             }
                             IconButton({
                                 showSearchBar = !showSearchBar
@@ -764,13 +772,14 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                     vm.query.value = ""
                                     vm.searchSourceFilter.value = SearchSourceFilter.ALL
                                 }
-                            }) {
+                            }, modifier = actBtnMod) {
                                 Icon(Icons.Default.Search, "Pesquisar",
-                                    tint = if (showSearchBar || query.isNotEmpty()) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                                    tint = if (showSearchBar || query.isNotEmpty()) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                    modifier = actIcoMod)
                             }
                             Box {
-                                IconButton({ listMoreMenu = true }) {
-                                    Icon(Icons.Default.MoreVert, "Mais opções")
+                                IconButton({ listMoreMenu = true }, modifier = actBtnMod) {
+                                    Icon(Icons.Default.MoreVert, "Mais opções", actIcoMod)
                                 }
                                 DropdownMenu(listMoreMenu, { listMoreMenu = false }) {
                                     DropdownMenuItem(
@@ -1014,7 +1023,7 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         shadowElevation = 6.dp,
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(60.dp)
                             .clip(FloatingActionButtonDefaults.shape)
                             .combinedClickable(
                                 onClick = {
@@ -1027,8 +1036,22 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                 onLongClick = { pdfImportLauncher.launch(arrayOf("application/pdf")) }
                             )
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Edit, "Nova nota (segure para importar PDF)")
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.Edit,
+                                "Nova nota (segure para importar PDF)",
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Text(
+                                "+ PDF",
+                                fontSize = 9.sp,
+                                lineHeight = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f),
+                            )
                         }
                     }
                 }

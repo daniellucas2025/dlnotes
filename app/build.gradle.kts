@@ -13,8 +13,8 @@ android {
         applicationId = "com.daniellucas.dlnotes"
         minSdk = 29
         targetSdk = 36
-        versionCode = 104
-        versionName = "1.0.20"
+        versionCode = 105
+        versionName = "1.0.21"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

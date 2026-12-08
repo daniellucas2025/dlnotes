@@ -48,24 +48,24 @@ fun OnboardingTourDialog(onFinish: () -> Unit) {
     val pages = listOf(
         OnboardingPage(
             icon = Icons.Default.AutoStories,
-            badge = "ESTUDO & PDF",
-            title = "Escrita S Pen & PDF de Revisão",
-            description = "Anote em PDFs grandes com fluidez, cubra trechos com a Fita de Estudo e exporte em 1 toque um PDF só com as páginas anotadas.",
+            badge = "NOTAS & PDF",
+            title = "Nova Nota ou PDF em 1 Botão",
+            description = "Use o botão flutuante (Lápis / + PDF) no canto inferior direito: 1 toque cria uma nota em branco e segurar importa qualquer PDF para anotar com fluidez.",
             highlights = listOf(
-                "Até 5 canetas favoritas em 1 toque",
-                "Fita de Estudo (ocultar/revelar) + Busca dentro do PDF",
+                "Botão Lápis / + PDF: 1 toque = Nota • segurar = Importar PDF",
+                "Fita de Estudo (ocultar/revelar) + Busca global em PDFs e OCR",
                 "Gestos rápidos: 2 dedos Desfazer • 3 dedos Refazer"
             )
         ),
         OnboardingPage(
             icon = Icons.Default.AccountTree,
             badge = "MEMORIZAÇÃO",
-            title = "Mapas Mentais & Flashcards",
-            description = "Monte Mapas Mentais completos com temas e transforme seus tópicos, grifos, tabelas e fitas em Flashcards de Revisão Ativa.",
+            title = "Mapas Mentais & Flashcards (SM-2)",
+            description = "Crie Mapas Mentais com 10 modelos visuais e 5 estilos de linha, e estude em Baralhos de Flashcards independentes com Caderno de Erros, Lacunas e Revisão Espaçada.",
             highlights = listOf(
-                "Cartões interativos com 'Lembrei' e 'Rever'",
-                "Tabelas editáveis em notas, PDFs e exportação",
-                "Modo Apresentação passo a passo nos Mapas"
+                "Baralhos com virada 3D, 4 níveis, Lacunas {{...}} e Caderno de Erros",
+                "Envie tópicos, tabelas e notas direto para seus Baralhos com link de origem",
+                "Estrutura, linha e tema editáveis em 1 toque no Mapa Mental"
             )
         ),
         OnboardingPage(

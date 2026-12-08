@@ -1,7 +1,7 @@
 {
-  "versionCode": 104,
-  "versionName": "1.0.20",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.20-Teste.apk",
+  "versionCode": 105,
+  "versionName": "1.0.21",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.21-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.20 — Ecossistema de Revisão Espaçada (SM-2), Caderno de Erros, Lacunas & Ponte entre Modos\n• Caderno de Erros intuitivo dentro de cada Baralho de Flashcards: aba dedicada com cartões errados/difíceis ordenados por frequência, botão para estudar só os erros, marcar erro como superado e gerar automaticamente uma Nota 'Caderno de Erros' ou um Mapa Mental\n• Revisão Espaçada real por data (SM-2): aba 'Hoje' dentro do baralho e selos 'X p/ hoje' e 'Y erros' direto nos cards da tela inicial\n• Cartões de Lacuna (Complete a Frase): use {{palavra}} na Frente (com botão auxiliar '+ Lacuna') para ocultar o termo na pergunta e destacar na resposta\n• Ponte bidirecional entre todos os modos: ação leve 'Enviar para Baralho' em Notas, PDFs e Mapas Mentais, puxar cartões com prévia selecionável e anti-duplicata de dentro do Baralho, e botão 'Ver origem' no cartão para saltar direto à Nota/PDF/Mapa original"
+  "changelog": "DL Notes v1.0.21 — Barra Superior Limpa no Celular, Novo Botão Lápis / + PDF & Boas-Vindas Atualizada\n• Barra superior da tela inicial otimizada para celular: ícones compactos e remoção do botão duplicado de PDF, garantindo folga total para o seletor de Perfil sem sobrepor o menu lateral esquerdo\n• Botão flutuante minimalista (Lápis + '+ PDF') mantendo as cores do app: deixa claro visualmente que 1 toque cria nota em branco e segurar importa PDF\n• Tela de Boas-Vindas (Onboarding) atualizada apresentando o atalho Lápis / + PDF, os novos Mapas Mentais e os Baralhos de Flashcards com Caderno de Erros e SM-2"
 }
