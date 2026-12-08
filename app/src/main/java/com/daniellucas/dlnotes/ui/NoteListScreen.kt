@@ -659,8 +659,15 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                         },
                         actions = {
                             val isCompactTop = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 520
-                            val actBtnMod = if (isCompactTop) Modifier.size(36.dp) else Modifier.size(44.dp)
+                            val actBtnMod = if (isCompactTop) Modifier.size(32.dp) else Modifier.size(42.dp)
                             val actIcoMod = if (isCompactTop) Modifier.size(20.dp) else Modifier.size(22.dp)
+                            CompositionLocalProvider(
+                                LocalMinimumInteractiveComponentSize provides if (isCompactTop) androidx.compose.ui.unit.Dp.Unspecified else 48.dp
+                            ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompactTop) 2.dp else 4.dp),
+                            ) {
                             // Seletor Rápido de Workspace / Perfil (compacto no celular para nunca sobrepor o menu lateral)
                             Box {
                                 Surface(
@@ -825,6 +832,8 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                         }
                                     )
                                 }
+                            }
+                            }
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(

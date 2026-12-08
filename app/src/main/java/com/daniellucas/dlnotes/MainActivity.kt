@@ -229,64 +229,70 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                var lastNavTimeMs by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+                fun safeNavigate(route: String) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastNavTimeMs < 280L) return
+                    lastNavTimeMs = now
+                    nav.navigate(route) { launchSingleTop = true }
+                }
+                fun safeBack() {
+                    if (nav.previousBackStackEntry != null) {
+                        nav.popBackStack()
+                    } else if (nav.currentDestination?.route != "list") {
+                        nav.navigate("list") {
+                            popUpTo(0)
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                fun openDocumentById(targetId: String) {
+                    when (vm.notes.value.firstOrNull { it.id == targetId }?.docType) {
+                        "MINDMAP" -> safeNavigate("mindmap/$targetId")
+                        "FLASHCARD" -> safeNavigate("flashcards/$targetId")
+                        else -> safeNavigate("editor/$targetId")
+                    }
+                }
                 NavHost(nav, startDestination = if (shared != null) "editor/new?shared=1" else "list") {
                     composable("list") {
                         NoteListScreen(vm,
-                            onOpen = { id ->
-                                when (vm.notes.value.firstOrNull { it.id == id }?.docType) {
-                                    "MINDMAP" -> nav.navigate("mindmap/$id")
-                                    "FLASHCARD" -> nav.navigate("flashcards/$id")
-                                    else -> nav.navigate("editor/$id")
-                                }
-                            },
-                            onNew = { nav.navigate("editor/new") },
-                            onNewMindMap = { tplId -> nav.navigate("mindmap/new?template=$tplId") },
-                            onNewFlashcards = { nav.navigate("flashcards/new") },
-                            onTrash = { nav.navigate("trash") },
-                            onSettings = { nav.navigate("settings") })
+                            onOpen = { id -> openDocumentById(id) },
+                            onNew = { safeNavigate("editor/new") },
+                            onNewMindMap = { tplId -> safeNavigate("mindmap/new?template=$tplId") },
+                            onNewFlashcards = { safeNavigate("flashcards/new") },
+                            onTrash = { safeNavigate("trash") },
+                            onSettings = { safeNavigate("settings") })
                     }
                     composable("flashcards/{id}") { e ->
-                        val id = e.arguments?.getString("id")!!
+                        val id = e.arguments?.getString("id") ?: "new"
                         FlashcardDeckScreen(
                             vm = vm,
                             noteId = id.takeIf { it != "new" },
-                            onOpenDocument = { targetId ->
-                                when (vm.notes.value.firstOrNull { it.id == targetId }?.docType) {
-                                    "MINDMAP" -> nav.navigate("mindmap/$targetId")
-                                    "FLASHCARD" -> nav.navigate("flashcards/$targetId")
-                                    else -> nav.navigate("editor/$targetId")
-                                }
-                            },
-                            onBack = { if (!nav.popBackStack()) nav.navigate("list") { popUpTo(0) } }
+                            onOpenDocument = { targetId -> openDocumentById(targetId) },
+                            onBack = { safeBack() }
                         )
                     }
                     composable("editor/{id}?shared={shared}") { e ->
-                        val id = e.arguments?.getString("id")!!
+                        val id = e.arguments?.getString("id") ?: "new"
                         val initial = if (e.arguments?.getString("shared") == "1") shared else null
                         EditorScreen(vm, noteId = id.takeIf { it != "new" }, initialText = initial,
-                            onOpenNote = { targetId ->
-                                val isMap = vm.notes.value.firstOrNull { it.id == targetId }?.docType == "MINDMAP"
-                                if (isMap) nav.navigate("mindmap/$targetId") else nav.navigate("editor/$targetId")
-                            },
-                            onOpenMindMap = { mapId -> nav.navigate("mindmap/$mapId") },
-                            onBack = { if (!nav.popBackStack()) nav.navigate("list") { popUpTo(0) } })
+                            onOpenNote = { targetId -> openDocumentById(targetId) },
+                            onOpenMindMap = { mapId -> safeNavigate("mindmap/$mapId") },
+                            onBack = { safeBack() })
                     }
                     composable("mindmap/{id}?template={template}") { e ->
-                        val id = e.arguments?.getString("id")!!
+                        val id = e.arguments?.getString("id") ?: "new"
                         val tpl = e.arguments?.getString("template")
                         MindMapEditorScreen(
                             vm = vm,
                             noteId = id.takeIf { it != "new" },
                             templateId = tpl,
-                            onOpenNote = { targetId ->
-                                val isMap = vm.notes.value.firstOrNull { it.id == targetId }?.docType == "MINDMAP"
-                                if (isMap) nav.navigate("mindmap/$targetId") else nav.navigate("editor/$targetId")
-                            },
-                            onBack = { if (!nav.popBackStack()) nav.navigate("list") { popUpTo(0) } }
+                            onOpenNote = { targetId -> openDocumentById(targetId) },
+                            onBack = { safeBack() }
                         )
                     }
-                    composable("trash") { TrashScreen(vm, onBack = { nav.popBackStack() }) }
-                    composable("settings") { SettingsScreen(vm, onBack = { nav.popBackStack() }, onTrash = { nav.navigate("trash") }) }
+                    composable("trash") { TrashScreen(vm, onBack = { safeBack() }) }
+                    composable("settings") { SettingsScreen(vm, onBack = { safeBack() }, onTrash = { safeNavigate("trash") }) }
                 }
             }
         }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 105,
-  "versionName": "1.0.21",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.21-Teste.apk",
+  "versionCode": 106,
+  "versionName": "1.0.22",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.22-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.21 — Barra Superior Limpa no Celular, Novo Botão Lápis / + PDF & Boas-Vindas Atualizada\n• Barra superior da tela inicial otimizada para celular: ícones compactos e remoção do botão duplicado de PDF, garantindo folga total para o seletor de Perfil sem sobrepor o menu lateral esquerdo\n• Botão flutuante minimalista (Lápis + '+ PDF') mantendo as cores do app: deixa claro visualmente que 1 toque cria nota em branco e segurar importa PDF\n• Tela de Boas-Vindas (Onboarding) atualizada apresentando o atalho Lápis / + PDF, os novos Mapas Mentais e os Baralhos de Flashcards com Caderno de Erros e SM-2"
+  "changelog": "DL Notes v1.0.22 — Barra Superior Realmente Compacta no Celular & Blindagem Contra Tela Branca\n• Removido o preenchimento mínimo oculto de 48dp nos ícones da barra superior em telas de celular: botões agora ocupam 32dp reais com espaçamento fino (2dp), deixando o visual mais limpo e com folga ampla para o título e o seletor de Perfil\n• Blindagem de navegação (safeBack + safeNavigate com debounce): impede que toques duplos ou rápidos esvaziem a pilha de navegação e causem tela branca"
 }
