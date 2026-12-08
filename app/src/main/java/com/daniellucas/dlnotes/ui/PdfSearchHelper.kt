@@ -392,3 +392,244 @@ suspend fun extractHighlightedPdfText(
     }
     sb.toString().trim()
 }
+
+data class PdfNormRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val centerX: Float get() = (left + right) * 0.5f
+    val centerY: Float get() = (top + bottom) * 0.5f
+    val height: Float get() = (bottom - top).coerceAtLeast(0.004f)
+}
+
+data class PdfTextWord(
+    val index: Int,
+    val text: String,
+    val rect: PdfNormRect,
+)
+
+data class PdfTextSelection(
+    val globalPageIdx: Int,
+    val words: List<PdfTextWord>,
+    val startIdx: Int,
+    val endIdx: Int,
+) {
+    val safeStart: Int get() = minOf(startIdx, endIdx).coerceIn(0, (words.size - 1).coerceAtLeast(0))
+    val safeEnd: Int get() = maxOf(startIdx, endIdx).coerceIn(0, (words.size - 1).coerceAtLeast(0))
+    val selectedWords: List<PdfTextWord>
+        get() = if (words.isEmpty()) emptyList() else words.subList(safeStart, safeEnd + 1)
+    val selectedText: String
+        get() = selectedWords.joinToString(" ") { it.text }.replace(Regex("\\s+"), " ").trim()
+    val lineRects: List<PdfNormRect>
+        get() = mergeWordRectsIntoLines(selectedWords.map { it.rect })
+}
+
+enum class PdfWebSearchProvider(val label: String, val badge: String) {
+    GEMINI("Gemini (IA)", "IA"),
+    CHATGPT("ChatGPT (IA)", "IA"),
+    PERPLEXITY("Perplexity (IA)", "IA"),
+    GOOGLE("Google", "Web"),
+    BING("Bing", "Web"),
+    TRANSLATE("Traduzir (PT)", "PT"),
+}
+
+fun buildPdfWebSearchUrl(provider: PdfWebSearchProvider, rawText: String): String {
+    val clean = rawText.trim().take(1200)
+    val enc = java.net.URLEncoder.encode(clean, "UTF-8")
+    val aiPrompt = java.net.URLEncoder.encode("Explique de forma clara e objetiva:\n\n$clean", "UTF-8")
+    return when (provider) {
+        PdfWebSearchProvider.GEMINI -> "https://gemini.google.com/app?q=$aiPrompt"
+        PdfWebSearchProvider.CHATGPT -> "https://chatgpt.com/?q=$aiPrompt"
+        PdfWebSearchProvider.PERPLEXITY -> "https://www.perplexity.ai/search?q=$aiPrompt"
+        PdfWebSearchProvider.GOOGLE -> "https://www.google.com/search?q=$enc"
+        PdfWebSearchProvider.BING -> "https://www.bing.com/search?q=$enc"
+        PdfWebSearchProvider.TRANSLATE -> "https://translate.google.com/?sl=auto&tl=pt&text=$enc"
+    }
+}
+
+fun openPdfSelectionInWebSearch(ctx: Context, provider: PdfWebSearchProvider, selectedText: String) {
+    val clean = selectedText.trim()
+    if (clean.isEmpty()) return
+    if (provider == PdfWebSearchProvider.GEMINI) {
+        runCatching {
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Prompt IA", "Explique de forma clara e objetiva:\n\n$clean"))
+            android.widget.Toast.makeText(ctx, "Abrindo Gemini (trecho também copiado para colar se necessário)", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val url = buildPdfWebSearchUrl(provider, clean)
+    runCatching {
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(intent)
+    }.onFailure {
+        android.widget.Toast.makeText(ctx, "Não foi possível abrir o navegador.", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+fun mergeWordRectsIntoLines(rects: List<PdfNormRect>): List<PdfNormRect> {
+    if (rects.isEmpty()) return emptyList()
+    val out = mutableListOf<PdfNormRect>()
+    var cur = rects[0]
+    for (i in 1 until rects.size) {
+        val r = rects[i]
+        val lineTol = maxOf(cur.height, r.height) * 0.65f + 0.008f
+        if (kotlin.math.abs(r.centerY - cur.centerY) <= lineTol) {
+            cur = PdfNormRect(
+                left = minOf(cur.left, r.left),
+                top = minOf(cur.top, r.top),
+                right = maxOf(cur.right, r.right),
+                bottom = maxOf(cur.bottom, r.bottom),
+            )
+        } else {
+            out += cur
+            cur = r
+        }
+    }
+    out += cur
+    return out
+}
+
+fun findNearestPdfWordIndex(words: List<PdfTextWord>, xNorm: Float, yNorm: Float): Int {
+    if (words.isEmpty()) return -1
+    // 1) Acerto direto dentro do retângulo (com leve margem de toque)
+    val direct = words.indexOfFirst { w ->
+        xNorm >= w.rect.left - 0.012f && xNorm <= w.rect.right + 0.012f &&
+            yNorm >= w.rect.top - 0.012f && yNorm <= w.rect.bottom + 0.012f
+    }
+    if (direct >= 0) return direct
+    // 2) Palavra mais próxima ponderando distância vertical (prioriza mesma linha)
+    var bestIdx = -1
+    var bestScore = Float.MAX_VALUE
+    for (i in words.indices) {
+        val r = words[i].rect
+        val dx = when {
+            xNorm < r.left -> r.left - xNorm
+            xNorm > r.right -> xNorm - r.right
+            else -> 0f
+        }
+        val dy = when {
+            yNorm < r.top -> r.top - yNorm
+            yNorm > r.bottom -> yNorm - r.bottom
+            else -> 0f
+        }
+        val score = dx + dy * 2.8f
+        if (score < bestScore) {
+            bestScore = score
+            bestIdx = i
+        }
+    }
+    return if (bestScore <= 0.16f) bestIdx else -1
+}
+
+fun expandPdfSelectionToSentence(words: List<PdfTextWord>, anchorIdx: Int): Pair<Int, Int> {
+    if (words.isEmpty()) return 0 to 0
+    val safeAnchor = anchorIdx.coerceIn(0, words.lastIndex)
+    var s = safeAnchor
+    while (s > 0) {
+        val prevText = words[s - 1].text
+        if (prevText.endsWith(".") || prevText.endsWith("!") || prevText.endsWith("?") || prevText.endsWith(";")) break
+        if (safeAnchor - s >= 28) break
+        s--
+    }
+    var e = safeAnchor
+    while (e < words.lastIndex) {
+        val curText = words[e].text
+        if (curText.endsWith(".") || curText.endsWith("!") || curText.endsWith("?") || curText.endsWith(";")) break
+        if (e - safeAnchor >= 36) break
+        e++
+    }
+    return s to e
+}
+
+/**
+ * Extrai a lista de palavras com caixas normalizadas [0..1] (já respeitando a rotação da página)
+ * para permitir seleção direta de texto, cópia, marcação alinhada e busca em IA/Web.
+ */
+suspend fun extractPdfPageWords(
+    ctx: Context,
+    pdfPath: String,
+    spec: PdfPageSpec,
+): List<PdfTextWord> = withContext(Dispatchers.IO) {
+    if (spec.srcPage < 0) return@withContext emptyList()
+    val file = File(pdfPath)
+    if (!file.exists()) return@withContext emptyList()
+    ensurePdfBoxInit(ctx)
+
+    val cacheKey = "${file.absolutePath}#${file.lastModified()}#${spec.srcPage}"
+    val cached = pdfPageTextCache.get(cacheKey)
+    val chars: List<Pair<Char, RectF?>> = cached?.chars ?: runCatching {
+        PDDocument.load(file).use { doc ->
+            if (spec.srcPage !in 0 until doc.numberOfPages) return@use emptyList()
+            val pdPage = doc.getPage(spec.srcPage)
+            val crop = pdPage.cropBox ?: pdPage.mediaBox
+            val pageW = crop.width.coerceAtLeast(1f)
+            val pageH = crop.height.coerceAtLeast(1f)
+            val outChars = mutableListOf<Pair<Char, RectF?>>()
+            val stripper = object : PDFTextStripper() {
+                init {
+                    sortByPosition = true
+                }
+                override fun writeWordSeparator() { outChars += ' ' to null }
+                override fun writeLineSeparator() { outChars += ' ' to null }
+                override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+                    if (textPositions != null && textPositions.isNotEmpty()) {
+                        for (tp in textPositions) {
+                            val uni = tp.unicode ?: continue
+                            val left = (tp.xDirAdj / pageW).coerceIn(0f, 1f)
+                            val top = ((tp.yDirAdj - tp.heightDir) / pageH).coerceIn(0f, 1f)
+                            val right = ((tp.xDirAdj + tp.widthDirAdj) / pageW).coerceIn(0f, 1f)
+                            val bottom = ((tp.yDirAdj + tp.heightDir * 0.2f) / pageH).coerceIn(0f, 1f)
+                            val rect = RectF(left, top, right, bottom)
+                            for (ch in uni) outChars += ch to rect
+                        }
+                    } else if (!text.isNullOrEmpty()) {
+                        for (ch in text) outChars += ch to null
+                    }
+                }
+            }
+            stripper.startPage = spec.srcPage + 1
+            stripper.endPage = spec.srcPage + 1
+            stripper.getText(doc)
+            outChars
+        }
+    }.getOrDefault(emptyList())
+
+    if (chars.isEmpty()) return@withContext emptyList()
+
+    val words = mutableListOf<PdfTextWord>()
+    val buf = StringBuilder()
+    var curRect: RectF? = null
+
+    fun flush() {
+        val t = buf.toString().trim()
+        val r = curRect
+        if (t.isNotEmpty() && r != null) {
+            val rot = rotateNormalizedRect(r, spec.rotation)
+            words += PdfTextWord(
+                index = words.size,
+                text = t,
+                rect = PdfNormRect(rot.left, rot.top, rot.right, rot.bottom),
+            )
+        }
+        buf.setLength(0)
+        curRect = null
+    }
+
+    for ((ch, r) in chars) {
+        if (ch.isWhitespace() || r == null) {
+            flush()
+        } else {
+            val existing = curRect
+            if (existing != null && kotlin.math.abs(r.centerY() - existing.centerY()) > 0.025f) {
+                flush()
+            }
+            buf.append(ch)
+            curRect = if (curRect == null) RectF(r) else RectF(curRect).apply { union(r) }
+        }
+    }
+    flush()
+    words
+}

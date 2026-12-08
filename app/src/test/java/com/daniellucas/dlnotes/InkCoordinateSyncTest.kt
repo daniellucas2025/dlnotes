@@ -97,4 +97,37 @@ class InkCoordinateSyncTest {
         )
         assertTrue("Borracha no celular deve acertar o grifo feito no tablet na posição escalada", remaining.isEmpty())
     }
+
+    @Test
+    fun wavyUnderline_generatesSmoothOscillatingSamples() {
+        val pts = listOf(InkPoint(0f, 100f, 0.5f), InkPoint(120f, 100f, 0.5f))
+        val samples = buildWavySampleOffsets(pts, amplitude = 4f, wavelength = 20f)
+        assertTrue(samples.size >= 20)
+        assertTrue(samples.any { it.y > 102f })
+        assertTrue(samples.any { it.y < 98f })
+    }
+
+    @Test
+    fun pdfTextSelection_mergesLinesExpandsSentenceAndBuildsAiUrls() {
+        val words = listOf(
+            PdfTextWord(0, "Art.", PdfNormRect(0.10f, 0.20f, 0.16f, 0.22f)),
+            PdfTextWord(1, "37.", PdfNormRect(0.17f, 0.20f, 0.22f, 0.22f)),
+            PdfTextWord(2, "A", PdfNormRect(0.24f, 0.20f, 0.26f, 0.22f)),
+            PdfTextWord(3, "administração", PdfNormRect(0.27f, 0.20f, 0.45f, 0.22f)),
+            PdfTextWord(4, "pública.", PdfNormRect(0.10f, 0.25f, 0.24f, 0.27f)),
+        )
+        assertEquals(3, findNearestPdfWordIndex(words, 0.35f, 0.21f))
+        val (s, e) = expandPdfSelectionToSentence(words, 3)
+        assertEquals(2, s)
+        assertEquals(4, e)
+
+        val sel = PdfTextSelection(0, words, s, e)
+        assertEquals("A administração pública.", sel.selectedText)
+        assertEquals(2, sel.lineRects.size)
+
+        assertTrue(buildPdfWebSearchUrl(PdfWebSearchProvider.CHATGPT, sel.selectedText).startsWith("https://chatgpt.com/?q="))
+        assertTrue(buildPdfWebSearchUrl(PdfWebSearchProvider.GEMINI, sel.selectedText).startsWith("https://gemini.google.com/app?q="))
+        assertTrue(buildPdfWebSearchUrl(PdfWebSearchProvider.GOOGLE, sel.selectedText).startsWith("https://www.google.com/search?q="))
+        assertTrue(buildPdfWebSearchUrl(PdfWebSearchProvider.BING, sel.selectedText).startsWith("https://www.bing.com/search?q="))
+    }
 }

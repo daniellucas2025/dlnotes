@@ -1,7 +1,7 @@
 {
-  "versionCode": 110,
-  "versionName": "1.0.26",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.26-Teste.apk",
+  "versionCode": 111,
+  "versionName": "1.0.27",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.27-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.26 — Alinhamento Exato de Grifos/Anotações entre Tablet e Celular + Sincronização Instantânea\n• Correção crítica de coordenadas de tinta: todos os grifos, marca-textos, fitas de estudo, formas e desenhos agora usam coordenadas normalizadas proporcionais à largura real da página — garantindo alinhamento exato na mesma frase entre tablet, celular e exportação PDF\n• Espaçamento vertical entre páginas proporcional à largura da folha, eliminando qualquer desvio acumulado em PDFs e cadernos longos\n• Sincronização Google Drive muito mais rápida (~2 segundos): verificação direta por ID em cache, mídia sincronizada apenas quando há arquivo novo ou faltante, auto-save em 450ms e checagem automática a cada 2,5s"
+  "changelog": "DL Notes v1.0.27 — Seleção de Texto em PDF com Busca Direta em IAs Gratuitas (⋮) + Marca-texto Sublinhado & Ondulado\n• Seleção direta de texto no PDF: pressione e segure qualquer palavra (e toque em outra ou use ◀ / Frase / ▶ para expandir) para Copiar, Grifar, Sublinhar, Sublinhar Ondulado, Riscar ou enviar para Flashcards com alinhamento exato nas linhas do PDF\n• Botão ⋮ (Pesquisar / Explicar com IA e Web) na barra de seleção do PDF: abre direto no navegador levando o trecho selecionado pronto para Gemini, ChatGPT, Perplexity, Google, Bing e Google Tradutor\n• Novos estilos no Marca-texto (modo Caneta/Pincel): Sublinhado reto e Sublinhado ondulado com ondas suaves para destacar trechos logo abaixo do texto, com fidelidade total também na exportação PDF"
 }

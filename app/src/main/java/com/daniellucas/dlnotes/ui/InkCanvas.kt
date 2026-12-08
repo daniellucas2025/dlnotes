@@ -193,8 +193,52 @@ enum class DrawShape(val label: String) {
 
 enum class StrokeLineStyle(val label: String) {
     SOLID("Contínuo"),
+    UNDERLINE("Sublinhado"),
+    WAVY("Ondulado"),
     DASHED("Tracejado"),
     DOTTED("Pontilhado"),
+}
+
+internal fun buildWavySampleOffsets(pts: List<InkPoint>, amplitude: Float, wavelength: Float): List<Offset> {
+    if (pts.size < 2) return pts.map { Offset(it.x, it.y) }
+    val safeWave = wavelength.coerceAtLeast(6f)
+    val step = (safeWave / 8f).coerceAtLeast(1.2f)
+    val out = ArrayList<Offset>(pts.size * 4)
+    var distAccum = 0f
+    var prevX = pts[0].x
+    var prevY = pts[0].y
+    out.add(Offset(prevX, prevY))
+    for (i in 1 until pts.size) {
+        val ax = pts[i - 1].x; val ay = pts[i - 1].y
+        val bx = pts[i].x; val by = pts[i].y
+        val dx = bx - ax; val dy = by - ay
+        val segLen = hypot(dx, dy)
+        if (segLen < 0.05f) continue
+        val nx = -dy / segLen
+        val ny = dx / segLen
+        val steps = (segLen / step).toInt().coerceIn(1, 200)
+        for (st in 1..steps) {
+            val t = st.toFloat() / steps.toFloat()
+            val px = ax + dx * t
+            val py = ay + dy * t
+            distAccum += segLen / steps.toFloat()
+            val waveOffset = sin((distAccum / safeWave) * (2.0 * PI)).toFloat() * amplitude
+            out.add(Offset(px + nx * waveOffset, py + ny * waveOffset))
+        }
+        prevX = bx; prevY = by
+    }
+    return out
+}
+
+internal fun buildWavyComposePath(pts: List<InkPoint>, amplitude: Float, wavelength: Float): Path {
+    val samples = buildWavySampleOffsets(pts, amplitude, wavelength)
+    return Path().apply {
+        if (samples.isEmpty()) return@apply
+        moveTo(samples[0].x, samples[0].y)
+        for (i in 1 until samples.size) {
+            lineTo(samples[i].x, samples[i].y)
+        }
+    }
 }
 
 val PenPalette = listOf(
@@ -1080,8 +1124,11 @@ fun InkCanvas(
                     if (p.y < minY) minY = p.y
                     if (p.y > maxY) maxY = p.y
                 }
-                val pad = s.width + 8f
-                val path = if (pts.size >= 2 && (s.pen.pressureGain <= 0.15f || pts.size <= 5)) {
+                val pad = s.width + 12f
+                val path = if (pts.size >= 2 && s.lineStyle == StrokeLineStyle.WAVY) {
+                    val effW = if (s.pen == PenType.HIGHLIGHTER) (s.width * 0.28f).coerceIn(2.0f, 7.0f) else s.width.coerceAtLeast(2.0f)
+                    buildWavyComposePath(pts, amplitude = (effW * 0.72f).coerceIn(2.0f, 6.5f), wavelength = (effW * 4.0f).coerceIn(10f, 28f))
+                } else if (pts.size >= 2 && (s.pen.pressureGain <= 0.15f || pts.size <= 5 || s.lineStyle == StrokeLineStyle.UNDERLINE)) {
                     Path().apply {
                         moveTo(pts[0].x, pts[0].y)
                         for (i in 1 until pts.size) {
@@ -1106,7 +1153,15 @@ fun InkCanvas(
     }
 
     fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInkStroke(s: InkStroke, cachedPath: Path? = null) {
-        val effAlpha = if (s.pen == PenType.TAPE && s.revealed) 0.14f else (s.pen.alpha * s.alpha).coerceIn(0.05f, 1f)
+        val isAccentUnderline = s.lineStyle == StrokeLineStyle.UNDERLINE || s.lineStyle == StrokeLineStyle.WAVY
+        val effAlpha = when {
+            s.pen == PenType.TAPE && s.revealed -> 0.14f
+            s.pen == PenType.HIGHLIGHTER && isAccentUnderline -> (s.alpha * 0.88f).coerceIn(0.25f, 0.96f)
+            else -> (s.pen.alpha * s.alpha).coerceIn(0.05f, 1f)
+        }
+        val effWidth = if (s.pen == PenType.HIGHLIGHTER && isAccentUnderline) {
+            (s.width * 0.28f).coerceIn(2.0f, 7.0f)
+        } else s.width
         val c = Color(s.color).copy(alpha = effAlpha)
         val pts = s.points
         // Destaque visual discreto para Audio Bookmarks (traços sincronizados com gravação de áudio)
@@ -1116,17 +1171,17 @@ fun InkCanvas(
             drawCircle(Color(0xFF0284C7).copy(alpha = 0.85f), radius = 3.2f, center = anchor)
         }
         if (pts.size == 1) {
-            drawCircle(c, radius = (s.width * 0.5f).coerceAtLeast(1.5f), center = Offset(pts[0].x, pts[0].y))
+            drawCircle(c, radius = (effWidth * 0.5f).coerceAtLeast(1.5f), center = Offset(pts[0].x, pts[0].y))
             return
         }
         val pathEffect = when (s.lineStyle) {
-            StrokeLineStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(s.width * 2.8f, s.width * 1.8f), 0f)
-            StrokeLineStyle.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(2f, (s.width * 2.1f).coerceAtLeast(8f)), 0f)
-            StrokeLineStyle.SOLID -> null
+            StrokeLineStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(effWidth * 2.8f, effWidth * 1.8f), 0f)
+            StrokeLineStyle.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(2f, (effWidth * 2.1f).coerceAtLeast(8f)), 0f)
+            StrokeLineStyle.SOLID, StrokeLineStyle.UNDERLINE, StrokeLineStyle.WAVY -> null
         }
         val strokeStyle = Stroke(
-            width = s.width,
-            cap = if (s.lineStyle == StrokeLineStyle.DOTTED) StrokeCap.Round else s.pen.cap,
+            width = effWidth,
+            cap = if (s.lineStyle == StrokeLineStyle.DOTTED || isAccentUnderline) StrokeCap.Round else s.pen.cap,
             join = StrokeJoin.Round,
             pathEffect = pathEffect
         )
@@ -1143,6 +1198,15 @@ fun InkCanvas(
                 )
                 drawPath(cachedPath, Color(s.color).copy(alpha = 0.55f), style = guide)
             }
+            return
+        }
+        if (s.lineStyle == StrokeLineStyle.WAVY) {
+            val wavy = buildWavyComposePath(
+                pts,
+                amplitude = (effWidth * 0.72f).coerceIn(2.0f, 6.5f),
+                wavelength = (effWidth * 4.0f).coerceIn(10f, 28f)
+            )
+            drawPath(wavy, c, style = strokeStyle)
             return
         }
         if (s.pen.pressureGain <= 0.15f || pts.size <= 5 || s.lineStyle != StrokeLineStyle.SOLID) {

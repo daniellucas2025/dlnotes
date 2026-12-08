@@ -1410,7 +1410,12 @@ suspend fun exportAndSharePdf(
             for (s in list) {
                 if (s.points.isEmpty()) continue
                 val rwScale = if (s.refWidth > 0f) pageW.toFloat() / s.refWidth else 1f
-                val baseAlpha = (s.pen.alpha * s.alpha * 255).toInt().coerceIn(15, 255)
+                val isAccentUnderline = s.lineStyle == StrokeLineStyle.UNDERLINE || s.lineStyle == StrokeLineStyle.WAVY
+                val effAlphaFloat = if (s.pen == PenType.HIGHLIGHTER && isAccentUnderline) (s.alpha * 0.88f).coerceIn(0.25f, 0.96f) else (s.pen.alpha * s.alpha)
+                val baseAlpha = (effAlphaFloat * 255).toInt().coerceIn(15, 255)
+                val effStrokeW = if (s.pen == PenType.HIGHLIGHTER && isAccentUnderline) {
+                    (s.width * 0.28f).coerceIn(2.0f, 7.0f) * rwScale
+                } else s.width * rwScale * 1.15f
                 if (s.filled && s.points.size >= 4) {
                     val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = s.color; style = Paint.Style.FILL
@@ -1426,13 +1431,28 @@ suspend fun exportAndSharePdf(
                     c.drawPath(path, fp)
                 }
                 val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = s.color; strokeWidth = s.width * rwScale * 1.15f; style = Paint.Style.STROKE
+                    color = s.color; strokeWidth = effStrokeW; style = Paint.Style.STROKE
                     strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
                     alpha = baseAlpha
                 }
-                for (i in 1 until s.points.size) {
-                    val a = s.points[i - 1]; val b = s.points[i]
-                    c.drawLine(a.x * rwScale * scaleX, (a.y * rwScale - yOffset) * scaleY, b.x * rwScale * scaleX, (b.y * rwScale - yOffset) * scaleY, sp)
+                if (s.lineStyle == StrokeLineStyle.WAVY && s.points.size >= 2) {
+                    val samples = buildWavySampleOffsets(
+                        s.points,
+                        amplitude = (effStrokeW / rwScale * 0.72f).coerceIn(2.0f, 6.5f),
+                        wavelength = (effStrokeW / rwScale * 4.0f).coerceIn(10f, 28f),
+                    )
+                    val path = android.graphics.Path().apply {
+                        moveTo(samples[0].x * rwScale * scaleX, (samples[0].y * rwScale - yOffset) * scaleY)
+                        for (i in 1 until samples.size) {
+                            lineTo(samples[i].x * rwScale * scaleX, (samples[i].y * rwScale - yOffset) * scaleY)
+                        }
+                    }
+                    c.drawPath(path, sp)
+                } else {
+                    for (i in 1 until s.points.size) {
+                        val a = s.points[i - 1]; val b = s.points[i]
+                        c.drawLine(a.x * rwScale * scaleX, (a.y * rwScale - yOffset) * scaleY, b.x * rwScale * scaleX, (b.y * rwScale - yOffset) * scaleY, sp)
+                    }
                 }
             }
         }
