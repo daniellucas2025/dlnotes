@@ -1409,6 +1409,7 @@ suspend fun exportAndSharePdf(
         fun drawInkList(c: android.graphics.Canvas, list: List<InkStroke>, yOffset: Float = 0f, scaleX: Float = 1f, scaleY: Float = 1f) {
             for (s in list) {
                 if (s.points.isEmpty()) continue
+                val rwScale = if (s.refWidth > 0f) pageW.toFloat() / s.refWidth else 1f
                 val baseAlpha = (s.pen.alpha * s.alpha * 255).toInt().coerceIn(15, 255)
                 if (s.filled && s.points.size >= 4) {
                     val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1416,22 +1417,22 @@ suspend fun exportAndSharePdf(
                         alpha = (baseAlpha * 0.30f).toInt().coerceIn(20, 120)
                     }
                     val path = android.graphics.Path().apply {
-                        moveTo(s.points[0].x * scaleX, (s.points[0].y - yOffset) * scaleY)
+                        moveTo(s.points[0].x * rwScale * scaleX, (s.points[0].y * rwScale - yOffset) * scaleY)
                         for (i in 1 until s.points.size) {
-                            lineTo(s.points[i].x * scaleX, (s.points[i].y - yOffset) * scaleY)
+                            lineTo(s.points[i].x * rwScale * scaleX, (s.points[i].y * rwScale - yOffset) * scaleY)
                         }
                         close()
                     }
                     c.drawPath(path, fp)
                 }
                 val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = s.color; strokeWidth = s.width * 1.15f; style = Paint.Style.STROKE
+                    color = s.color; strokeWidth = s.width * rwScale * 1.15f; style = Paint.Style.STROKE
                     strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
                     alpha = baseAlpha
                 }
                 for (i in 1 until s.points.size) {
                     val a = s.points[i - 1]; val b = s.points[i]
-                    c.drawLine(a.x * scaleX, (a.y - yOffset) * scaleY, b.x * scaleX, (b.y - yOffset) * scaleY, sp)
+                    c.drawLine(a.x * rwScale * scaleX, (a.y * rwScale - yOffset) * scaleY, b.x * rwScale * scaleX, (b.y * rwScale - yOffset) * scaleY, sp)
                 }
             }
         }

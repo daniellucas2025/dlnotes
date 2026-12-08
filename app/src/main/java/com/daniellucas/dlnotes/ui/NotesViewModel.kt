@@ -169,7 +169,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             }
             launch {
                 @OptIn(kotlinx.coroutines.FlowPreview::class)
-                autoSyncEvents.debounce(800L).collect {
+                autoSyncEvents.debounce(250L).collect {
                     val s = settings.value
                     if (s.syncEnabled && s.googleEmail != null) {
                         runCatching {

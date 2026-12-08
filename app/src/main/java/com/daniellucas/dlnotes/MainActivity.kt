@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
                         // Sincronização imediata ao abrir o app + verificação leve de metadados a cada 5s
                         vm.syncFastTick()
                         while (true) {
-                            kotlinx.coroutines.delay(5_000L)
+                            kotlinx.coroutines.delay(2_500L)
                             vm.syncFastTick()
                         }
                     }

@@ -321,6 +321,8 @@ val ColorPages: List<List<Int>> = listOf(
     listOf(0xFFFCA5A5.toInt(), 0xFFFDE047.toInt(), 0xFF86EFAC.toInt(), 0xFF67E8F9.toInt(), 0xFF93C5FD.toInt(), 0xFFD8B4FE.toInt(), 0xFF9CA3AF.toInt(), 0xFFFFFFFF.toInt()),
 )
 
+const val CANONICAL_INK_WIDTH = 1000f
+
 data class InkPoint(val x: Float, val y: Float, val p: Float)
 data class InkStroke(
     val pen: PenType,
@@ -332,7 +334,52 @@ data class InkStroke(
     val recordedAtMs: Long = -1L,
     val lineStyle: StrokeLineStyle = StrokeLineStyle.SOLID,
     val revealed: Boolean = false,
+    val refWidth: Float = 0f,
 )
+
+fun strokeScaleForCanvas(s: InkStroke, pageContentWidthPx: Float): Float =
+    if (s.refWidth > 0f && pageContentWidthPx > 0f) pageContentWidthPx / s.refWidth else 1f
+
+fun strokeOffsetXForCanvas(s: InkStroke, pageHorizontalInsetPx: Float): Float =
+    if (s.refWidth > 0f) pageHorizontalInsetPx else 0f
+
+fun strokePointToDoc(pt: InkPoint, s: InkStroke, pageContentWidthPx: Float, pageHorizontalInsetPx: Float): Offset {
+    val sc = strokeScaleForCanvas(s, pageContentWidthPx)
+    val ox = strokeOffsetXForCanvas(s, pageHorizontalInsetPx)
+    return Offset(pt.x * sc + ox, pt.y * sc)
+}
+
+fun docPointsToCanonicalStroke(
+    pen: PenType,
+    color: Int,
+    widthPx: Float,
+    docPoints: List<InkPoint>,
+    alpha: Float,
+    filled: Boolean,
+    recordedAtMs: Long,
+    lineStyle: StrokeLineStyle,
+    pageContentWidthPx: Float,
+    pageHorizontalInsetPx: Float,
+): InkStroke {
+    if (pageContentWidthPx <= 0f) {
+        return InkStroke(pen, color, widthPx, docPoints, alpha, filled, recordedAtMs, lineStyle, refWidth = 0f)
+    }
+    val invScale = CANONICAL_INK_WIDTH / pageContentWidthPx
+    val canonPts = docPoints.map { pt ->
+        InkPoint((pt.x - pageHorizontalInsetPx) * invScale, pt.y * invScale, pt.p)
+    }
+    return InkStroke(
+        pen = pen,
+        color = color,
+        width = (widthPx * invScale).coerceAtLeast(0.5f),
+        points = canonPts,
+        alpha = alpha,
+        filled = filled,
+        recordedAtMs = recordedAtMs,
+        lineStyle = lineStyle,
+        refWidth = CANONICAL_INK_WIDTH,
+    )
+}
 
 fun serializeStrokes(strokes: List<InkStroke>): String {
     if (strokes.isEmpty()) return ""
@@ -340,18 +387,18 @@ fun serializeStrokes(strokes: List<InkStroke>): String {
     for (s in strokes) {
         val pts = JSONArray()
         for (pt in s.points) pts.put(JSONArray().put(pt.x.toDouble()).put(pt.y.toDouble()).put(pt.p.toDouble()))
-        arr.put(
-            JSONObject()
-                .put("pen", s.pen.name)
-                .put("color", s.color)
-                .put("width", s.width.toDouble())
-                .put("alpha", s.alpha.toDouble())
-                .put("filled", s.filled)
-                .put("recMs", s.recordedAtMs)
-                .put("lineStyle", s.lineStyle.name)
-                .put("rev", s.revealed)
-                .put("pts", pts)
-        )
+        val obj = JSONObject()
+            .put("pen", s.pen.name)
+            .put("color", s.color)
+            .put("width", s.width.toDouble())
+            .put("alpha", s.alpha.toDouble())
+            .put("filled", s.filled)
+            .put("recMs", s.recordedAtMs)
+            .put("lineStyle", s.lineStyle.name)
+            .put("rev", s.revealed)
+            .put("pts", pts)
+        if (s.refWidth > 0f) obj.put("rw", s.refWidth.toDouble())
+        arr.put(obj)
     }
     return arr.toString()
 }
@@ -373,7 +420,20 @@ fun deserializeStrokes(json: String): List<InkStroke> {
                 }
                 if (pts.isNotEmpty()) {
                     val ls = runCatching { StrokeLineStyle.valueOf(o.optString("lineStyle", "SOLID")) }.getOrDefault(StrokeLineStyle.SOLID)
-                    add(InkStroke(pen, o.getInt("color"), o.getDouble("width").toFloat(), pts, o.optDouble("alpha", 1.0).toFloat(), o.optBoolean("filled", false), o.optLong("recMs", -1L), ls, o.optBoolean("rev", false)))
+                    add(
+                        InkStroke(
+                            pen = pen,
+                            color = o.getInt("color"),
+                            width = o.getDouble("width").toFloat(),
+                            points = pts,
+                            alpha = o.optDouble("alpha", 1.0).toFloat(),
+                            filled = o.optBoolean("filled", false),
+                            recordedAtMs = o.optLong("recMs", -1L),
+                            lineStyle = ls,
+                            revealed = o.optBoolean("rev", false),
+                            refWidth = o.optDouble("rw", 0.0).toFloat(),
+                        )
+                    )
                 }
             }
         }
@@ -509,7 +569,12 @@ private fun recognizeSnapShape(pts: List<InkPoint>): List<InkPoint>? {
     return null
 }
 
-private fun isStrikeThroughEraseGesture(pts: List<InkPoint>, existing: List<InkStroke>): Boolean {
+private fun isStrikeThroughEraseGesture(
+    pts: List<InkPoint>,
+    existing: List<InkStroke>,
+    pageContentWidthPx: Float = 0f,
+    pageHorizontalInsetPx: Float = 0f,
+): Boolean {
     if (pts.size < 3 || existing.isEmpty()) return false
     var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
     var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
@@ -524,21 +589,32 @@ private fun isStrikeThroughEraseGesture(pts: List<InkPoint>, existing: List<InkS
     val dy = maxY - minY
     if (dx < 36f || dy > 28f || pathLen > dx * 1.28f) return false
     val hitRect = Rect(minX - 6f, minY - 12f, maxX + 6f, maxY + 12f)
-    return existing.any { s -> s.points.any { p -> hitRect.contains(Offset(p.x, p.y)) } }
+    return existing.any { s ->
+        s.points.any { p -> hitRect.contains(strokePointToDoc(p, s, pageContentWidthPx, pageHorizontalInsetPx)) }
+    }
 }
 
-private fun strokesBounds(strokes: List<InkStroke>, indices: Set<Int>): Rect? {
+private fun strokesBounds(
+    strokes: List<InkStroke>,
+    indices: Set<Int>,
+    pageContentWidthPx: Float = 0f,
+    pageHorizontalInsetPx: Float = 0f,
+): Rect? {
     var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE
     var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
     var any = false
     for (idx in indices) {
         val s = strokes.getOrNull(idx) ?: continue
+        val sc = strokeScaleForCanvas(s, pageContentWidthPx)
+        val ox = strokeOffsetXForCanvas(s, pageHorizontalInsetPx)
         for (p in s.points) {
+            val dx = p.x * sc + ox
+            val dy = p.y * sc
             any = true
-            if (p.x < minX) minX = p.x
-            if (p.y < minY) minY = p.y
-            if (p.x > maxX) maxX = p.x
-            if (p.y > maxY) maxY = p.y
+            if (dx < minX) minX = dx
+            if (dy < minY) minY = dy
+            if (dx > maxX) maxX = dx
+            if (dy > maxY) maxY = dy
         }
     }
     return if (!any) null else Rect(minX - 10f, minY - 10f, maxX + 10f, maxY + 10f)
@@ -589,6 +665,8 @@ fun InkCanvas(
     onToggleTapeAt: (Float, Float) -> Boolean = { _, _ -> false },
     onTapAudioStroke: ((Long) -> Unit)? = null,
     rulerState: VirtualRulerState? = null,
+    pageHorizontalInsetPx: Float = 0f,
+    onPageContentWidthChange: (Float) -> Unit = {},
     onAddStroke: (InkStroke) -> Unit,
     onEraseAt: (Float, Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -596,6 +674,10 @@ fun InkCanvas(
     val active = remember { ArrayList<InkPoint>(256) }
     var activeTick by remember { mutableIntStateOf(0) }
     val view = androidx.compose.ui.platform.LocalView.current
+    var canvasWidthPx by remember { mutableFloatStateOf(0f) }
+    val pageContentWidthPx = if (canvasWidthPx > 0f) (canvasWidthPx - 2f * pageHorizontalInsetPx).coerceAtLeast(100f) else 0f
+    val curPageContentWidthPx by rememberUpdatedState(pageContentWidthPx)
+    val curPageInsetPx by rememberUpdatedState(pageHorizontalInsetPx)
     var activePen by remember { mutableStateOf(pen) }
     var shapeStart by remember { mutableStateOf<Offset?>(null) }
     var shapeEnd by remember { mutableStateOf<Offset?>(null) }
@@ -643,15 +725,24 @@ fun InkCanvas(
         }
     }
 
-    val selectionBounds = remember(selectedIndices, strokes.size) {
-        if (selectedIndices.isEmpty()) null else strokesBounds(strokes, selectedIndices)
+    val selectionBounds = remember(selectedIndices, strokes.size, pageContentWidthPx, pageHorizontalInsetPx) {
+        if (selectedIndices.isEmpty()) null else strokesBounds(strokes, selectedIndices, pageContentWidthPx, pageHorizontalInsetPx)
     }
     LaunchedEffect(selectionBounds, scrollOffsetY) {
         onSelectionBoundsChange(selectionBounds?.translate(0f, -scrollOffsetY))
     }
 
+    val sizedModifier = modifier.onSizeChanged { sz ->
+        if (sz.width > 0) {
+            val w = sz.width.toFloat()
+            if (canvasWidthPx != w) {
+                canvasWidthPx = w
+                onPageContentWidthChange((w - 2f * pageHorizontalInsetPx).coerceAtLeast(100f))
+            }
+        }
+    }
     val hasAnyTape = strokes.any { it.pen == PenType.TAPE }
-    val baseModifier = if (!enabled && !hasAnyTape) modifier else modifier.pointerInteropFilter { ev ->
+    val baseModifier = if (!enabled && !hasAnyTape) sizedModifier else sizedModifier.pointerInteropFilter { ev ->
         var stylusIdx = -1
         for (i in 0 until ev.pointerCount) {
             val t = ev.getToolType(i)
@@ -669,7 +760,7 @@ fun InkCanvas(
             val fy = (ev.getY(idx0) - pan.y) / fz + curScrollY
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    val hit = strokes.any { s -> isPointNearTapeStroke(s, fx, fy) }
+                    val hit = strokes.any { s -> isPointNearTapeStroke(s, fx, fy, pageContentWidthPx = curPageContentWidthPx, pageHorizontalInsetPx = curPageInsetPx) }
                     if (!hit) return@pointerInteropFilter false
                     fingerTapeDown = Offset(fx, fy); fingerTapeAt = System.currentTimeMillis()
                     return@pointerInteropFilter true
@@ -845,20 +936,29 @@ fun InkCanvas(
                     val r0 = lassoRectStart; val r1 = lassoRectEnd
                     if (r0 != null && r1 != null) {
                         val selRect = Rect(minOf(r0.x, r1.x), minOf(r0.y, r1.y), maxOf(r0.x, r1.x), maxOf(r0.y, r1.y))
+                        val pw = curPageContentWidthPx; val ins = curPageInsetPx
                         val picked = strokes.indices.filter { idx ->
-                            val pts = strokes[idx].points
-                            if (lassoIncludePartial) pts.any { pt -> selRect.contains(Offset(pt.x, pt.y)) }
-                            else pts.isNotEmpty() && pts.all { pt -> selRect.contains(Offset(pt.x, pt.y)) }
+                            val s = strokes[idx]
+                            val pts = s.points
+                            if (lassoIncludePartial) pts.any { pt -> selRect.contains(strokePointToDoc(pt, s, pw, ins)) }
+                            else pts.isNotEmpty() && pts.all { pt -> selRect.contains(strokePointToDoc(pt, s, pw, ins)) }
                         }.toSet()
                         onSelectStrokes(picked)
                     }
                     lassoRectStart = null; lassoRectEnd = null
                 } else if (activePen == PenType.LASSO && active.size >= 3) {
                     val poly = active.toList()
+                    val pw = curPageContentWidthPx; val ins = curPageInsetPx
                     val picked = strokes.indices.filter { idx ->
-                        val pts = strokes[idx].points
-                        if (lassoIncludePartial) pts.any { pt -> pointInPolygon(pt.x, pt.y, poly) }
-                        else pts.isNotEmpty() && pts.all { pt -> pointInPolygon(pt.x, pt.y, poly) }
+                        val s = strokes[idx]
+                        val pts = s.points
+                        if (lassoIncludePartial) pts.any { pt ->
+                            val dp = strokePointToDoc(pt, s, pw, ins)
+                            pointInPolygon(dp.x, dp.y, poly)
+                        } else pts.isNotEmpty() && pts.all { pt ->
+                            val dp = strokePointToDoc(pt, s, pw, ins)
+                            pointInPolygon(dp.x, dp.y, poly)
+                        }
                     }.toSet()
                     onSelectStrokes(picked)
                     active.clear()
@@ -882,7 +982,13 @@ fun InkCanvas(
                         val pts = buildShapePoints(effectiveShape, s0.x, s0.y, s1.x, s1.y)
                         val shouldFill = (effectiveShape == DrawShape.RECT || effectiveShape == DrawShape.OVAL) &&
                             (shapeFill || activePen == PenType.HIGHLIGHTER)
-                        onAddStroke(InkStroke(activePen, color, width, pts, alpha, filled = shouldFill, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle))
+                        onAddStroke(
+                            docPointsToCanonicalStroke(
+                                activePen, color, width, pts, alpha,
+                                filled = shouldFill, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle,
+                                pageContentWidthPx = curPageContentWidthPx, pageHorizontalInsetPx = curPageInsetPx
+                            )
+                        )
                     } else if (s0 != null && onToggleTapeAt(s0.x, s0.y)) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
@@ -894,16 +1000,26 @@ fun InkCanvas(
                         active.clear()
                     } else if (isTap && onTapAudioStroke != null && active.isNotEmpty()) {
                         val tx = active.first().x; val ty = active.first().y
+                        val pw = curPageContentWidthPx; val ins = curPageInsetPx
                         val audioHit = strokes.lastOrNull { s ->
-                            s.recordedAtMs >= 0L && s.points.any { p -> hypot(p.x - tx, p.y - ty) <= 24f }
+                            s.recordedAtMs >= 0L && s.points.any { p ->
+                                val dp = strokePointToDoc(p, s, pw, ins)
+                                hypot(dp.x - tx, dp.y - ty) <= 24f
+                            }
                         }
                         if (audioHit != null) {
                             onTapAudioStroke(audioHit.recordedAtMs)
                             active.clear()
                         } else {
-                            onAddStroke(InkStroke(activePen, color, width, active.toList(), alpha, filled = false, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle))
+                            onAddStroke(
+                                docPointsToCanonicalStroke(
+                                    activePen, color, width, active.toList(), alpha,
+                                    filled = false, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle,
+                                    pageContentWidthPx = curPageContentWidthPx, pageHorizontalInsetPx = curPageInsetPx
+                                )
+                            )
                         }
-                    } else if (scribbleToErase && !wasSnapped && effectiveShape == DrawShape.FREE && activePen != PenType.TAPE && isStrikeThroughEraseGesture(active, strokes)) {
+                    } else if (scribbleToErase && !wasSnapped && effectiveShape == DrawShape.FREE && activePen != PenType.TAPE && isStrikeThroughEraseGesture(active, strokes, curPageContentWidthPx, curPageInsetPx)) {
                         var mnX = Float.MAX_VALUE; var mnY = Float.MAX_VALUE
                         var mxX = -Float.MAX_VALUE; var mxY = -Float.MAX_VALUE
                         for (pt in active) {
@@ -926,7 +1042,13 @@ fun InkCanvas(
                                 add(active.last())
                             }
                         } else active.toList()
-                        onAddStroke(InkStroke(activePen, color, width, finalPts, alpha, filled = shouldFill, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle))
+                        onAddStroke(
+                            docPointsToCanonicalStroke(
+                                activePen, color, width, finalPts, alpha,
+                                filled = shouldFill, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle,
+                                pageContentWidthPx = curPageContentWidthPx, pageHorizontalInsetPx = curPageInsetPx
+                            )
+                        )
                     }
                     active.clear()
                 }
@@ -1065,8 +1187,23 @@ fun InkCanvas(
                 translate(left = 0f, top = -scrollOffsetY)
             }) {
                 for (cs in cachedStrokes) {
-                    if (cs.maxY >= viewTop && cs.minY <= viewBottom && cs.maxX >= viewLeft && cs.minX <= viewRight) {
-                        drawInkStroke(cs.stroke, cs.path)
+                    val sc = strokeScaleForCanvas(cs.stroke, pageContentWidthPx)
+                    val ox = strokeOffsetXForCanvas(cs.stroke, pageHorizontalInsetPx)
+                    val dMinX = cs.minX * sc + ox
+                    val dMaxX = cs.maxX * sc + ox
+                    val dMinY = cs.minY * sc
+                    val dMaxY = cs.maxY * sc
+                    if (dMaxY >= viewTop && dMinY <= viewBottom && dMaxX >= viewLeft && dMinX <= viewRight) {
+                        if (cs.stroke.refWidth > 0f && pageContentWidthPx > 0f) {
+                            withTransform({
+                                translate(left = ox, top = 0f)
+                                scale(scaleX = sc, scaleY = sc, pivot = Offset.Zero)
+                            }) {
+                                drawInkStroke(cs.stroke, cs.path)
+                            }
+                        } else {
+                            drawInkStroke(cs.stroke, cs.path)
+                        }
                     }
                 }
                 if (selectionBounds != null) {
@@ -1185,11 +1322,22 @@ internal fun straightenSelectedStrokes(strokes: List<InkStroke>, selectedIndices
     }
 }
 
-internal fun isPointNearTapeStroke(s: InkStroke, x: Float, y: Float, extraMargin: Float = 20f): Boolean {
+internal fun isPointNearTapeStroke(
+    s: InkStroke,
+    x: Float,
+    y: Float,
+    extraMargin: Float = 20f,
+    pageContentWidthPx: Float = 0f,
+    pageHorizontalInsetPx: Float = 0f,
+): Boolean {
     if (s.pen != PenType.TAPE || s.points.isEmpty()) return false
-    val threshold = s.width * 0.65f + extraMargin
+    val sc = strokeScaleForCanvas(s, pageContentWidthPx)
+    val ox = strokeOffsetXForCanvas(s, pageHorizontalInsetPx)
+    val lx = (x - ox) / sc
+    val ly = y / sc
+    val threshold = s.width * 0.65f + (extraMargin / sc)
     if (s.points.size == 1) {
-        return hypot(s.points[0].x - x, s.points[0].y - y) <= threshold
+        return hypot(s.points[0].x - lx, s.points[0].y - ly) <= threshold
     }
     for (i in 1 until s.points.size) {
         val a = s.points[i - 1]
@@ -1197,10 +1345,10 @@ internal fun isPointNearTapeStroke(s: InkStroke, x: Float, y: Float, extraMargin
         val dx = b.x - a.x
         val dy = b.y - a.y
         val len2 = dx * dx + dy * dy
-        val t = if (len2 <= 0.0001f) 0f else (((x - a.x) * dx + (y - a.y) * dy) / len2).coerceIn(0f, 1f)
+        val t = if (len2 <= 0.0001f) 0f else (((lx - a.x) * dx + (ly - a.y) * dy) / len2).coerceIn(0f, 1f)
         val px = a.x + t * dx
         val py = a.y + t * dy
-        if (hypot(x - px, y - py) <= threshold) return true
+        if (hypot(lx - px, ly - py) <= threshold) return true
     }
     return false
 }
@@ -1212,45 +1360,55 @@ fun eraseHitTest(
     radius: Float = 26f,
     areaMode: Boolean = false,
     highlighterOnly: Boolean = false,
+    pageContentWidthPx: Float = 0f,
+    pageHorizontalInsetPx: Float = 0f,
 ): List<InkStroke> {
     if (areaMode) {
         return strokes.filterNot { s ->
             if (highlighterOnly && s.pen != PenType.HIGHLIGHTER) return@filterNot false
-            val hitR = radius + s.width * 0.5f
+            val sc = strokeScaleForCanvas(s, pageContentWidthPx)
+            val ox = strokeOffsetXForCanvas(s, pageHorizontalInsetPx)
+            val lx = (x - ox) / sc
+            val ly = y / sc
+            val hitR = (radius / sc) + s.width * 0.5f
             val pts = s.points
-            if (pts.any { hypot(it.x - x, it.y - y) <= hitR }) return@filterNot true
+            if (pts.any { hypot(it.x - lx, it.y - ly) <= hitR }) return@filterNot true
             for (i in 1 until pts.size) {
                 val ax = pts[i - 1].x; val ay = pts[i - 1].y
                 val bx = pts[i].x; val by = pts[i].y
                 val dx = bx - ax; val dy = by - ay
                 val len2 = dx * dx + dy * dy
-                val t = if (len2 > 0.001f) (((x - ax) * dx + (y - ay) * dy) / len2).coerceIn(0f, 1f) else 0f
+                val t = if (len2 > 0.001f) (((lx - ax) * dx + (ly - ay) * dy) / len2).coerceIn(0f, 1f) else 0f
                 val px = ax + t * dx; val py = ay + t * dy
-                if (hypot(px - x, py - y) <= hitR) return@filterNot true
+                if (hypot(px - lx, py - ly) <= hitR) return@filterNot true
             }
             false
         }
     }
     val out = ArrayList<InkStroke>(strokes.size + 4)
-    val stepPx = 4f
     for (s in strokes) {
         if (highlighterOnly && s.pen != PenType.HIGHLIGHTER) {
             out.add(s)
             continue
         }
-        val hitR = radius + s.width * 0.25f
+        val sc = strokeScaleForCanvas(s, pageContentWidthPx)
+        val ox = strokeOffsetXForCanvas(s, pageHorizontalInsetPx)
+        val lx = (x - ox) / sc
+        val ly = y / sc
+        val stepPx = 4f / sc
+        val hitR = (radius / sc) + s.width * 0.25f
         val pts = s.points
         if (pts.isEmpty()) continue
         var anySegmentClose = false
         for (i in pts.indices) {
-            if (hypot(pts[i].x - x, pts[i].y - y) <= hitR) { anySegmentClose = true; break }
+            if (hypot(pts[i].x - lx, pts[i].y - ly) <= hitR) { anySegmentClose = true; break }
             if (i > 0) {
                 val ax = pts[i - 1].x; val ay = pts[i - 1].y
                 val bx = pts[i].x; val by = pts[i].y
                 val dx = bx - ax; val dy = by - ay
                 val len2 = dx * dx + dy * dy
-                val t = if (len2 > 0.001f) (((x - ax) * dx + (y - ay) * dy) / len2).coerceIn(0f, 1f) else 0f
-                if (hypot(ax + t * dx - x, ay + t * dy - y) <= hitR) { anySegmentClose = true; break }
+                val t = if (len2 > 0.001f) (((lx - ax) * dx + (ly - ay) * dy) / len2).coerceIn(0f, 1f) else 0f
+                if (hypot(ax + t * dx - lx, ay + t * dy - ly) <= hitR) { anySegmentClose = true; break }
             }
         }
         if (!anySegmentClose) {
@@ -1261,7 +1419,7 @@ fun eraseHitTest(
         for (i in pts.indices) {
             if (i == 0) {
                 val p = pts[0]
-                if (hypot(p.x - x, p.y - y) > hitR) chunk.add(p)
+                if (hypot(p.x - lx, p.y - ly) > hitR) chunk.add(p)
                 continue
             }
             val a = pts[i - 1]; val b = pts[i]
@@ -1272,7 +1430,7 @@ fun eraseHitTest(
                 val px = a.x + (b.x - a.x) * t
                 val py = a.y + (b.y - a.y) * t
                 val pp = a.p + (b.p - a.p) * t
-                if (hypot(px - x, py - y) <= hitR) {
+                if (hypot(px - lx, py - ly) <= hitR) {
                     if (chunk.isNotEmpty()) {
                         out.add(s.copy(points = chunk))
                         chunk = ArrayList()

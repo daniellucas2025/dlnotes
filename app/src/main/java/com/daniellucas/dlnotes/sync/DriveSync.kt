@@ -116,13 +116,17 @@ object DriveSync {
             val db = NotesDb.get(ctx)
             val prefs = ctx.getSharedPreferences("dlnotes_sync_meta", Context.MODE_PRIVATE)
 
+            val cachedBackupId = prefs.getString("backup_file_id", "") ?: ""
             val remoteMeta = try {
-                findBackupFileMeta(token)
+                fetchBackupMetaFast(token, cachedBackupId)
             } catch (e: Exception) {
                 if (e.message?.contains("401") == true) {
                     token = getValidToken(ctx, forceRefresh = true)
-                    findBackupFileMeta(token)
+                    fetchBackupMetaFast(token, cachedBackupId)
                 } else throw e
+            }
+            if (remoteMeta != null && remoteMeta.id != cachedBackupId) {
+                prefs.edit().putString("backup_file_id", remoteMeta.id).apply()
             }
 
             val lastRemoteMod = prefs.getString("last_remote_mod", "") ?: ""
@@ -200,11 +204,12 @@ object DriveSync {
                 }
                 prefs.edit()
                     .putString("last_backup_hash", payloadHash)
+                    .putString("backup_file_id", updatedMeta?.id ?: remoteMeta?.id ?: cachedBackupId)
                     .putString("last_remote_mod", updatedMeta?.modifiedTime ?: lastRemoteMod)
                     .putString("last_remote_md5", updatedMeta?.md5Checksum ?: lastRemoteMd5)
                     .apply()
                 uploaded = true
-            } else if (remoteChanged && remoteMeta != null) {
+            } else if (remoteChanged) {
                 prefs.edit()
                     .putString("last_remote_mod", remoteMeta.modifiedTime)
                     .putString("last_remote_md5", remoteMeta.md5Checksum)
@@ -212,13 +217,14 @@ object DriveSync {
             }
             syncProgress.value = 60
 
-            // Sincroniza mídia (PDFs/imagens/áudios/capas) apenas quando houve alteração de anexos ou mudança remota
+            // Sincroniza mídia (PDFs/imagens/áudios/capas) SOMENTE quando algum arquivo de mídia mudou ou falta localmente
             val localMediaKeys = collectReferencedLocalFiles(ctx, localNotes.values)
+            val anyMediaMissingLocally = localMediaKeys.values.any { !it.exists() }
             val mediaManifestHash = sha256Hex(localMediaKeys.entries.sortedBy { it.key }.joinToString("|") { (k, f) ->
                 "$k:${if (f.exists()) f.length() else -1L}"
             })
             val lastMediaHash = prefs.getString("last_media_hash", "") ?: ""
-            if (forceFullMediaCheck || remoteChanged || uploaded || mediaManifestHash != lastMediaHash) {
+            if (forceFullMediaCheck || anyMediaMissingLocally || mediaManifestHash != lastMediaHash) {
                 runCatching { syncMediaFiles(ctx, token, localNotes.values) }
                 prefs.edit().putString("last_media_hash", mediaManifestHash).apply()
                 mediaSyncTick.value = System.currentTimeMillis()
@@ -290,6 +296,26 @@ object DriveSync {
         } else {
             bytes.toString(Charsets.UTF_8)
         }
+    }
+
+    private fun fetchBackupMetaFast(token: String, cachedId: String): RemoteFileMeta? {
+        if (cachedId.isNotBlank()) {
+            val direct = runCatching {
+                val resp = http(
+                    "https://www.googleapis.com/drive/v3/files/$cachedId?fields=id,modifiedTime,md5Checksum,trashed",
+                    "GET",
+                    token
+                )
+                val o = JSONObject(resp)
+                if (o.optBoolean("trashed", false)) null
+                else RemoteFileMeta(o.getString("id"), o.optString("modifiedTime", ""), o.optString("md5Checksum", ""))
+            }.getOrElse { e ->
+                if (e.message?.contains("401") == true) throw e
+                null
+            }
+            if (direct != null) return direct
+        }
+        return findBackupFileMeta(token)
     }
 
     private fun downloadJson(token: String, fileId: String): JSONObject {

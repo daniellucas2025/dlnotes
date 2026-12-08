@@ -1,7 +1,7 @@
 {
-  "versionCode": 109,
-  "versionName": "1.0.25",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.25-Teste.apk",
+  "versionCode": 110,
+  "versionName": "1.0.26",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.26-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.25 — Barra Móvel Refinada, Favoritos de Canetas Redesenhados e Persistência Total\n• Barra móvel no celular ajustada com precisão: exibe exatamente 9 ícones fixos até a Fita de Estudo sem vazar ícones extras (demais ferramentas aparecem ao deslizar lateralmente); no tablet, espaçamento ampliado para leitura ainda mais confortável\n• Favoritos de canetas e marca-textos totalmente redesenhados: 1 único ícone de estrela na barra abre a bandeja visual com miniatura real da ponta, cor e espessura em px, opção '+ Salvar atual', remoção por toque longo e botão de fixar na tela\n• Todas as configurações personalizadas (posição da barra móvel, favoritos, cores, espessuras e ordem dos ícones) são preservadas automaticamente ao atualizar o app\n• Telemetria anônima diária leve para acompanhamento de instalações e uso ativo"
+  "changelog": "DL Notes v1.0.26 — Alinhamento Exato de Grifos/Anotações entre Tablet e Celular + Sincronização Instantânea\n• Correção crítica de coordenadas de tinta: todos os grifos, marca-textos, fitas de estudo, formas e desenhos agora usam coordenadas normalizadas proporcionais à largura real da página — garantindo alinhamento exato na mesma frase entre tablet, celular e exportação PDF\n• Espaçamento vertical entre páginas proporcional à largura da folha, eliminando qualquer desvio acumulado em PDFs e cadernos longos\n• Sincronização Google Drive muito mais rápida (~2 segundos): verificação direta por ID em cache, mídia sincronizada apenas quando há arquivo novo ou faltante, auto-save em 450ms e checagem automática a cada 2,5s"
 }

@@ -734,10 +734,11 @@ fun EditorScreen(
         )
     }
 
-    // Auto-save contínuo enquanto desenha ou digita (1.2s após a última alteração) para sincronizar em segundos com outros aparelhos
-    LaunchedEffect(n.id, strokes.size, attachments.size, rich.annotatedString.text, n.title, n.paper, n.color) {
+    // Auto-save contínuo enquanto desenha ou digita (450ms após a última alteração) para sincronizar quase em tempo real
+    var strokeMutationTick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(n.id, strokes.size, strokeMutationTick, attachments.size, rich.annotatedString.text, n.title, n.paper, n.color) {
         if (!settings.autoSave) return@LaunchedEffect
-        kotlinx.coroutines.delay(1200L)
+        kotlinx.coroutines.delay(450L)
         if (hasRealChanges()) {
             val snap = current()
             val stamped = snap.copy(updatedAt = System.currentTimeMillis())
@@ -3655,17 +3656,17 @@ fun EditorScreen(
                             val pageBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                             val notePageBg = resolveNotePageBg(n.color, MaterialTheme.colorScheme.surface)
                             val pagedModifier = Modifier
-                                .padding(vertical = 6.dp)
                                 .layout { measurable, constraints ->
-                                    // Folhas dimensionadas como múltiplos inteiros da página (A4/A5/Carta), para que o papel role junto com o texto e traços S Pen!
+                                    // Folhas dimensionadas como múltiplos inteiros da página (A4/A5/Carta) com espaçamento vertical proporcional à largura
                                     val w = constraints.maxWidth
+                                    val padV = (w * 0.005f).roundToInt().coerceAtLeast(2)
                                     val pageH = (w / headerPageAspect).toInt().coerceAtLeast(1)
                                     val p = measurable.measure(constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
                                     val minPages = 1
                                     val n = ((p.height + pageH - 1) / pageH).coerceAtLeast(minPages)
                                     val h = n * pageH
                                     val pp = if (p.height == h) p else measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
-                                    layout(w, h) { pp.place(0, 0) }
+                                    layout(w, h + padV * 2) { pp.place(0, padV) }
                                 }
                                 .clip(MaterialTheme.shapes.small)
                                 .background(notePageBg)
@@ -3812,7 +3813,11 @@ fun EditorScreen(
                             Box(
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
+                                    .layout { measurable, constraints ->
+                                        val padV = (constraints.maxWidth * 0.005f).roundToInt().coerceAtLeast(2)
+                                        val p = measurable.measure(constraints)
+                                        layout(p.width, p.height + padV * 2) { p.place(0, padV) }
+                                    }
                                     .onSizeChanged {
                                         onMeasured(it)
                                         if (it.width > 0 && it.height > 0) pageBoxSize = it
@@ -4204,7 +4209,11 @@ fun EditorScreen(
                                     border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = if (settings.pageStyle == PageStyle.PAGES) 6.dp else 4.dp)
+                                        .layout { measurable, constraints ->
+                                            val padV = (constraints.maxWidth * 0.005f).roundToInt().coerceAtLeast(2)
+                                            val p = measurable.measure(constraints)
+                                            layout(p.width, p.height + padV * 2) { p.place(0, padV) }
+                                        }
                                         .aspectRatio(pageAspect)
                                         .onSizeChanged {
                                             if (it.width > 0 && it.height > 0) subPageSize = it
@@ -4281,6 +4290,8 @@ fun EditorScreen(
                     }
                 }
                 // Camada de desenho S Pen fora do graphicsLayer para alinhamento 1:1 com a ponta da S Pen em qualquer zoom
+                val inkHorizontalInsetPx = with(LocalDensity.current) { 8.dp.toPx() }
+                var inkPageContentWidthPx by remember { mutableFloatStateOf(0f) }
                 InkCanvas(
                     strokes = strokes,
                     enabled = (mode == EditorMode.PEN && !readOnlyPanMode) || (mode == EditorMode.READ && readLaserActive && activePen == PenType.LASER),
@@ -4305,28 +4316,40 @@ fun EditorScreen(
                         { ms -> AudioBookmarkBus.seekRequestMs.value = ms }
                     } else null,
                     rulerState = virtualRulerState,
+                    pageHorizontalInsetPx = inkHorizontalInsetPx,
+                    onPageContentWidthChange = { inkPageContentWidthPx = it },
                     onEraseInBounds = { minX, minY, maxX, maxY ->
                         val r = Rect(minX, minY, maxX, maxY)
-                        val kept = strokes.filterNot { s -> s.points.any { p -> r.contains(Offset(p.x, p.y)) } }
-                        if (kept.size != strokes.size) { strokes.clear(); strokes.addAll(kept) }
+                        val kept = strokes.filterNot { s ->
+                            s.points.any { p -> r.contains(strokePointToDoc(p, s, inkPageContentWidthPx, inkHorizontalInsetPx)) }
+                        }
+                        if (kept.size != strokes.size) { strokes.clear(); strokes.addAll(kept); strokeMutationTick++ }
                     },
                     onToggleTapeAt = { tx, ty ->
-                        val hitIdx = strokes.indexOfLast { s -> isPointNearTapeStroke(s, tx, ty) }
+                        val hitIdx = strokes.indexOfLast { s ->
+                            isPointNearTapeStroke(s, tx, ty, pageContentWidthPx = inkPageContentWidthPx, pageHorizontalInsetPx = inkHorizontalInsetPx)
+                        }
                         if (hitIdx >= 0) {
                             strokes[hitIdx] = strokes[hitIdx].copy(revealed = !strokes[hitIdx].revealed)
+                            strokeMutationTick++
                             true
                         } else false
                     },
                     onMoveSelected = { dx, dy ->
                         selectedStrokeIndices.forEach { idx ->
                             val s = strokes.getOrNull(idx) ?: return@forEach
-                            strokes[idx] = s.copy(points = s.points.map { it.copy(x = it.x + dx, y = it.y + dy) })
+                            val sc = strokeScaleForCanvas(s, inkPageContentWidthPx)
+                            strokes[idx] = s.copy(points = s.points.map { it.copy(x = it.x + dx / sc, y = it.y + dy / sc) })
                         }
+                        strokeMutationTick++
                     },
-                    onAddStroke = { strokes.add(it); redoStack.clear() },
+                    onAddStroke = { strokes.add(it); redoStack.clear(); strokeMutationTick++ },
                     onEraseAt = { x, y ->
-                        val kept = eraseHitTest(strokes, x, y, eraserRadius, eraserAreaMode, eraseHighlighterOnly)
-                        if (kept != strokes) { strokes.clear(); strokes.addAll(kept) }
+                        val kept = eraseHitTest(
+                            strokes, x, y, eraserRadius, eraserAreaMode, eraseHighlighterOnly,
+                            pageContentWidthPx = inkPageContentWidthPx, pageHorizontalInsetPx = inkHorizontalInsetPx
+                        )
+                        if (kept != strokes) { strokes.clear(); strokes.addAll(kept); strokeMutationTick++ }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -4346,10 +4369,14 @@ fun EditorScreen(
                                         val deltaDocY = dy / zoom.coerceAtLeast(0.1f)
                                         for (i in strokes.indices) {
                                             val s = strokes[i]
-                                            if (s.points.any { it.y >= cutDocY }) {
-                                                strokes[i] = s.copy(points = s.points.map { pt -> pt.copy(y = (pt.y + deltaDocY).coerceAtLeast(0f)) })
+                                            val sc = strokeScaleForCanvas(s, inkPageContentWidthPx)
+                                            val cutLocalY = cutDocY / sc
+                                            val deltaLocalY = deltaDocY / sc
+                                            if (s.points.any { it.y >= cutLocalY }) {
+                                                strokes[i] = s.copy(points = s.points.map { pt -> pt.copy(y = (pt.y + deltaLocalY).coerceAtLeast(0f)) })
                                             }
                                         }
+                                        strokeMutationTick++
                                         insertSpaceLineY = (insertSpaceLineY + dy).coerceIn(80f, 1600f)
                                     }
                                 }
