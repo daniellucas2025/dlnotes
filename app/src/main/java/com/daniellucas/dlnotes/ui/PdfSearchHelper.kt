@@ -427,25 +427,28 @@ data class PdfTextSelection(
 }
 
 enum class PdfWebSearchProvider(val label: String, val badge: String) {
-    GEMINI("Gemini (IA)", "IA"),
-    CHATGPT("ChatGPT (IA)", "IA"),
-    PERPLEXITY("Perplexity (IA)", "IA"),
-    GOOGLE("Google", "Web"),
-    BING("Bing", "Web"),
-    TRANSLATE("Traduzir (PT)", "PT"),
+    GEMINI("Peça ao Gemini", "IA"),
+    CHATGPT("Perguntar ao ChatGPT", "IA"),
+    PERPLEXITY("Perguntar ao Perplexity", "IA"),
+    TRANSLATE("Traduzir", "PT"),
+    GOOGLE("Pesquisa do Google", "Web"),
+    BING("Pesquisa do Bing", "Web"),
+    DICTIONARY("Dicionário", "Web"),
 }
 
 fun buildPdfWebSearchUrl(provider: PdfWebSearchProvider, rawText: String): String {
-    val clean = rawText.trim().take(1200)
+    val clean = rawText.trim().take(4000)
     val enc = java.net.URLEncoder.encode(clean, "UTF-8")
-    val aiPrompt = java.net.URLEncoder.encode("Explique de forma clara e objetiva:\n\n$clean", "UTF-8")
+    val aiPrompt = java.net.URLEncoder.encode("Explique de forma clara:\n\n$clean", "UTF-8")
+    val dictQuery = java.net.URLEncoder.encode("significado de $clean", "UTF-8")
     return when (provider) {
         PdfWebSearchProvider.GEMINI -> "https://gemini.google.com/app?q=$aiPrompt"
         PdfWebSearchProvider.CHATGPT -> "https://chatgpt.com/?q=$aiPrompt"
         PdfWebSearchProvider.PERPLEXITY -> "https://www.perplexity.ai/search?q=$aiPrompt"
+        PdfWebSearchProvider.TRANSLATE -> "https://translate.google.com/?sl=auto&tl=pt&text=$enc"
         PdfWebSearchProvider.GOOGLE -> "https://www.google.com/search?q=$enc"
         PdfWebSearchProvider.BING -> "https://www.bing.com/search?q=$enc"
-        PdfWebSearchProvider.TRANSLATE -> "https://translate.google.com/?sl=auto&tl=pt&text=$enc"
+        PdfWebSearchProvider.DICTIONARY -> "https://www.google.com/search?q=$dictQuery"
     }
 }
 
@@ -455,8 +458,8 @@ fun openPdfSelectionInWebSearch(ctx: Context, provider: PdfWebSearchProvider, se
     if (provider == PdfWebSearchProvider.GEMINI) {
         runCatching {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("Prompt IA", "Explique de forma clara e objetiva:\n\n$clean"))
-            android.widget.Toast.makeText(ctx, "Abrindo Gemini (trecho também copiado para colar se necessário)", android.widget.Toast.LENGTH_SHORT).show()
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Prompt IA", "Explique de forma clara:\n\n$clean"))
+            android.widget.Toast.makeText(ctx, "Abrindo Gemini (seleção copiada caso precise colar)", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
     val url = buildPdfWebSearchUrl(provider, clean)
@@ -522,6 +525,32 @@ fun findNearestPdfWordIndex(words: List<PdfTextWord>, xNorm: Float, yNorm: Float
         }
     }
     return if (bestScore <= 0.16f) bestIdx else -1
+}
+
+/** Encontra a palavra mais próxima sem limite de distância — ideal ao arrastar as alças gota da seleção. */
+fun findClosestPdfWordForDrag(words: List<PdfTextWord>, xNorm: Float, yNorm: Float): Int {
+    if (words.isEmpty()) return -1
+    var bestIdx = 0
+    var bestScore = Float.MAX_VALUE
+    for (i in words.indices) {
+        val r = words[i].rect
+        val dx = when {
+            xNorm < r.left -> r.left - xNorm
+            xNorm > r.right -> xNorm - r.right
+            else -> 0f
+        }
+        val dy = when {
+            yNorm < r.top -> r.top - yNorm
+            yNorm > r.bottom -> yNorm - r.bottom
+            else -> 0f
+        }
+        val score = dx + dy * 8.0f
+        if (score < bestScore) {
+            bestScore = score
+            bestIdx = i
+        }
+    }
+    return bestIdx
 }
 
 fun expandPdfSelectionToSentence(words: List<PdfTextWord>, anchorIdx: Int): Pair<Int, Int> {

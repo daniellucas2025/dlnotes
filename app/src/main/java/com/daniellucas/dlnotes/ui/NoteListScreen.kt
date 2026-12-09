@@ -140,20 +140,6 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     fun closeDrawer() { scope.launch { drawerState.close() } }
 
-    val dlNoteImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val imported = vm.importDlNote(uri)
-                if (imported != null) {
-                    snackbarHostState.showSnackbar("Caderno '${imported.title}' importado com sucesso!")
-                    onOpen(imported.id)
-                } else {
-                    snackbarHostState.showSnackbar("Erro ao importar pacote .dlnote")
-                }
-            }
-        }
-    }
-
     var pendingPdfUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var isImportingPdfs by remember { mutableStateOf(false) }
     var recentOnly by remember { mutableStateOf(false) }
@@ -477,13 +463,6 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                     onClick = { closeDrawer(); showMyTemplatesDialog = true },
                     modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                 )
-                NavigationDrawerItem(
-                    label = { Text("Importar Caderno (.dlnote)") },
-                    icon = { Icon(Icons.Default.FileOpen, null, tint = Color(0xFF10B981)) },
-                    selected = false,
-                    onClick = { closeDrawer(); dlNoteImportLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-                )
                 HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 16.dp))
                 val totalPastasRoot = counts["__PASTAS_ROOT__"] ?: folders.count { it.parentId == null }
                 val isPastasHovered = hoveredTargetId == "__PASTAS_ROOT__"
@@ -792,15 +771,6 @@ fun NoteListScreen(vm: NotesViewModel, onOpen: (String) -> Unit, onNew: () -> Un
                                     Icon(Icons.Default.MoreVert, "Mais opções", actIcoMod)
                                 }
                                 DropdownMenu(listMoreMenu, { listMoreMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Importar Caderno (.dlnote)") },
-                                        leadingIcon = { Icon(Icons.Default.FileOpen, null) },
-                                        onClick = {
-                                            listMoreMenu = false
-                                            dlNoteImportLauncher.launch(arrayOf("*/*"))
-                                        }
-                                    )
-                                    HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text("Selecionar") },
                                         onClick = { listMoreMenu = false; selectionMode = true; selectedNoteIds = emptySet() }

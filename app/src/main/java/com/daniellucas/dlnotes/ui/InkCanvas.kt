@@ -2184,16 +2184,42 @@ fun PenToolbar(
 
     @Composable
     fun ToolbarItems(slotWidth: androidx.compose.ui.unit.Dp? = null) {
+        val penHoverTips = remember(lastDrawingPen, handPanMode, favoritesPinned, showFavoritesTray, penOnly) {
+            mapOf(
+                "hand_pan" to if (handPanMode) "Desativar modo Mão" else "Modo Mão (rolar sem riscar)",
+                "pen" to "Caneta (${lastDrawingPen.label})",
+                "highlighter" to "Marca-texto",
+                "eraser" to "Borracha",
+                "lasso" to "Laço de seleção",
+                "undo" to "Desfazer",
+                "redo" to "Refazer",
+                "tape" to "Fita de estudo",
+                "tape_reveal" to "Mostrar / Ocultar fitas de estudo",
+                "laser" to "Ponteiro Laser",
+                "ruler" to "Régua virtual",
+                "favorites" to "Favoritos de canetas",
+                "clear" to "Limpar traços da folha",
+                "stylus_only" to if (penOnly) "Apenas Caneta Stylus (ativo)" else "Permitir dedo e caneta",
+                "stabilizer" to "Estabilizador de traço",
+                "quick_colors" to "Cores rápidas",
+                "minimize" to "Minimizar barra",
+            )
+        }
         @Composable
-        fun Slot(content: @Composable () -> Unit) {
+        fun Slot(tip: String = "", content: @Composable () -> Unit) {
+            val wrapped: @Composable () -> Unit = {
+                if (tip.isNotBlank()) HoverTip(tip) { content() } else content()
+            }
             if (slotWidth != null) {
-                Box(Modifier.width(slotWidth), contentAlignment = Alignment.Center) { content() }
+                Box(Modifier.width(slotWidth), contentAlignment = Alignment.Center) { wrapped() }
             } else {
-                content()
+                wrapped()
             }
         }
         toolbarOrder.forEach { itemId ->
             if (itemId in hiddenTools) return@forEach
+            val tipLabel = if (itemId == "hand_pan") "" else penHoverTips[itemId].orEmpty()
+            HoverTip(tipLabel) {
             when (itemId) {
                 "hand_pan" -> Slot {
                     TipIconButton(
@@ -2344,6 +2370,7 @@ fun PenToolbar(
                         }
                     }
                 }
+            }
             }
         }
 

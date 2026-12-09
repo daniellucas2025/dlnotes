@@ -67,6 +67,24 @@ import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun HoverTip(
+    label: String,
+    content: @Composable () -> Unit,
+) {
+    if (label.isBlank()) {
+        content()
+        return
+    }
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun TipIconButton(
     label: String,
     onClick: () -> Unit,
@@ -322,22 +340,39 @@ fun JumpToPageDialog(
 fun PdfExportRangeDialog(
     currentPage: Int,
     totalPages: Int,
-    onExportAll: () -> Unit,
-    onExportRange: (IntRange) -> Unit,
+    onExportAll: (includeAnnotations: Boolean) -> Unit,
+    onExportRange: (IntRange, includeAnnotations: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var fromInput by remember { mutableStateOf(currentPage.toString()) }
     var toInput by remember { mutableStateOf(currentPage.toString()) }
+    var includeAnnotations by remember { mutableStateOf(true) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Exportar como PDF", fontWeight = FontWeight.SemiBold) },
+        title = { Text("Exportar / Compartilhar PDF", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilledTonalButton(onClick = onExportAll, modifier = Modifier.fillMaxWidth()) {
+                Text("Anotações e grifos:", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = includeAnnotations,
+                        onClick = { includeAnnotations = true },
+                        label = { Text("Com anotações") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = !includeAnnotations,
+                        onClick = { includeAnnotations = false },
+                        label = { Text("Sem anotações") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                HorizontalDivider()
+                FilledTonalButton(onClick = { onExportAll(includeAnnotations) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Documento completo ($totalPages pág.)")
                 }
                 FilledTonalButton(
-                    onClick = { onExportRange((currentPage - 1)..(currentPage - 1)) },
+                    onClick = { onExportRange((currentPage - 1)..(currentPage - 1), includeAnnotations) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Somente página atual (Pág. $currentPage)")
@@ -368,7 +403,7 @@ fun PdfExportRangeDialog(
             Button(onClick = {
                 val a = (fromInput.toIntOrNull() ?: currentPage).coerceIn(1, totalPages)
                 val b = (toInput.toIntOrNull() ?: a).coerceIn(a, totalPages)
-                onExportRange((a - 1)..(b - 1))
+                onExportRange((a - 1)..(b - 1), includeAnnotations)
             }) { Text("Exportar intervalo") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }

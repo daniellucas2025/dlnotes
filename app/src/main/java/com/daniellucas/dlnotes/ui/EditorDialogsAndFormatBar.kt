@@ -187,6 +187,10 @@ internal fun FormatToolbar(
     onSwitchToPen: () -> Unit = {},
     onAddCheck: () -> Unit = {},
     onDictateVoice: () -> Unit = {},
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
 ) {
     var palette by remember { mutableStateOf<String?>(null) } // "note" | "text" | "highlight" | "style" | "size"
     var colorPage by remember { mutableIntStateOf(1) }
@@ -419,6 +423,7 @@ internal fun FormatToolbar(
     val defaultTextOrder = remember {
         listOf(
             "checklist", "text_color", "highlight_color", "text_style", "font_size",
+            "undo", "redo",
             "bold", "italic", "underline", "strike", "align_left", "align_center",
             "align_right", "bullets", "numbers", "indent", "symbols", "voice", "link", "note_color"
         )
@@ -431,7 +436,16 @@ internal fun FormatToolbar(
                     ?.split(",")
                     ?.filter { it in defaultTextOrder }
                     ?: emptyList()
-                (saved + defaultTextOrder.filterNot { it in saved })
+                if (saved.isEmpty()) {
+                    defaultTextOrder
+                } else {
+                    val merged = saved.toMutableList()
+                    // Garante que Desfazer e Refazer entrem na 7ª e 8ª posição (índices 5 e 6 após o botão fixo) em atualizações
+                    if ("undo" !in merged) merged.add(5.coerceAtMost(merged.size), "undo")
+                    if ("redo" !in merged) merged.add(6.coerceAtMost(merged.size), "redo")
+                    defaultTextOrder.forEach { id -> if (id !in merged) merged.add(id) }
+                    merged.toList()
+                }
             }
         )
     }
@@ -458,26 +472,57 @@ internal fun FormatToolbar(
 
     @Composable
     fun FixedSwitchToPenButton() {
-        IconButton(
-            onClick = onSwitchToPen,
-            modifier = Modifier.size(34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Icon(Icons.Default.Gesture, "Alternar para modo caneta", Modifier.size(18.dp))
+        HoverTip("Alternar para modo Caneta") {
+            IconButton(
+                onClick = onSwitchToPen,
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Icon(Icons.Default.Gesture, "Alternar para modo caneta", Modifier.size(18.dp))
+            }
         }
     }
 
     @Composable
     fun FormatItems(slotWidth: androidx.compose.ui.unit.Dp? = null) {
+        val hoverTips = remember {
+            mapOf(
+                "checklist" to "Checklist",
+                "text_color" to "Cor do texto",
+                "highlight_color" to "Marca-texto no texto",
+                "text_style" to "Estilo de texto (Aa)",
+                "font_size" to "Tamanho da fonte",
+                "undo" to "Desfazer",
+                "redo" to "Refazer",
+                "bold" to "Negrito",
+                "italic" to "Itálico",
+                "underline" to "Sublinhado",
+                "strike" to "Tachado",
+                "align_left" to "Alinhar à esquerda",
+                "align_center" to "Centralizar",
+                "align_right" to "Alinhar à direita",
+                "bullets" to "Lista com marcadores",
+                "numbers" to "Lista numerada",
+                "indent" to "Aumentar recuo",
+                "symbols" to "Símbolos jurídicos e matemáticos",
+                "voice" to "Ditado por voz",
+                "link" to "Inserir link",
+                "note_color" to "Cor da folha",
+            )
+        }
         @Composable
-        fun Slot(content: @Composable () -> Unit) {
+        fun Slot(tip: String = "", content: @Composable () -> Unit) {
+            val wrapped: @Composable () -> Unit = {
+                if (tip.isNotBlank()) HoverTip(tip) { content() } else content()
+            }
             if (slotWidth != null) {
-                Box(Modifier.width(slotWidth), contentAlignment = Alignment.Center) { content() }
+                Box(Modifier.width(slotWidth), contentAlignment = Alignment.Center) { wrapped() }
             } else {
-                content()
+                wrapped()
             }
         }
         textBarOrder.forEach { itemId ->
             if (itemId in textHiddenTools) return@forEach
+            HoverTip(hoverTips[itemId].orEmpty()) {
             when (itemId) {
                 "checklist" -> Slot {
                     IconButton(onAddCheck, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.CheckBox, "Caixa de seleção", Modifier.size(18.dp)) }
@@ -534,6 +579,26 @@ internal fun FormatToolbar(
                         }
                     }
                 }
+                "undo" -> Slot {
+                    IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Undo,
+                            "Desfazer",
+                            Modifier.size(18.dp),
+                            tint = if (canUndo) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        )
+                    }
+                }
+                "redo" -> Slot {
+                    IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Redo,
+                            "Refazer",
+                            Modifier.size(18.dp),
+                            tint = if (canRedo) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        )
+                    }
+                }
                 "bold" -> Slot { ToggleIcon(Icons.Default.FormatBold, "Negrito", s.fontWeight == FontWeight.Bold) { rich.toggleSpanStyle(SpanStyle(fontWeight = FontWeight.Bold)) } }
                 "italic" -> Slot { ToggleIcon(Icons.Default.FormatItalic, "Itálico", s.fontStyle == FontStyle.Italic) { rich.toggleSpanStyle(SpanStyle(fontStyle = FontStyle.Italic)) } }
                 "underline" -> Slot { ToggleIcon(Icons.Default.FormatUnderlined, "Sublinhado", s.textDecoration?.contains(TextDecoration.Underline) == true) { rich.toggleSpanStyle(SpanStyle(textDecoration = TextDecoration.Underline)) } }
@@ -562,8 +627,9 @@ internal fun FormatToolbar(
                 "link" -> Slot { IconButton({ linkDialog = true }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.AddLink, "Inserir link", Modifier.size(18.dp)) } }
                 "note_color" -> Slot { ToggleIcon(Icons.Default.Palette, "Cor da nota", palette == "note") { palette = if (palette == "note") null else "note" } }
             }
+            }
         }
-        Slot {
+        Slot(tip = "Personalizar barra do teclado") {
             IconButton(onClick = { showCustomizeTextBar = true }, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Default.Tune, "Personalizar barra de texto", Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -678,6 +744,8 @@ internal fun FormatToolbar(
                 "highlight_color" to "Marca-texto no texto",
                 "text_style" to "Estilo de texto (Aa)",
                 "font_size" to "Tamanho da fonte",
+                "undo" to "Desfazer",
+                "redo" to "Refazer",
                 "bold" to "Negrito",
                 "italic" to "Itálico",
                 "underline" to "Sublinhado",

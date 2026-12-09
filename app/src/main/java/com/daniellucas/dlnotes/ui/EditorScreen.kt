@@ -1065,7 +1065,31 @@ fun EditorScreen(
                     lastEditMode = EditorMode.PEN
                     keyboard?.hide()
                     focusManager.clearFocus()
+                    pdfTextSelection = null
+                    pdfSelectionMoreMenu = false
                     mode = EditorMode.PEN
+                },
+                canUndo = textHistoryTick >= 0 && (tableUndoSnapshots.isNotEmpty() || textHistory.canUndo),
+                canRedo = textHistoryTick >= 0 && (tableRedoSnapshots.isNotEmpty() || textHistory.canRedo),
+                onUndo = {
+                    if (!undoTableEdit()) {
+                        val prevHtml = textHistory.undo(rich.toHtml())
+                        if (prevHtml != null) {
+                            ignoreNextTextHistory = true
+                            rich.setHtml(prevHtml)
+                            textHistoryTick++
+                        }
+                    }
+                },
+                onRedo = {
+                    if (!redoTableEdit()) {
+                        val nextHtml = textHistory.redo(rich.toHtml())
+                        if (nextHtml != null) {
+                            ignoreNextTextHistory = true
+                            rich.setHtml(nextHtml)
+                            textHistoryTick++
+                        }
+                    }
                 },
                 onDictateVoice = {
                     runCatching {
@@ -1456,8 +1480,7 @@ fun EditorScreen(
                                 leadingIcon = { Icon(Icons.Default.PictureAsPdf, null) },
                                 onClick = {
                                     exportMenu = false
-                                    if (hasPdf) pdfExportRangeDialog = true
-                                    else scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
+                                    pdfExportRangeDialog = true
                                 }
                             )
                             DropdownMenuItem(
@@ -1529,32 +1552,6 @@ fun EditorScreen(
                                     }
                                 )
                             }
-                            DropdownMenuItem(
-                                { Text("Compartilhar Pacote (.dlnote)") },
-                                leadingIcon = { Icon(Icons.Default.FolderZip, null) },
-                                onClick = {
-                                    exportMenu = false
-                                    scope.launch {
-                                        val curNote = n.copy(
-                                            content = rich.toHtml(),
-                                            plain = htmlToPlain(rich.toHtml()),
-                                            attachments = serializeAttachments(attachments),
-                                            strokes = serializeStrokes(strokes)
-                                        )
-                                        val file = vm.exportDlNote(curNote)
-                                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-                                        runCatching {
-                                            ctx.startActivity(Intent.createChooser(
-                                                Intent(Intent.ACTION_SEND)
-                                                    .setType("application/octet-stream")
-                                                    .putExtra(Intent.EXTRA_STREAM, uri)
-                                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                                                "Compartilhar Caderno Completo"
-                                            ))
-                                        }
-                                    }
-                                }
-                            )
                             DropdownMenuItem(
                                 { Text("Exportar Markdown (.md)") },
                                 leadingIcon = { Icon(Icons.Default.Description, null) },
@@ -3849,22 +3846,8 @@ fun EditorScreen(
                                                     }
                                                 }
                                             },
-                                            onTap = { pos ->
-                                                val curSel = pdfTextSelection ?: return@detectTapGestures
-                                                if (curSel.globalPageIdx == idx) {
-                                                    val w = pageBoxSize.width.toFloat().coerceAtLeast(1f)
-                                                    val h = pageBoxSize.height.toFloat().coerceAtLeast(1f)
-                                                    val hit = findNearestPdfWordIndex(curSel.words, (pos.x / w).coerceIn(0f, 1f), (pos.y / h).coerceIn(0f, 1f))
-                                                    if (hit >= 0) {
-                                                        val newStart = minOf(curSel.safeStart, hit)
-                                                        val newEnd = maxOf(curSel.safeEnd, hit)
-                                                        pdfTextSelection = curSel.copy(startIdx = newStart, endIdx = newEnd)
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    } else {
-                                                        pdfTextSelection = null
-                                                        pdfSelectionMoreMenu = false
-                                                    }
-                                                } else {
+                                            onTap = {
+                                                if (pdfTextSelection != null) {
                                                     pdfTextSelection = null
                                                     pdfSelectionMoreMenu = false
                                                 }
@@ -3879,13 +3862,12 @@ fun EditorScreen(
                                     colorFilter = pdfReadingColorFilter(pdfColorFilterMode),
                                     renderWidthPx = if (zoom >= 1.4f) 1280 else 760
                                 )
-                                // Destaque visual da seleção direta de texto no PDF (azul translúcido + alças de início/fim)
+                                // Destaque visual da seleção direta de texto no PDF + alças gota arrastáveis na borda
                                 val activePageSel = pdfTextSelection?.takeIf { it.globalPageIdx == idx }
                                 if (activePageSel != null) {
                                     val selRects = remember(activePageSel) { activePageSel.lineRects }
                                     androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
-                                        val fillCol = Color(0x553B82F6)
-                                        val handleCol = Color(0xFF2563EB)
+                                        val fillCol = Color(0x453B82F6)
                                         selRects.forEach { nr ->
                                             val left = nr.left * size.width
                                             val top = nr.top * size.height
@@ -3895,18 +3877,106 @@ fun EditorScreen(
                                                 color = fillCol,
                                                 topLeft = Offset(left, top),
                                                 size = androidx.compose.ui.geometry.Size(rw, rh),
-                                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
+                                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
                                             )
                                         }
-                                        selRects.firstOrNull()?.let { first ->
-                                            val sx = first.left * size.width
-                                            val sy = first.top * size.height
-                                            drawCircle(handleCol, radius = 8f, center = Offset(sx, sy))
+                                    }
+                                    val firstNr = selRects.firstOrNull()
+                                    val lastNr = selRects.lastOrNull()
+                                    val handleTouchPx = with(LocalDensity.current) { 44.dp.toPx() }
+                                    val halfTouch = handleTouchPx * 0.5f
+                                    val curSelState by rememberUpdatedState(activePageSel)
+                                    val curPageSizeState by rememberUpdatedState(pageBoxSize)
+                                    if (firstNr != null) {
+                                        val startX = firstNr.left * pageBoxSize.width
+                                        val startY = firstNr.bottom * pageBoxSize.height
+                                        Box(
+                                            modifier = Modifier
+                                                .offset { IntOffset((startX - halfTouch - 6f).roundToInt(), (startY - 6f).roundToInt()) }
+                                                .size(44.dp)
+                                                .pointerInput(idx, "start_handle") {
+                                                    var dragX = 0f
+                                                    var dragY = 0f
+                                                    detectDragGestures(
+                                                        onDragStart = {
+                                                            val s = curSelState
+                                                            val r = s.words.getOrNull(s.safeStart)?.rect
+                                                            dragX = (r?.left ?: 0f) * curPageSizeState.width
+                                                            dragY = (r?.centerY ?: 0f) * curPageSizeState.height
+                                                        },
+                                                        onDrag = { change, amount ->
+                                                            change.consume()
+                                                            dragX += amount.x
+                                                            dragY += amount.y
+                                                            val pw = curPageSizeState.width.toFloat().coerceAtLeast(1f)
+                                                            val ph = curPageSizeState.height.toFloat().coerceAtLeast(1f)
+                                                            val s = curSelState
+                                                            val hit = findClosestPdfWordForDrag(s.words, (dragX / pw).coerceIn(0f, 1f), (dragY / ph).coerceIn(0f, 1f))
+                                                            if (hit >= 0 && hit != s.startIdx) {
+                                                                pdfTextSelection = s.copy(startIdx = hit)
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                        }
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.TopCenter
+                                        ) {
+                                            androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
+                                                // Gota azul apontando para o canto inferior esquerdo da primeira palavra
+                                                val drop = androidx.compose.ui.graphics.Path().apply {
+                                                    moveTo(size.width * 0.92f, 0f)
+                                                    cubicTo(size.width * 0.15f, size.height * 0.05f, 0f, size.height * 0.85f, size.width * 0.48f, size.height * 0.96f)
+                                                    cubicTo(size.width * 0.95f, size.height * 1.02f, size.width * 1.05f, size.height * 0.42f, size.width * 0.92f, 0f)
+                                                    close()
+                                                }
+                                                drawPath(drop, Color(0xFF2563EB))
+                                            }
                                         }
-                                        selRects.lastOrNull()?.let { last ->
-                                            val ex = last.right * size.width
-                                            val ey = last.bottom * size.height
-                                            drawCircle(handleCol, radius = 8f, center = Offset(ex, ey))
+                                    }
+                                    if (lastNr != null) {
+                                        val endX = lastNr.right * pageBoxSize.width
+                                        val endY = lastNr.bottom * pageBoxSize.height
+                                        Box(
+                                            modifier = Modifier
+                                                .offset { IntOffset((endX - halfTouch + 6f).roundToInt(), (endY - 6f).roundToInt()) }
+                                                .size(44.dp)
+                                                .pointerInput(idx, "end_handle") {
+                                                    var dragX = 0f
+                                                    var dragY = 0f
+                                                    detectDragGestures(
+                                                        onDragStart = {
+                                                            val s = curSelState
+                                                            val r = s.words.getOrNull(s.safeEnd)?.rect
+                                                            dragX = (r?.right ?: 0f) * curPageSizeState.width
+                                                            dragY = (r?.centerY ?: 0f) * curPageSizeState.height
+                                                        },
+                                                        onDrag = { change, amount ->
+                                                            change.consume()
+                                                            dragX += amount.x
+                                                            dragY += amount.y
+                                                            val pw = curPageSizeState.width.toFloat().coerceAtLeast(1f)
+                                                            val ph = curPageSizeState.height.toFloat().coerceAtLeast(1f)
+                                                            val s = curSelState
+                                                            val hit = findClosestPdfWordForDrag(s.words, (dragX / pw).coerceIn(0f, 1f), (dragY / ph).coerceIn(0f, 1f))
+                                                            if (hit >= 0 && hit != s.endIdx) {
+                                                                pdfTextSelection = s.copy(endIdx = hit)
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                        }
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.TopCenter
+                                        ) {
+                                            androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
+                                                // Gota azul apontando para o canto inferior direito da última palavra
+                                                val drop = androidx.compose.ui.graphics.Path().apply {
+                                                    moveTo(size.width * 0.08f, 0f)
+                                                    cubicTo(size.width * 0.85f, size.height * 0.05f, size.width, size.height * 0.85f, size.width * 0.52f, size.height * 0.96f)
+                                                    cubicTo(size.width * 0.05f, size.height * 1.02f, -size.width * 0.05f, size.height * 0.42f, size.width * 0.08f, 0f)
+                                                    close()
+                                                }
+                                                drawPath(drop, Color(0xFF2563EB))
+                                            }
                                         }
                                     }
                                 }
@@ -4587,23 +4657,42 @@ fun EditorScreen(
                         ActiveEditorToolbar()
                     }
                 }
-                // Barra flutuante de Seleção de Texto em PDF (Copiar, Grifar, Sublinhar, Ondulado, Riscar, Flashcard e ⋮ IA/Web)
+                // Menu flutuante limpo sobre o texto selecionado no PDF (estilo pílula + submenu ⋮ com IAs e Web)
                 pdfTextSelection?.let { sel ->
                     val selText = sel.selectedText
+                    val pSize = pdfSelectionPageSizes[sel.globalPageIdx] ?: IntSize(inkPageContentWidthPx.roundToInt().coerceAtLeast(1080), 1528)
+                    val pW = pSize.width.toFloat().coerceAtLeast(100f)
+                    val pH = pSize.height.toFloat().coerceAtLeast(100f)
+                    val padV = (pW * 0.005f).roundToInt().coerceAtLeast(2).toFloat()
+                    val avgH = if (itemHeights.isNotEmpty()) itemHeights.values.average().toFloat() else (pH + padV * 2f)
+                    var pageTopDocY = 0f
+                    for (i in 0 until sel.globalPageIdx) {
+                        pageTopDocY += itemHeights[i]?.toFloat() ?: avgH
+                    }
+                    val selRects = sel.lineRects
+                    val firstNr = selRects.firstOrNull()
+                    val lastNr = selRects.lastOrNull()
+                    val densityCur = LocalDensity.current
+                    val pillHpx = with(densityCur) { 52.dp.toPx() }
+                    val subMenuHpx = with(densityCur) { 360.dp.toPx() }
+                    val selTopY = ((pageTopDocY + padV + (firstNr?.top ?: 0.2f) * pH) - scrollOffsetY) * zoom + pan.y
+                    val selBotY = ((pageTopDocY + padV + (lastNr?.bottom ?: 0.24f) * pH) - scrollOffsetY) * zoom + pan.y
+                    val selCenterX = (inkHorizontalInsetPx + (firstNr?.centerX ?: 0.5f) * pW) * zoom + pan.x
+                    val targetY = if (!pdfSelectionMoreMenu) {
+                        val above = selTopY - pillHpx - 14f
+                        (if (above >= 12f) above else selBotY + 34f)
+                            .coerceIn(12f, (boxSize.height - pillHpx - 12f).coerceAtLeast(12f))
+                    } else {
+                        (selTopY - 24f).coerceIn(12f, (boxSize.height - subMenuHpx - 12f).coerceAtLeast(12f))
+                    }
+                    val estW = with(densityCur) { if (pdfSelectionMoreMenu) 236.dp.toPx() else 340.dp.toPx() }
+                    val targetX = (selCenterX - estW * 0.5f)
+                        .coerceIn(10f, (boxSize.width - estW - 10f).coerceAtLeast(10f))
+
                     fun applyPdfTextMarkup(style: StrokeLineStyle, strikeMiddle: Boolean = false) {
-                        val pSize = pdfSelectionPageSizes[sel.globalPageIdx] ?: IntSize(inkPageContentWidthPx.roundToInt().coerceAtLeast(1080), 1528)
-                        val pW = pSize.width.toFloat().coerceAtLeast(100f)
-                        val pH = pSize.height.toFloat().coerceAtLeast(100f)
-                        val padV = (pW * 0.005f).roundToInt().coerceAtLeast(2).toFloat()
-                        val avgH = if (itemHeights.isNotEmpty()) itemHeights.values.average().toFloat() else (pH + padV * 2f)
-                        var pageTopDocY = 0f
-                        for (i in 0 until sel.globalPageIdx) {
-                            pageTopDocY += itemHeights[i]?.toFloat() ?: avgH
-                        }
                         val targetColor = if (penColor == 0xFFFFFFFF.toInt()) 0xFFFACC15.toInt() else penColor
-                        val lineRects = sel.lineRects
                         val effectivePageW = if (inkPageContentWidthPx > 0f) inkPageContentWidthPx else pW
-                        for (nr in lineRects) {
+                        for (nr in selRects) {
                             val x0 = inkHorizontalInsetPx + nr.left * pW
                             val x1 = inkHorizontalInsetPx + nr.right * pW
                             val lineH = ((nr.bottom - nr.top) * pH).coerceAtLeast(14f)
@@ -4641,152 +4730,188 @@ fun EditorScreen(
                         pdfTextSelection = null
                         pdfSelectionMoreMenu = false
                     }
-                    Surface(
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
-                        tonalElevation = 8.dp,
-                        shadowElevation = 10.dp,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 10.dp, start = 10.dp, end = 10.dp)
-                            .widthIn(max = 520.dp)
-                    ) {
-                        Column(
-                            Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+
+                    if (!pdfSelectionMoreMenu) {
+                        Surface(
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                            tonalElevation = 6.dp,
+                            shadowElevation = 10.dp,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = androidx.compose.foundation.BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .offset { IntOffset(targetX.roundToInt(), targetY.roundToInt()) }
+                                .widthIn(max = (with(densityCur) { boxSize.width.toDp() } - 20.dp).coerceAtLeast(220.dp))
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
                             ) {
-                                Text(
-                                    selText.ifBlank { "Trecho selecionado" },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                FilledTonalIconButton(
-                                    onClick = {
-                                        val ns = (sel.safeStart - 1).coerceAtLeast(0)
-                                        pdfTextSelection = sel.copy(startIdx = ns, endIdx = sel.safeEnd)
-                                    },
-                                    modifier = Modifier.size(28.dp)
-                                ) { Icon(Icons.Default.ChevronLeft, "Expandir início", Modifier.size(16.dp)) }
-                                AssistChip(
-                                    onClick = {
-                                        val (s, e) = expandPdfSelectionToSentence(sel.words, sel.safeStart)
-                                        pdfTextSelection = sel.copy(startIdx = s, endIdx = e)
-                                    },
-                                    label = { Text("Frase", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(28.dp)
-                                )
-                                FilledTonalIconButton(
-                                    onClick = {
-                                        val ne = (sel.safeEnd + 1).coerceAtMost(sel.words.lastIndex)
-                                        pdfTextSelection = sel.copy(startIdx = sel.safeStart, endIdx = ne)
-                                    },
-                                    modifier = Modifier.size(28.dp)
-                                ) { Icon(Icons.Default.ChevronRight, "Expandir fim", Modifier.size(16.dp)) }
-                                IconButton(
-                                    onClick = { pdfTextSelection = null; pdfSelectionMoreMenu = false },
-                                    modifier = Modifier.size(28.dp)
-                                ) { Icon(Icons.Default.Close, "Fechar seleção", Modifier.size(16.dp)) }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.horizontalScroll(rememberScrollState())
-                            ) {
-                                AssistChip(
-                                    onClick = {
-                                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("PDF", selText))
-                                        android.widget.Toast.makeText(ctx, "Texto copiado!", android.widget.Toast.LENGTH_SHORT).show()
-                                        pdfTextSelection = null
-                                    },
-                                    leadingIcon = { Icon(Icons.Default.ContentCopy, null, Modifier.size(15.dp)) },
-                                    label = { Text("Copiar", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(32.dp)
-                                )
-                                AssistChip(
-                                    onClick = { applyPdfTextMarkup(StrokeLineStyle.SOLID) },
-                                    leadingIcon = { Icon(Icons.Default.BorderColor, null, Modifier.size(15.dp)) },
-                                    label = { Text("Grifar", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(32.dp)
-                                )
-                                AssistChip(
-                                    onClick = { applyPdfTextMarkup(StrokeLineStyle.UNDERLINE) },
-                                    leadingIcon = { Icon(Icons.Default.FormatUnderlined, null, Modifier.size(15.dp)) },
-                                    label = { Text("Sublinhar", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(32.dp)
-                                )
-                                AssistChip(
-                                    onClick = { applyPdfTextMarkup(StrokeLineStyle.WAVY) },
-                                    leadingIcon = { Icon(Icons.Default.Waves, null, Modifier.size(15.dp)) },
-                                    label = { Text("Ondulado", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(32.dp)
-                                )
-                                AssistChip(
-                                    onClick = { applyPdfTextMarkup(StrokeLineStyle.SOLID, strikeMiddle = true) },
-                                    leadingIcon = { Icon(Icons.Default.FormatStrikethrough, null, Modifier.size(15.dp)) },
-                                    label = { Text("Riscar", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(32.dp)
-                                )
-                                Box {
-                                    FilledTonalIconButton(
-                                        onClick = { pdfSelectionMoreMenu = true },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(Icons.Default.MoreVert, "Pesquisar com IA e Web", Modifier.size(18.dp))
-                                    }
-                                    DropdownMenu(
-                                        expanded = pdfSelectionMoreMenu,
-                                        onDismissRequest = { pdfSelectionMoreMenu = false }
+                                @Composable
+                                fun PillAction(label: String, onClick: () -> Unit) {
+                                    TextButton(
+                                        onClick = onClick,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.height(38.dp)
                                     ) {
                                         Text(
-                                            "Pesquisar / Explicar com IA",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                        )
-                                        PdfWebSearchProvider.entries.forEach { provider ->
-                                            DropdownMenuItem(
-                                                text = { Text(provider.label) },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        when (provider) {
-                                                            PdfWebSearchProvider.GEMINI, PdfWebSearchProvider.CHATGPT, PdfWebSearchProvider.PERPLEXITY -> Icons.Default.AutoAwesome
-                                                            PdfWebSearchProvider.TRANSLATE -> Icons.Default.Translate
-                                                            else -> Icons.Default.Search
-                                                        },
-                                                        null,
-                                                        Modifier.size(18.dp),
-                                                        tint = if (provider.badge == "IA") MaterialTheme.colorScheme.primary else LocalContentColor.current
-                                                    )
-                                                },
-                                                onClick = {
-                                                    pdfSelectionMoreMenu = false
-                                                    openPdfSelectionInWebSearch(ctx, provider, selText)
-                                                    pdfTextSelection = null
-                                                }
-                                            )
-                                        }
-                                        HorizontalDivider()
-                                        DropdownMenuItem(
-                                            text = { Text("Enviar para Flashcards") },
-                                            leadingIcon = { Icon(Icons.Default.Style, null, Modifier.size(18.dp)) },
-                                            onClick = {
-                                                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Flashcard", selText))
-                                                pdfSelectionMoreMenu = false
-                                                pdfTextSelection = null
-                                                flashcardsDialog = true
-                                            }
+                                            label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
                                         )
                                     }
+                                }
+                                PillAction("Copiar") {
+                                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("PDF", selText))
+                                    android.widget.Toast.makeText(ctx, "Texto copiado!", android.widget.Toast.LENGTH_SHORT).show()
+                                    pdfTextSelection = null
+                                }
+                                PillAction("Grifar") { applyPdfTextMarkup(StrokeLineStyle.SOLID) }
+                                PillAction("Sublinhar") { applyPdfTextMarkup(StrokeLineStyle.UNDERLINE) }
+                                PillAction("Ondulado") { applyPdfTextMarkup(StrokeLineStyle.WAVY) }
+                                PillAction("Riscar") { applyPdfTextMarkup(StrokeLineStyle.SOLID, strikeMiddle = true) }
+                                PillAction("Compartilhar") {
+                                    runCatching {
+                                        val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(android.content.Intent.EXTRA_TEXT, selText)
+                                        }
+                                        ctx.startActivity(android.content.Intent.createChooser(share, "Compartilhar trecho").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                    pdfTextSelection = null
+                                }
+                                Box(
+                                    Modifier
+                                        .width(1.dp)
+                                        .height(20.dp)
+                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                                )
+                                IconButton(
+                                    onClick = { pdfSelectionMoreMenu = true },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(Icons.Default.MoreVert, "Mais opções e IA", Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                            tonalElevation = 8.dp,
+                            shadowElevation = 12.dp,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = androidx.compose.foundation.BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .offset { IntOffset(targetX.roundToInt(), targetY.roundToInt()) }
+                                .width(236.dp)
+                                .heightIn(max = 380.dp)
+                        ) {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { pdfSelectionMoreMenu = false }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(Icons.Default.ChevronLeft, "Voltar", Modifier.size(20.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "Pesquisar / IA",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                PdfWebSearchProvider.entries.forEach { provider ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                pdfSelectionMoreMenu = false
+                                                openPdfSelectionInWebSearch(ctx, provider, selText)
+                                                pdfTextSelection = null
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                    ) {
+                                        Icon(
+                                            when (provider) {
+                                                PdfWebSearchProvider.GEMINI, PdfWebSearchProvider.CHATGPT, PdfWebSearchProvider.PERPLEXITY -> Icons.Default.AutoAwesome
+                                                PdfWebSearchProvider.TRANSLATE -> Icons.Default.Translate
+                                                PdfWebSearchProvider.DICTIONARY -> Icons.Default.MenuBook
+                                                else -> Icons.Default.Search
+                                            },
+                                            null,
+                                            Modifier.size(18.dp),
+                                            tint = if (provider.badge == "IA") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            provider.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (provider.badge == "IA") {
+                                            Surface(
+                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    "IA",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val nx = (firstNr?.left ?: 0.1f).coerceIn(0.04f, 0.72f)
+                                            val ny = ((lastNr?.bottom ?: 0.25f) + 0.02f).coerceIn(0.05f, 0.85f)
+                                            attachments.add(
+                                                NoteAttachment.TextBoxItem(
+                                                    text = selText,
+                                                    pageIndex = sel.globalPageIdx,
+                                                    xNorm = nx,
+                                                    yNorm = ny,
+                                                )
+                                            )
+                                            pdfSelectionMoreMenu = false
+                                            pdfTextSelection = null
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                                ) {
+                                    Icon(Icons.Default.TextFields, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Adicionar caixa de texto", style = MaterialTheme.typography.bodyMedium)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Flashcard", selText))
+                                            pdfSelectionMoreMenu = false
+                                            pdfTextSelection = null
+                                            flashcardsDialog = true
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                                ) {
+                                    Icon(Icons.Default.Style, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Enviar para Flashcards", style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
                         }
@@ -4801,17 +4926,22 @@ fun EditorScreen(
                         .coerceIn(12f, (boxSize.height - 140f).coerceAtLeast(12f)).roundToInt()
                     val selectedList = selectedStrokeIndices.mapNotNull { strokes.getOrNull(it) }
                     fun scaleSelected(factor: Float) {
-                        val cx = b.center.x
-                        val cy = b.center.y + scrollOffsetY
+                        val cxDoc = b.center.x
+                        val cyDoc = b.center.y + scrollOffsetY
                         selectedStrokeIndices.forEach { idx ->
                             val s = strokes.getOrNull(idx) ?: return@forEach
+                            val sc = strokeScaleForCanvas(s, inkPageContentWidthPx)
+                            val ox = strokeOffsetXForCanvas(s, inkHorizontalInsetPx)
+                            val cxLocal = (cxDoc - ox) / sc
+                            val cyLocal = cyDoc / sc
                             strokes[idx] = s.copy(
-                                width = (s.width * factor).coerceIn(2f, 60f),
+                                width = (s.width * factor).coerceIn(1f, 60f),
                                 points = s.points.map { pt ->
-                                    pt.copy(x = cx + (pt.x - cx) * factor, y = cy + (pt.y - cy) * factor)
+                                    pt.copy(x = cxLocal + (pt.x - cxLocal) * factor, y = cyLocal + (pt.y - cyLocal) * factor)
                                 }
                             )
                         }
+                        strokeMutationTick++
                     }
                     Surface(
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
@@ -5176,13 +5306,19 @@ fun EditorScreen(
                     PdfExportRangeDialog(
                         currentPage = curPage,
                         totalPages = realTotalNotePages.coerceAtLeast(1),
-                        onExportAll = {
+                        onExportAll = { includeAnnotations ->
                             pdfExportRangeDialog = false
-                            scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper) }
+                            val exportAtts = if (includeAnnotations) attachments else attachments.filterIsInstance<NoteAttachment.PdfItem>()
+                            val exportStrokes = if (includeAnnotations) strokes else emptyList()
+                            val exportPlain = if (includeAnnotations || !hasPdf) htmlToPlain(rich.toHtml()) else ""
+                            scope.launch { exportAndSharePdf(ctx, n.title, exportPlain, exportAtts, exportStrokes, paperSpec = n.paper) }
                         },
-                        onExportRange = { range ->
+                        onExportRange = { range, includeAnnotations ->
                             pdfExportRangeDialog = false
-                            scope.launch { exportAndSharePdf(ctx, n.title, htmlToPlain(rich.toHtml()), attachments, strokes, paperSpec = n.paper, pageRange = range) }
+                            val exportAtts = if (includeAnnotations) attachments else attachments.filterIsInstance<NoteAttachment.PdfItem>()
+                            val exportStrokes = if (includeAnnotations) strokes else emptyList()
+                            val exportPlain = if (includeAnnotations || !hasPdf) htmlToPlain(rich.toHtml()) else ""
+                            scope.launch { exportAndSharePdf(ctx, n.title, exportPlain, exportAtts, exportStrokes, paperSpec = n.paper, pageRange = range) }
                         },
                         onDismiss = { pdfExportRangeDialog = false }
                     )

@@ -1,7 +1,7 @@
 {
-  "versionCode": 111,
-  "versionName": "1.0.27",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.27-Teste.apk",
+  "versionCode": 112,
+  "versionName": "1.0.28",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.28-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.27 — Seleção de Texto em PDF com Busca Direta em IAs Gratuitas (⋮) + Marca-texto Sublinhado & Ondulado\n• Seleção direta de texto no PDF: pressione e segure qualquer palavra (e toque em outra ou use ◀ / Frase / ▶ para expandir) para Copiar, Grifar, Sublinhar, Sublinhar Ondulado, Riscar ou enviar para Flashcards com alinhamento exato nas linhas do PDF\n• Botão ⋮ (Pesquisar / Explicar com IA e Web) na barra de seleção do PDF: abre direto no navegador levando o trecho selecionado pronto para Gemini, ChatGPT, Perplexity, Google, Bing e Google Tradutor\n• Novos estilos no Marca-texto (modo Caneta/Pincel): Sublinhado reto e Sublinhado ondulado com ondas suaves para destacar trechos logo abaixo do texto, com fidelidade total também na exportação PDF"
+  "changelog": "DL Notes v1.0.28 — Seleção de Texto em PDF com Alças Arrastáveis, Tooltips Hover, Exportar PDF Com/Sem Anotações & Barra Padronizada\n• Seleção de texto em PDF totalmente redesenhada: alças azuis em gota arrastáveis nas bordas para expandir/ajustar a seleção com fluidez, toque fora para fechar instantaneamente e pílula flutuante elegante logo acima da frase (Copiar, Grifar, Sublinhar, Ondulado, Riscar, Compartilhar e ⋮)\n• Submenu ⋮ limpo com ícones de IA e Web levando o texto completo da seleção para Peça ao Gemini, Perguntar ao ChatGPT, Perplexity, Traduzir, Pesquisa do Google, Pesquisa do Bing, Dicionário, Adicionar caixa de texto e Flashcards\n• Exportar / Compartilhar PDF agora permite escolher entre 'Com anotações' (grifos, desenhos e caixas) ou 'Sem anotações' (PDF original limpo)\n• Nomes flutuantes ao passar a caneta (hover) por cima de cada função nas barras móveis + Desfazer e Refazer padronizados na 7ª e 8ª posição nos modos Caneta/Pincel e Teclado\n• Remoção definitiva da opção redundante de importar/compartilhar pacotes .dlnote + redimensionamento do Laço calibrado para coordenadas normalizadas"
 }

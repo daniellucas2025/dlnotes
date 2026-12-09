@@ -129,5 +129,7 @@ class InkCoordinateSyncTest {
         assertTrue(buildPdfWebSearchUrl(PdfWebSearchProvider.GEMINI, sel.selectedText).startsWith("https://gemini.google.com/app?q="))
         assertTrue(buildPdfWebSearchUrl(PdfWebSearchProvider.GOOGLE, sel.selectedText).startsWith("https://www.google.com/search?q="))
         assertTrue(buildPdfWebSearchUrl(PdfWebSearchProvider.BING, sel.selectedText).startsWith("https://www.bing.com/search?q="))
+        assertTrue(buildPdfWebSearchUrl(PdfWebSearchProvider.DICTIONARY, sel.selectedText).contains("significado+de+"))
+        assertEquals(4, findClosestPdfWordForDrag(words, 0.90f, 0.95f))
     }
 }
