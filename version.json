@@ -1,7 +1,7 @@
 {
-  "versionCode": 114,
-  "versionName": "1.0.30",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.30-Teste.apk",
+  "versionCode": 115,
+  "versionName": "1.0.31",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.31-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.30 — Hiperlinks Nativos em PDF, Abas de Documentos, Camadas de Respostas, Conta-gotas, Inclinação no Lápis, Recorte com Link & Zoom Box Auto-avanço\n• Hiperlinks clicáveis nativos em PDFs: toque em itens de sumários, índices ou abas de planners PDF para pular direto para a página de destino (ou abrir links externos)\n• Abas de documentos abertos no topo (até 6 PDFs/cadernos): alterne entre seus materiais de estudo em 1 toque igual a um navegador\n• Camadas de anotação (Principal, Respostas/Revisão e Extra): escreva resoluções em camada separada e oculte/mostre com 1 toque para refazer questões limpas\n• Conta-gotas na paleta de canetas (captura a cor exata de qualquer ponto da página/PDF) + sombreamento realista por inclinação no Lápis\n• Recorte de região do PDF agora gera automaticamente link clicável para voltar à página exata do PDF de origem + Zoom Box com avanço automático e botão Nova linha"
+  "changelog": "DL Notes v1.0.31 — Correção de Estabilidade (ART/R8) + Mega Update Pro (Hiperlinks PDF, Abas, Camadas, Conta-gotas, Inclinação Lápis, Recorte+Link & Zoom Box Auto-avanço)\n• Correção definitiva do erro de verificação de bytecode (VerifyError) na abertura: estados do editor agrupados em EditorProUiState e overlays modularizados\n• Hiperlinks clicáveis nativos em PDFs (sumários, índices e planners PDF) + Abas de documentos abertos no topo (até 6 PDFs/cadernos)\n• Camadas de anotação (Principal, Respostas/Revisão e Extra) para ocultar/exibir resoluções em 1 toque\n• Conta-gotas na paleta de canetas + sombreamento realista por inclinação no Lápis\n• Recorte de região do PDF com link automático de origem + Zoom Box com Auto-avanço e botão Nova linha"
 }
