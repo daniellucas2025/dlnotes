@@ -662,3 +662,96 @@ suspend fun extractPdfPageWords(
     flush()
     words
 }
+
+/** Hiperlink nativo embutido em uma página PDF (sumários clicáveis, planners digitais e links externos — C6). */
+data class PdfInternalLink(
+    val rect: PdfNormRect,
+    val targetSrcPage: Int?,
+    val uri: String?,
+)
+
+private val pdfPageLinksCache = android.util.LruCache<String, List<PdfInternalLink>>(160)
+
+fun findPdfLinkAt(links: List<PdfInternalLink>, xNorm: Float, yNorm: Float): PdfInternalLink? {
+    if (links.isEmpty()) return null
+    return links.firstOrNull { lk ->
+        xNorm >= lk.rect.left - 0.008f && xNorm <= lk.rect.right + 0.008f &&
+            yNorm >= lk.rect.top - 0.008f && yNorm <= lk.rect.bottom + 0.008f
+    }
+}
+
+suspend fun extractPdfPageLinks(
+    ctx: Context,
+    pdfPath: String,
+    spec: PdfPageSpec,
+): List<PdfInternalLink> = withContext(Dispatchers.IO) {
+    if (spec.srcPage < 0) return@withContext emptyList()
+    val file = File(pdfPath)
+    if (!file.exists()) return@withContext emptyList()
+    ensurePdfBoxInit(ctx)
+
+    val cacheKey = "${file.absolutePath}#${file.lastModified()}#${spec.srcPage}#${spec.rotation}"
+    pdfPageLinksCache.get(cacheKey)?.let { return@withContext it }
+
+    val extracted = runCatching {
+        PDDocument.load(file).use { doc ->
+            if (spec.srcPage !in 0 until doc.numberOfPages) return@use emptyList()
+            val pdPage = doc.getPage(spec.srcPage)
+            val crop = pdPage.cropBox ?: pdPage.mediaBox
+            val pageW = crop.width.coerceAtLeast(1f)
+            val pageH = crop.height.coerceAtLeast(1f)
+            val out = mutableListOf<PdfInternalLink>()
+            for (annot in pdPage.annotations) {
+                val link = annot as? com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink ?: continue
+                val r = link.rectangle ?: continue
+                // PDF coordinates have origin at bottom-left; normalize to top-left [0..1]
+                val left = ((r.lowerLeftX - crop.lowerLeftX) / pageW).coerceIn(0f, 1f)
+                val right = ((r.upperRightX - crop.lowerLeftX) / pageW).coerceIn(0f, 1f)
+                val top = (1f - ((r.upperRightY - crop.lowerLeftY) / pageH)).coerceIn(0f, 1f)
+                val bottom = (1f - ((r.lowerLeftY - crop.lowerLeftY) / pageH)).coerceIn(0f, 1f)
+                if (right <= left || bottom <= top) continue
+                val rot = rotateNormalizedRect(RectF(left, top, right, bottom), spec.rotation)
+                var targetPageIdx: Int? = null
+                var targetUri: String? = null
+                when (val act = link.action) {
+                    is com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo -> {
+                        val dest = act.destination
+                        if (dest is com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination) {
+                            val resolved = dest.retrievePageNumber()
+                            if (resolved in 0 until doc.numberOfPages) targetPageIdx = resolved
+                            else if (dest.page != null) {
+                                val idx = doc.pages.indexOf(dest.page)
+                                if (idx >= 0) targetPageIdx = idx
+                            }
+                        }
+                    }
+                    is com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI -> {
+                        targetUri = act.uri?.takeIf { it.isNotBlank() }
+                    }
+                }
+                if (targetPageIdx == null && targetUri == null) {
+                    val dest = runCatching { link.destination }.getOrNull()
+                    if (dest is com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination) {
+                        val resolved = dest.retrievePageNumber()
+                        if (resolved in 0 until doc.numberOfPages) targetPageIdx = resolved
+                        else if (dest.page != null) {
+                            val idx = doc.pages.indexOf(dest.page)
+                            if (idx >= 0) targetPageIdx = idx
+                        }
+                    }
+                }
+                if (targetPageIdx != null || targetUri != null) {
+                    out += PdfInternalLink(
+                        rect = PdfNormRect(rot.left, rot.top, rot.right, rot.bottom),
+                        targetSrcPage = targetPageIdx,
+                        uri = targetUri,
+                    )
+                }
+            }
+            out
+        }
+    }.getOrDefault(emptyList())
+
+    pdfPageLinksCache.put(cacheKey, extracted)
+    extracted
+}

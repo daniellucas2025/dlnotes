@@ -132,4 +132,31 @@ class InkCoordinateSyncTest {
         assertTrue(buildPdfWebSearchUrl(PdfWebSearchProvider.DICTIONARY, sel.selectedText).contains("significado+de+"))
         assertEquals(4, findClosestPdfWordForDrag(words, 0.90f, 0.95f))
     }
+
+    @Test
+    fun pdfInternalLinks_resolvesHitAndIgnoresMiss() {
+        val links = listOf(
+            PdfInternalLink(PdfNormRect(0.10f, 0.20f, 0.50f, 0.24f), targetSrcPage = 11, uri = null),
+            PdfInternalLink(PdfNormRect(0.10f, 0.80f, 0.45f, 0.84f), targetSrcPage = null, uri = "https://example.com"),
+        )
+        assertEquals(11, findPdfLinkAt(links, 0.30f, 0.22f)?.targetSrcPage)
+        assertEquals("https://example.com", findPdfLinkAt(links, 0.25f, 0.82f)?.uri)
+        assertNull(findPdfLinkAt(links, 0.90f, 0.50f))
+    }
+
+    @Test
+    fun hiddenInkLayer_isProtectedFromEraser() {
+        val mainStroke = InkStroke(PenType.BALLPOINT, 0xFF000000.toInt(), 4f, listOf(InkPoint(100f, 100f, 0.5f), InkPoint(140f, 100f, 0.5f)), layerId = 0)
+        val answerStroke = InkStroke(PenType.BALLPOINT, 0xFF2563EB.toInt(), 4f, listOf(InkPoint(100f, 100f, 0.5f), InkPoint(140f, 100f, 0.5f)), layerId = 1)
+        val afterErase = eraseHitTest(
+            strokes = listOf(mainStroke, answerStroke),
+            x = 120f,
+            y = 100f,
+            radius = 24f,
+            areaMode = true,
+            hiddenLayers = setOf(1),
+        )
+        assertEquals(1, afterErase.size)
+        assertEquals(1, afterErase.first().layerId)
+    }
 }

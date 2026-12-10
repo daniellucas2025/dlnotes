@@ -778,10 +778,29 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         return n.id
     }
 
-    suspend fun createNoteWithImage(title: String, imagePath: String): String {
+    suspend fun createNoteWithImage(
+        title: String,
+        imagePath: String,
+        sourceNoteId: String? = null,
+        sourceLabel: String = "",
+    ): String {
         val s = settings.value
         val activeFolder = folderFilter.value?.takeIf { it != "__PASTAS_ROOT__" }
-        val attJson = serializeAttachments(listOf(NoteAttachment.ImageItem(path = imagePath)))
+        val items = buildList<NoteAttachment> {
+            add(NoteAttachment.ImageItem(path = imagePath))
+            if (!sourceNoteId.isNullOrBlank()) {
+                add(
+                    NoteAttachment.LinkItem(
+                        label = sourceLabel.ifBlank { "Ver PDF de origem" },
+                        targetNoteId = sourceNoteId,
+                        pageIndex = 0,
+                        xNorm = 0.06f,
+                        yNorm = 0.03f,
+                    )
+                )
+            }
+        }
+        val attJson = serializeAttachments(items)
         val n = Note(
             title = title.ifBlank { "Recorte de PDF" },
             paper = s.defaultPaperSpec.ifBlank { s.paper.name },
@@ -796,9 +815,28 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         return n.id
     }
 
-    suspend fun appendImageToNote(noteId: String, imagePath: String): Boolean {
+    suspend fun appendImageToNote(
+        noteId: String,
+        imagePath: String,
+        sourceNoteId: String? = null,
+        sourceLabel: String = "",
+    ): Boolean {
         val n = db.notes().get(noteId) ?: return false
-        val list = deserializeAttachments(n.attachments) + NoteAttachment.ImageItem(path = imagePath)
+        val extras = buildList<NoteAttachment> {
+            add(NoteAttachment.ImageItem(path = imagePath))
+            if (!sourceNoteId.isNullOrBlank()) {
+                add(
+                    NoteAttachment.LinkItem(
+                        label = sourceLabel.ifBlank { "Ver PDF de origem" },
+                        targetNoteId = sourceNoteId,
+                        pageIndex = 0,
+                        xNorm = 0.06f,
+                        yNorm = 0.04f,
+                    )
+                )
+            }
+        }
+        val list = deserializeAttachments(n.attachments) + extras
         db.notes().upsert(n.copy(attachments = serializeAttachments(list), updatedAt = System.currentTimeMillis()))
         maybeSync()
         return true

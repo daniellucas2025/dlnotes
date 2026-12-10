@@ -379,6 +379,7 @@ data class InkStroke(
     val lineStyle: StrokeLineStyle = StrokeLineStyle.SOLID,
     val revealed: Boolean = false,
     val refWidth: Float = 0f,
+    val layerId: Int = 0,
 )
 
 fun strokeScaleForCanvas(s: InkStroke, pageContentWidthPx: Float): Float =
@@ -404,9 +405,10 @@ fun docPointsToCanonicalStroke(
     lineStyle: StrokeLineStyle,
     pageContentWidthPx: Float,
     pageHorizontalInsetPx: Float,
+    layerId: Int = 0,
 ): InkStroke {
     if (pageContentWidthPx <= 0f) {
-        return InkStroke(pen, color, widthPx, docPoints, alpha, filled, recordedAtMs, lineStyle, refWidth = 0f)
+        return InkStroke(pen, color, widthPx, docPoints, alpha, filled, recordedAtMs, lineStyle, refWidth = 0f, layerId = layerId)
     }
     val invScale = CANONICAL_INK_WIDTH / pageContentWidthPx
     val canonPts = docPoints.map { pt ->
@@ -422,6 +424,7 @@ fun docPointsToCanonicalStroke(
         recordedAtMs = recordedAtMs,
         lineStyle = lineStyle,
         refWidth = CANONICAL_INK_WIDTH,
+        layerId = layerId,
     )
 }
 
@@ -442,6 +445,7 @@ fun serializeStrokes(strokes: List<InkStroke>): String {
             .put("rev", s.revealed)
             .put("pts", pts)
         if (s.refWidth > 0f) obj.put("rw", s.refWidth.toDouble())
+        if (s.layerId != 0) obj.put("ly", s.layerId)
         arr.put(obj)
     }
     return arr.toString()
@@ -476,6 +480,7 @@ fun deserializeStrokes(json: String): List<InkStroke> {
                             lineStyle = ls,
                             revealed = o.optBoolean("rev", false),
                             refWidth = o.optDouble("rw", 0.0).toFloat(),
+                            layerId = o.optInt("ly", 0),
                         )
                     )
                 }
@@ -711,6 +716,9 @@ fun InkCanvas(
     rulerState: VirtualRulerState? = null,
     pageHorizontalInsetPx: Float = 0f,
     onPageContentWidthChange: (Float) -> Unit = {},
+    activeLayerId: Int = 0,
+    hiddenLayers: Set<Int> = emptySet(),
+    onStrokeFinishedAtDocX: ((Float) -> Unit)? = null,
     onAddStroke: (InkStroke) -> Unit,
     onEraseAt: (Float, Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -830,7 +838,11 @@ fun InkCanvas(
         val invZ = zoom.coerceAtLeast(0.1f)
         val px = (ev.getX(ptrIdx) - pan.x) / invZ
         val py = (ev.getY(ptrIdx) - pan.y) / invZ
-        val pPress = ev.getPressure(ptrIdx).coerceIn(0.1f, 1.5f)
+        val rawPress = ev.getPressure(ptrIdx).coerceIn(0.1f, 1.5f)
+        val tiltRad = if (isStylus) ev.getAxisValue(MotionEvent.AXIS_TILT, ptrIdx).coerceIn(0f, 1.57f) else 0f
+        val pPress = if (pen == PenType.PENCIL && tiltRad > 0.35f) {
+            (rawPress + ((tiltRad - 0.35f) / 0.65f).coerceIn(0f, 1.25f)).coerceIn(0.1f, 2.35f)
+        } else rawPress
         val mappedAction = when (ev.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> if (ev.actionIndex == ptrIdx) MotionEvent.ACTION_DOWN else -1
             MotionEvent.ACTION_POINTER_UP -> if (ev.actionIndex == ptrIdx) MotionEvent.ACTION_UP else -1
@@ -983,6 +995,7 @@ fun InkCanvas(
                         val pw = curPageContentWidthPx; val ins = curPageInsetPx
                         val picked = strokes.indices.filter { idx ->
                             val s = strokes[idx]
+                            if (s.layerId in hiddenLayers) return@filter false
                             val pts = s.points
                             if (lassoIncludePartial) pts.any { pt -> selRect.contains(strokePointToDoc(pt, s, pw, ins)) }
                             else pts.isNotEmpty() && pts.all { pt -> selRect.contains(strokePointToDoc(pt, s, pw, ins)) }
@@ -995,6 +1008,7 @@ fun InkCanvas(
                     val pw = curPageContentWidthPx; val ins = curPageInsetPx
                     val picked = strokes.indices.filter { idx ->
                         val s = strokes[idx]
+                        if (s.layerId in hiddenLayers) return@filter false
                         val pts = s.points
                         if (lassoIncludePartial) pts.any { pt ->
                             val dp = strokePointToDoc(pt, s, pw, ins)
@@ -1030,9 +1044,11 @@ fun InkCanvas(
                             docPointsToCanonicalStroke(
                                 activePen, color, width, pts, alpha,
                                 filled = shouldFill, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle,
-                                pageContentWidthPx = curPageContentWidthPx, pageHorizontalInsetPx = curPageInsetPx
+                                pageContentWidthPx = curPageContentWidthPx, pageHorizontalInsetPx = curPageInsetPx,
+                                layerId = activeLayerId
                             )
                         )
+                        onStrokeFinishedAtDocX?.invoke(s1.x)
                     } else if (s0 != null && onToggleTapeAt(s0.x, s0.y)) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
@@ -1059,9 +1075,11 @@ fun InkCanvas(
                                 docPointsToCanonicalStroke(
                                     activePen, color, width, active.toList(), alpha,
                                     filled = false, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle,
-                                    pageContentWidthPx = curPageContentWidthPx, pageHorizontalInsetPx = curPageInsetPx
+                                    pageContentWidthPx = curPageContentWidthPx, pageHorizontalInsetPx = curPageInsetPx,
+                                    layerId = activeLayerId
                                 )
                             )
+                            onStrokeFinishedAtDocX?.invoke(active.last().x)
                         }
                     } else if (scribbleToErase && !wasSnapped && effectiveShape == DrawShape.FREE && activePen != PenType.TAPE && isStrikeThroughEraseGesture(active, strokes, curPageContentWidthPx, curPageInsetPx)) {
                         var mnX = Float.MAX_VALUE; var mnY = Float.MAX_VALUE
@@ -1090,9 +1108,11 @@ fun InkCanvas(
                             docPointsToCanonicalStroke(
                                 activePen, color, width, finalPts, alpha,
                                 filled = shouldFill, recordedAtMs = recordedAudioElapsedMs(), lineStyle = lineStyle,
-                                pageContentWidthPx = curPageContentWidthPx, pageHorizontalInsetPx = curPageInsetPx
+                                pageContentWidthPx = curPageContentWidthPx, pageHorizontalInsetPx = curPageInsetPx,
+                                layerId = activeLayerId
                             )
                         )
+                        finalPts.maxOfOrNull { it.x }?.let { mx -> onStrokeFinishedAtDocX?.invoke(mx) }
                     }
                     active.clear()
                 }
@@ -1226,13 +1246,17 @@ fun InkCanvas(
         } else {
             for (i in 1 until pts.size) {
                 val a = pts[i - 1]; val b = pts[i]
-                val p = ((a.p + b.p) * 0.5f).coerceIn(0.2f, 1.4f)
+                val avgP = (a.p + b.p) * 0.5f
+                val isTiltShade = s.pen == PenType.PENCIL && avgP > 1.35f
+                val p = avgP.coerceIn(0.2f, if (isTiltShade) 2.35f else 1.4f)
                 val angleFactor = if (s.pen == PenType.CALLIGRAPHY) {
                     val dx = abs(b.x - a.x); val dy = abs(b.y - a.y)
                     0.45f + 0.85f * (dy / (dx + dy + 0.01f))
                 } else 1f
-                val w = s.width * angleFactor * ((1f - s.pen.pressureGain) + s.pen.pressureGain * p * 1.4f)
-                drawLine(c, Offset(a.x, a.y), Offset(b.x, b.y), strokeWidth = w.coerceAtLeast(1.5f), cap = s.pen.cap)
+                val tiltMul = if (isTiltShade) 1.55f else 1f
+                val w = s.width * angleFactor * tiltMul * ((1f - s.pen.pressureGain) + s.pen.pressureGain * p * 1.4f)
+                val segCol = if (isTiltShade) c.copy(alpha = (c.alpha * 0.58f).coerceAtLeast(0.18f)) else c
+                drawLine(segCol, Offset(a.x, a.y), Offset(b.x, b.y), strokeWidth = w.coerceAtLeast(1.5f), cap = s.pen.cap)
             }
         }
     }
@@ -1251,6 +1275,7 @@ fun InkCanvas(
                 translate(left = 0f, top = -scrollOffsetY)
             }) {
                 for (cs in cachedStrokes) {
+                    if (cs.stroke.layerId in hiddenLayers) continue
                     val sc = strokeScaleForCanvas(cs.stroke, pageContentWidthPx)
                     val ox = strokeOffsetXForCanvas(cs.stroke, pageHorizontalInsetPx)
                     val dMinX = cs.minX * sc + ox
@@ -1426,9 +1451,11 @@ fun eraseHitTest(
     highlighterOnly: Boolean = false,
     pageContentWidthPx: Float = 0f,
     pageHorizontalInsetPx: Float = 0f,
+    hiddenLayers: Set<Int> = emptySet(),
 ): List<InkStroke> {
     if (areaMode) {
         return strokes.filterNot { s ->
+            if (s.layerId in hiddenLayers) return@filterNot false
             if (highlighterOnly && s.pen != PenType.HIGHLIGHTER) return@filterNot false
             val sc = strokeScaleForCanvas(s, pageContentWidthPx)
             val ox = strokeOffsetXForCanvas(s, pageHorizontalInsetPx)
@@ -1451,6 +1478,10 @@ fun eraseHitTest(
     }
     val out = ArrayList<InkStroke>(strokes.size + 4)
     for (s in strokes) {
+        if (s.layerId in hiddenLayers) {
+            out.add(s)
+            continue
+        }
         if (highlighterOnly && s.pen != PenType.HIGHLIGHTER) {
             out.add(s)
             continue
@@ -1573,6 +1604,7 @@ fun PenToolbar(
     hasStudyTapes: Boolean = false,
     allTapesRevealed: Boolean = false,
     onToggleRevealTapes: () -> Unit = {},
+    onStartEyedropper: () -> Unit = {},
     minimized: Boolean = false,
     onToggleMinimize: () -> Unit = {},
     stabilizerEnabled: Boolean = false,
@@ -1940,6 +1972,23 @@ fun PenToolbar(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(Modifier.size(11.dp).clip(CircleShape).background(Color(color)).border(1.dp, Color.White, CircleShape))
+                            }
+                            // Botão Conta-gotas (capturar cor exata da página/PDF — S6)
+                            HoverTip("Conta-gotas (capturar cor da página)") {
+                                Box(
+                                    Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), CircleShape)
+                                        .clickable {
+                                            showToolPopup = false
+                                            onStartEyedropper()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Colorize, "Conta-gotas", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                }
                             }
                         }
                         // Indicadores discretos de página da paleta

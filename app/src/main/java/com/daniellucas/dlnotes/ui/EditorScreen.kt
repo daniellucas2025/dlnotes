@@ -184,6 +184,12 @@ fun EditorScreen(
     var readLaserMenu by remember { mutableStateOf(false) }
     var stabilizerEnabled by remember { mutableStateOf(false) }
     var zoomBoxEnabled by remember { mutableStateOf(false) }
+    var zoomBoxAutoAdvance by remember { mutableStateOf(true) }
+    var activeLayerId by remember { mutableIntStateOf(0) }
+    var hiddenLayers by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var layersDialog by remember { mutableStateOf(false) }
+    var eyedropperMode by remember { mutableStateOf(false) }
+    var addTabDialog by remember { mutableStateOf(false) }
     var flashcardsDialog by remember { mutableStateOf(false) }
     var saveAsTemplateDialog by remember { mutableStateOf(false) }
     var versionHistoryDialog by remember { mutableStateOf(false) }
@@ -1027,7 +1033,11 @@ fun EditorScreen(
             stabilizerEnabled = stabilizerEnabled,
             onToggleStabilizer = { stabilizerEnabled = !stabilizerEnabled },
             zoomBoxEnabled = zoomBoxEnabled,
-            onToggleZoomBox = { zoomBoxEnabled = !zoomBoxEnabled }
+            onToggleZoomBox = {
+                zoomBoxEnabled = !zoomBoxEnabled
+                if (zoomBoxEnabled && zoom < 1.8f) zoom = 2.0f
+            },
+            onStartEyedropper = { eyedropperMode = true }
         )
     }
 
@@ -1844,6 +1854,26 @@ fun EditorScreen(
                                         leadingIcon = { Icon(Icons.Default.Style, null) },
                                         onClick = { moreMenu = false; moreSubmenu = null; flashcardsDialog = true }
                                     )
+                                    DropdownMenuItem(
+                                        text = { Text("Camadas de Anotação (Ocultar/Mostrar)") },
+                                        leadingIcon = { Icon(Icons.Default.Layers, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; layersDialog = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Abrir outro documento em Aba") },
+                                        leadingIcon = { Icon(Icons.Default.Tab, null) },
+                                        onClick = { moreMenu = false; moreSubmenu = null; addTabDialog = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (zoomBoxEnabled) "Fechar Zoom Box (Auto-avanço)" else "Zoom Box (Escrita ampliada)") },
+                                        leadingIcon = { Icon(Icons.Default.ZoomIn, null) },
+                                        onClick = {
+                                            moreMenu = false; moreSubmenu = null
+                                            zoomBoxEnabled = !zoomBoxEnabled
+                                            if (zoomBoxEnabled && zoom < 1.8f) zoom = 2.0f
+                                            if (zoomBoxEnabled) mode = EditorMode.PEN
+                                        }
+                                    )
                                     if (hasPdf) {
                                         DropdownMenuItem(
                                             text = { Text("Recortar região do PDF (Print)") },
@@ -2285,7 +2315,68 @@ fun EditorScreen(
                         }
                     }
                 }
+            LaunchedEffect(n.id, n.title, hasPdf) {
+                OpenDocumentTabsStore.registerOpen(n.id, n.title, hasPdf)
+            }
             Column(Modifier.padding(pad).fillMaxSize()) {
+                if (!fullScreenMode) {
+                    OpenDocumentTabStrip(
+                        activeNoteId = n.id,
+                        onSelectTab = { targetId ->
+                            persistViewState()
+                            if (hasRealChanges()) {
+                                val snap = current()
+                                vm.save(snap.copy(updatedAt = System.currentTimeMillis()))
+                            }
+                            onOpenNote(targetId)
+                        },
+                        onCloseTab = { closeId ->
+                            val fallbackId = OpenDocumentTabsStore.closeTab(closeId)
+                            if (closeId == n.id) {
+                                if (fallbackId != null && fallbackId != n.id) onOpenNote(fallbackId)
+                                else onBack()
+                            }
+                        },
+                        onAddTabClick = { addTabDialog = true }
+                    )
+                }
+                if ((activeLayerId != 0 || hiddenLayers.isNotEmpty()) && !fullScreenMode) {
+                    val activeMeta = DefaultInkLayers.firstOrNull { it.id == activeLayerId } ?: DefaultInkLayers[0]
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Default.Layers, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Camada: ${activeMeta.name}" + if (hiddenLayers.isNotEmpty()) " • ${hiddenLayers.size} oculta(s)" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    hiddenLayers = if (1 in hiddenLayers) hiddenLayers - 1 else hiddenLayers + 1
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(26.dp)
+                            ) {
+                                Text(if (1 in hiddenLayers) "Mostrar Respostas" else "Ocultar Respostas", style = MaterialTheme.typography.labelSmall)
+                            }
+                            TextButton(
+                                onClick = { layersDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(26.dp)
+                            ) {
+                                Text("Gerenciar", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
                 if (pdfSearchOpen && hasPdf && !fullScreenMode) {
                     BackHandler(enabled = pdfSearchOpen) {
                         pdfSearchOpen = false
@@ -3812,6 +3903,10 @@ fun EditorScreen(
                             var pageBoxSize by remember { mutableStateOf(IntSize(1080, 1528)) }
                             val isBookmarked = idx in bookmarkedSet
                             val canSelectPdfText = mode != EditorMode.PEN || readOnlyPanMode || effectivePenOnly
+                            var pageLinks by remember(pdf.path, spec) { mutableStateOf<List<PdfInternalLink>>(emptyList()) }
+                            LaunchedEffect(pdf.path, spec) {
+                                pageLinks = extractPdfPageLinks(ctx, pdf.path, spec)
+                            }
                             Box(
                                 Modifier
                                     .fillMaxWidth()
@@ -3829,7 +3924,7 @@ fun EditorScreen(
                                             }
                                         }
                                     }
-                                    .pointerInput(idx, pdf.path, spec, pageBoxSize, canSelectPdfText, pdfTextSelection?.globalPageIdx) {
+                                    .pointerInput(idx, pdf.path, spec, pageBoxSize, canSelectPdfText, pdfTextSelection?.globalPageIdx, pageLinks) {
                                         if (!canSelectPdfText) return@pointerInput
                                         detectTapGestures(
                                             onLongPress = { pos ->
@@ -3852,11 +3947,39 @@ fun EditorScreen(
                                                     }
                                                 }
                                             },
-                                            onTap = {
+                                            onTap = { pos ->
                                                 if (pdfTextSelection != null || pdfEmptyAreaMenu != null) {
                                                     pdfTextSelection = null
                                                     pdfSelectionMoreMenu = false
                                                     pdfEmptyAreaMenu = null
+                                                    return@detectTapGestures
+                                                }
+                                                // Hiperlinks clicáveis nativos do PDF (sumários, planners e links externos — C6)
+                                                if (pageLinks.isNotEmpty()) {
+                                                    val w = pageBoxSize.width.toFloat().coerceAtLeast(1f)
+                                                    val h = pageBoxSize.height.toFloat().coerceAtLeast(1f)
+                                                    val hitLink = findPdfLinkAt(pageLinks, (pos.x / w).coerceIn(0f, 1f), (pos.y / h).coerceIn(0f, 1f))
+                                                    if (hitLink != null) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        if (hitLink.targetSrcPage != null) {
+                                                            val targetGlobal = pdfPageEntries.indexOfFirst { (item, sp, _) ->
+                                                                item.id == pdf.id && sp.srcPage == hitLink.targetSrcPage
+                                                            }.takeIf { it >= 0 } ?: hitLink.targetSrcPage.coerceIn(0, (pdfPageEntries.size - 1).coerceAtLeast(0))
+                                                            currentVisiblePdfPage = targetGlobal
+                                                            targetPdfSearchPage = targetGlobal
+                                                            scope.launch {
+                                                                runCatching { listState.animateScrollToItem(targetGlobal) }
+                                                            }
+                                                            android.widget.Toast.makeText(ctx, "Pág. ${targetGlobal + 1}", android.widget.Toast.LENGTH_SHORT).show()
+                                                        } else if (!hitLink.uri.isNullOrBlank()) {
+                                                            runCatching {
+                                                                ctx.startActivity(
+                                                                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(hitLink.uri))
+                                                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         )
@@ -4475,16 +4598,29 @@ fun EditorScreen(
                     rulerState = virtualRulerState,
                     pageHorizontalInsetPx = inkHorizontalInsetPx,
                     onPageContentWidthChange = { inkPageContentWidthPx = it },
+                    activeLayerId = activeLayerId,
+                    hiddenLayers = hiddenLayers,
+                    onStrokeFinishedAtDocX = { maxDocX ->
+                        if (zoomBoxEnabled && zoomBoxAutoAdvance && zoom > 1.2f && boxSize.width > 0) {
+                            val endScreenX = maxDocX * zoom + pan.x
+                            if (endScreenX > boxSize.width * 0.72f) {
+                                val nextPanX = (pan.x - boxSize.width * 0.42f).coerceAtLeast(-(boxSize.width * (zoom - 1f)))
+                                pan = clampPan(Offset(nextPanX, pan.y), zoom)
+                            }
+                        }
+                    },
                     onEraseInBounds = { minX, minY, maxX, maxY ->
                         val r = Rect(minX, minY, maxX, maxY)
                         val kept = strokes.filterNot { s ->
-                            s.points.any { p -> r.contains(strokePointToDoc(p, s, inkPageContentWidthPx, inkHorizontalInsetPx)) }
+                            s.layerId !in hiddenLayers &&
+                                s.points.any { p -> r.contains(strokePointToDoc(p, s, inkPageContentWidthPx, inkHorizontalInsetPx)) }
                         }
                         if (kept.size != strokes.size) { strokes.clear(); strokes.addAll(kept); strokeMutationTick++ }
                     },
                     onToggleTapeAt = { tx, ty ->
                         val hitIdx = strokes.indexOfLast { s ->
-                            isPointNearTapeStroke(s, tx, ty, pageContentWidthPx = inkPageContentWidthPx, pageHorizontalInsetPx = inkHorizontalInsetPx)
+                            s.layerId !in hiddenLayers &&
+                                isPointNearTapeStroke(s, tx, ty, pageContentWidthPx = inkPageContentWidthPx, pageHorizontalInsetPx = inkHorizontalInsetPx)
                         }
                         if (hitIdx >= 0) {
                             strokes[hitIdx] = strokes[hitIdx].copy(revealed = !strokes[hitIdx].revealed)
@@ -4504,7 +4640,8 @@ fun EditorScreen(
                     onEraseAt = { x, y ->
                         val kept = eraseHitTest(
                             strokes, x, y, eraserRadius, eraserAreaMode, eraseHighlighterOnly,
-                            pageContentWidthPx = inkPageContentWidthPx, pageHorizontalInsetPx = inkHorizontalInsetPx
+                            pageContentWidthPx = inkPageContentWidthPx, pageHorizontalInsetPx = inkHorizontalInsetPx,
+                            hiddenLayers = hiddenLayers
                         )
                         if (kept != strokes) { strokes.clear(); strokes.addAll(kept); strokeMutationTick++ }
                     },
@@ -5495,14 +5632,14 @@ fun EditorScreen(
                         onExportAll = { includeAnnotations ->
                             pdfExportRangeDialog = false
                             val exportAtts = if (includeAnnotations) attachments else attachments.filterIsInstance<NoteAttachment.PdfItem>()
-                            val exportStrokes = if (includeAnnotations) strokes else emptyList()
+                            val exportStrokes = if (includeAnnotations) strokes.filter { it.layerId !in hiddenLayers } else emptyList()
                             val exportPlain = if (includeAnnotations || !hasPdf) htmlToPlain(rich.toHtml()) else ""
                             scope.launch { exportAndSharePdf(ctx, n.title, exportPlain, exportAtts, exportStrokes, paperSpec = n.paper) }
                         },
                         onExportRange = { range, includeAnnotations ->
                             pdfExportRangeDialog = false
                             val exportAtts = if (includeAnnotations) attachments else attachments.filterIsInstance<NoteAttachment.PdfItem>()
-                            val exportStrokes = if (includeAnnotations) strokes else emptyList()
+                            val exportStrokes = if (includeAnnotations) strokes.filter { it.layerId !in hiddenLayers } else emptyList()
                             val exportPlain = if (includeAnnotations || !hasPdf) htmlToPlain(rich.toHtml()) else ""
                             scope.launch { exportAndSharePdf(ctx, n.title, exportPlain, exportAtts, exportStrokes, paperSpec = n.paper, pageRange = range) }
                         },
@@ -5672,17 +5809,19 @@ fun EditorScreen(
                             },
                             onSendToExistingNote = { targetId, imgPath ->
                                 pdfRegionCropDialog = false
+                                val srcLbl = "📎 ${n.title.ifBlank { "PDF" }} • Pág. ${currentVisiblePdfPage + 1}"
                                 scope.launch {
-                                    val ok = vm.appendImageToNote(targetId, imgPath)
-                                    val msg = if (ok) "Recorte enviado para a nota!" else "Não foi possível enviar o recorte."
+                                    val ok = vm.appendImageToNote(targetId, imgPath, sourceNoteId = n.id, sourceLabel = srcLbl)
+                                    val msg = if (ok) "Recorte + link de origem enviados para a nota!" else "Não foi possível enviar o recorte."
                                     android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             },
                             onCreateNewNote = { cropTitle, imgPath ->
                                 pdfRegionCropDialog = false
+                                val srcLbl = "📎 ${n.title.ifBlank { "PDF" }} • Pág. ${currentVisiblePdfPage + 1}"
                                 scope.launch {
-                                    vm.createNoteWithImage(cropTitle, imgPath)
-                                    android.widget.Toast.makeText(ctx, "Nova nota criada com o recorte!", android.widget.Toast.LENGTH_SHORT).show()
+                                    vm.createNoteWithImage(cropTitle, imgPath, sourceNoteId = n.id, sourceLabel = srcLbl)
+                                    android.widget.Toast.makeText(ctx, "Nova nota criada com recorte + link de origem!", android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             },
                             onSendToMindMap = { mmId, cropTitle, imgPath ->
@@ -6065,22 +6204,202 @@ fun EditorScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(145.dp)
-                            .padding(horizontal = 8.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Column(Modifier.fillMaxSize().padding(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Zoom Box (Área ampliada 2x)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { zoom = (zoom + 0.5f).coerceAtMost(3.5f) }) { Text("+ Zoom") }
-                                TextButton(onClick = { zoomBoxEnabled = false; zoom = 1f; pan = Offset.Zero }) { Text("Fechar") }
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    "Zoom Box (${String.format(java.util.Locale.US, "%.1fx", zoom)})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilterChip(
+                                    selected = zoomBoxAutoAdvance,
+                                    onClick = { zoomBoxAutoAdvance = !zoomBoxAutoAdvance },
+                                    label = { Text("Auto-avanço", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.height(28.dp)
+                                )
+                                IconButton(
+                                    onClick = { zoomBoxEnabled = false; zoom = 1f; pan = Offset.Zero },
+                                    modifier = Modifier.size(28.dp)
+                                ) { Icon(Icons.Default.Close, "Fechar Zoom Box", Modifier.size(16.dp)) }
                             }
-                            Text(
-                                "Use a S Pen normalmente na página acima com o zoom ampliado (${String.format(java.util.Locale.US, "%.1fx", zoom)}). Toque em + Zoom para aproximar mais.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilledTonalIconButton(
+                                    onClick = { pan = clampPan(Offset(pan.x + boxSize.width * 0.30f, pan.y), zoom) },
+                                    modifier = Modifier.size(32.dp)
+                                ) { Icon(Icons.Default.ChevronLeft, "Voltar esquerda", Modifier.size(18.dp)) }
+                                FilledTonalIconButton(
+                                    onClick = { pan = clampPan(Offset(pan.x - boxSize.width * 0.30f, pan.y), zoom) },
+                                    modifier = Modifier.size(32.dp)
+                                ) { Icon(Icons.Default.ChevronRight, "Avançar direita", Modifier.size(18.dp)) }
+                                FilledTonalButton(
+                                    onClick = {
+                                        pan = clampPan(Offset(0f, pan.y - 72f * zoom), zoom)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardReturn, null, Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Nova linha", style = MaterialTheme.typography.labelSmall)
+                                }
+                                OutlinedButton(
+                                    onClick = { zoom = (zoom - 0.4f).coerceAtLeast(1.2f); pan = clampPan(pan, zoom) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) { Text("−", style = MaterialTheme.typography.labelMedium) }
+                                OutlinedButton(
+                                    onClick = { zoom = (zoom + 0.4f).coerceAtMost(4.0f); pan = clampPan(pan, zoom) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) { Text("+", style = MaterialTheme.typography.labelMedium) }
+                            }
                         }
                     }
+                }
+                if (eyedropperMode) {
+                    var overlayRootPos by remember { mutableStateOf(Offset.Zero) }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .onGloballyPositioned { overlayRootPos = it.positionInRoot() }
+                            .pointerInput(Unit) {
+                                detectTapGestures { localPos ->
+                                    val screenX = (overlayRootPos.x + localPos.x).roundToInt()
+                                    val screenY = (overlayRootPos.y + localPos.y).roundToInt()
+                                    val act = ctx as? android.app.Activity
+                                    capturePixelColorFromWindow(act, screenX, screenY) { captured ->
+                                        eyedropperMode = false
+                                        if (captured != null) {
+                                            val opaque = captured or (0xFF shl 24)
+                                            toolConfigs[activePen] = curConfig.copy(color = opaque)
+                                            recentColors.remove(opaque)
+                                            recentColors.add(0, opaque)
+                                            if (recentColors.size > 6) recentColors.removeAt(recentColors.lastIndex)
+                                            persistPenState()
+                                            val hex = String.format("#%06X", opaque and 0xFFFFFF)
+                                            android.widget.Toast.makeText(ctx, "Cor capturada: $hex", android.widget.Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            android.widget.Toast.makeText(ctx, "Não foi possível capturar a cor.", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            }
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.Colorize, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text("Toque em qualquer cor na página", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                IconButton(onClick = { eyedropperMode = false }, modifier = Modifier.size(22.dp)) {
+                                    Icon(Icons.Default.Close, "Cancelar", Modifier.size(15.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (layersDialog) {
+                    val countsByLayer = remember(strokes.size, strokeMutationTick) {
+                        strokes.groupingBy { it.layerId }.eachCount()
+                    }
+                    InkLayersDialog(
+                        activeLayerId = activeLayerId,
+                        hiddenLayers = hiddenLayers,
+                        strokeCountsByLayer = countsByLayer,
+                        onSelectActiveLayer = { lid ->
+                            activeLayerId = lid
+                            hiddenLayers = hiddenLayers - lid
+                        },
+                        onToggleLayerVisibility = { lid ->
+                            hiddenLayers = if (lid in hiddenLayers) hiddenLayers - lid else hiddenLayers + lid
+                        },
+                        onClearLayer = { lid ->
+                            val kept = strokes.filterNot { it.layerId == lid }
+                            if (kept.size != strokes.size) {
+                                pushBatchStrokeUndo()
+                                strokes.clear(); strokes.addAll(kept)
+                                strokeMutationTick++
+                            }
+                        },
+                        onDismiss = { layersDialog = false }
+                    )
+                }
+                if (addTabDialog) {
+                    val candidates = remember(allNotes, n.id) {
+                        allNotes.filter { it.id != n.id && it.deletedAt == null && it.docType == "NOTE" }.take(30)
+                    }
+                    AlertDialog(
+                        onDismissRequest = { addTabDialog = false },
+                        title = { Text("Abrir documento em aba") },
+                        text = {
+                            if (candidates.isEmpty()) {
+                                Text("Nenhuma outra nota ou PDF disponível.")
+                            } else {
+                                androidx.compose.foundation.lazy.LazyColumn(
+                                    modifier = Modifier.heightIn(max = 320.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    items(candidates.size) { i ->
+                                        val cand = candidates[i]
+                                        val isCandPdf = cand.attachments.contains("\"type\":\"pdf\"")
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    addTabDialog = false
+                                                    persistViewState()
+                                                    if (hasRealChanges()) {
+                                                        val snap = current()
+                                                        vm.save(snap.copy(updatedAt = System.currentTimeMillis()))
+                                                    }
+                                                    OpenDocumentTabsStore.registerOpen(cand.id, cand.title, isCandPdf)
+                                                    onOpenNote(cand.id)
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 9.dp)
+                                        ) {
+                                            Icon(
+                                                if (isCandPdf) Icons.Default.PictureAsPdf else Icons.Default.Description,
+                                                null,
+                                                Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                cand.title.ifBlank { if (isCandPdf) "PDF sem título" else "Nota sem título" },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { addTabDialog = false }) { Text("Fechar") } }
+                    )
                 }
                 VirtualRulerOverlay(
                     state = virtualRulerState,

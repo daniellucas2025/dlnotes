@@ -1,7 +1,7 @@
 {
-  "versionCode": 113,
-  "versionName": "1.0.29",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.29-Teste.apk",
+  "versionCode": 114,
+  "versionName": "1.0.30",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.30-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.29 — Pílula de Seleção em PDF com 7 Ícones Intuitivos, Submenu IA Compacto & Ações em Área Vazia\n• Pílula flutuante de seleção de texto no PDF redesenhada com 7 ícones visuais intuitivos que cabem juntos sem rolar (Copiar, Grifar com A destacado em amarelo, Sublinhar, Sublinhado Ondulado com U ondulado, Riscar, Compartilhar e ⋮) + nomes flutuantes ao passar a caneta\n• Submenu ⋮ (Pesquisar / IA) muito mais compacto e minimalista — ideal para celular e sem nunca cortar a barra superior ou a barra móvel\n• Nova pílula minimalista ao pressionar e segurar em áreas vazias do PDF (sem texto): Colar (texto copiado ou traços do Laço) e Adicionar Caixa de Texto diretamente no ponto tocado"
+  "changelog": "DL Notes v1.0.30 — Hiperlinks Nativos em PDF, Abas de Documentos, Camadas de Respostas, Conta-gotas, Inclinação no Lápis, Recorte com Link & Zoom Box Auto-avanço\n• Hiperlinks clicáveis nativos em PDFs: toque em itens de sumários, índices ou abas de planners PDF para pular direto para a página de destino (ou abrir links externos)\n• Abas de documentos abertos no topo (até 6 PDFs/cadernos): alterne entre seus materiais de estudo em 1 toque igual a um navegador\n• Camadas de anotação (Principal, Respostas/Revisão e Extra): escreva resoluções em camada separada e oculte/mostre com 1 toque para refazer questões limpas\n• Conta-gotas na paleta de canetas (captura a cor exata de qualquer ponto da página/PDF) + sombreamento realista por inclinação no Lápis\n• Recorte de região do PDF agora gera automaticamente link clicável para voltar à página exata do PDF de origem + Zoom Box com avanço automático e botão Nova linha"
 }
