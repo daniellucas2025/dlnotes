@@ -150,6 +150,7 @@ fun EditorScreen(
     var pdfSearching by remember { mutableStateOf(false) }
     var pdfTextSelection by remember { mutableStateOf<PdfTextSelection?>(null) }
     var pdfSelectionMoreMenu by remember { mutableStateOf(false) }
+    var pdfEmptyAreaMenu by remember { mutableStateOf<Triple<Int, Offset, Offset>?>(null) }
     var pdfSelectionPageSizes by remember { mutableStateOf<Map<Int, IntSize>>(emptyMap()) }
     var focusCheckId by remember { mutableStateOf<String?>(null) }
     var currentVisiblePdfPage by remember { mutableIntStateOf(0) }
@@ -3839,17 +3840,23 @@ fun EditorScreen(
                                                 scope.launch {
                                                     val words = extractPdfPageWords(ctx, pdf.path, spec)
                                                     val hit = findNearestPdfWordIndex(words, xN, yN)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     if (hit >= 0) {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        pdfEmptyAreaMenu = null
                                                         pdfSelectionMoreMenu = false
                                                         pdfTextSelection = PdfTextSelection(idx, words, hit, hit)
+                                                    } else {
+                                                        pdfTextSelection = null
+                                                        pdfSelectionMoreMenu = false
+                                                        pdfEmptyAreaMenu = Triple(idx, Offset(xN, yN), pos)
                                                     }
                                                 }
                                             },
                                             onTap = {
-                                                if (pdfTextSelection != null) {
+                                                if (pdfTextSelection != null || pdfEmptyAreaMenu != null) {
                                                     pdfTextSelection = null
                                                     pdfSelectionMoreMenu = false
+                                                    pdfEmptyAreaMenu = null
                                                 }
                                             }
                                         )
@@ -4673,19 +4680,26 @@ fun EditorScreen(
                     val firstNr = selRects.firstOrNull()
                     val lastNr = selRects.lastOrNull()
                     val densityCur = LocalDensity.current
-                    val pillHpx = with(densityCur) { 52.dp.toPx() }
-                    val subMenuHpx = with(densityCur) { 360.dp.toPx() }
+                    val isPhoneViewport = with(densityCur) { boxSize.width.toDp() } < 600.dp
+                    val pillHpx = with(densityCur) { 46.dp.toPx() }
+                    val subMenuWdp = if (isPhoneViewport) 200.dp else 216.dp
+                    val subMenuMaxHdp = if (isPhoneViewport) 236.dp else 264.dp
+                    val subMenuHpx = with(densityCur) { subMenuMaxHdp.toPx() }
+                    val bottomSafePx = with(densityCur) { 74.dp.toPx() }
                     val selTopY = ((pageTopDocY + padV + (firstNr?.top ?: 0.2f) * pH) - scrollOffsetY) * zoom + pan.y
                     val selBotY = ((pageTopDocY + padV + (lastNr?.bottom ?: 0.24f) * pH) - scrollOffsetY) * zoom + pan.y
                     val selCenterX = (inkHorizontalInsetPx + (firstNr?.centerX ?: 0.5f) * pW) * zoom + pan.x
                     val targetY = if (!pdfSelectionMoreMenu) {
                         val above = selTopY - pillHpx - 14f
                         (if (above >= 12f) above else selBotY + 34f)
-                            .coerceIn(12f, (boxSize.height - pillHpx - 12f).coerceAtLeast(12f))
+                            .coerceIn(12f, (boxSize.height - pillHpx - bottomSafePx).coerceAtLeast(12f))
                     } else {
-                        (selTopY - 24f).coerceIn(12f, (boxSize.height - subMenuHpx - 12f).coerceAtLeast(12f))
+                        val below = selBotY + 12f
+                        val fitsBelow = below + subMenuHpx <= boxSize.height - bottomSafePx
+                        val rawY = if (fitsBelow) below else (selTopY - subMenuHpx - 10f)
+                        rawY.coerceIn(12f, (boxSize.height - subMenuHpx - bottomSafePx).coerceAtLeast(12f))
                     }
-                    val estW = with(densityCur) { if (pdfSelectionMoreMenu) 236.dp.toPx() else 340.dp.toPx() }
+                    val estW = with(densityCur) { if (pdfSelectionMoreMenu) subMenuWdp.toPx() else 282.dp.toPx() }
                     val targetX = (selCenterX - estW * 0.5f)
                         .coerceIn(10f, (boxSize.width - estW - 10f).coerceAtLeast(10f))
 
@@ -4733,81 +4747,146 @@ fun EditorScreen(
 
                     if (!pdfSelectionMoreMenu) {
                         Surface(
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
                             tonalElevation = 6.dp,
                             shadowElevation = 10.dp,
                             color = MaterialTheme.colorScheme.surface,
                             border = androidx.compose.foundation.BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                            modifier = Modifier
-                                .offset { IntOffset(targetX.roundToInt(), targetY.roundToInt()) }
-                                .widthIn(max = (with(densityCur) { boxSize.width.toDp() } - 20.dp).coerceAtLeast(220.dp))
+                            modifier = Modifier.offset { IntOffset(targetX.roundToInt(), targetY.roundToInt()) }
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                            ) {
-                                @Composable
-                                fun PillAction(label: String, onClick: () -> Unit) {
-                                    TextButton(
-                                        onClick = onClick,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(38.dp)
-                                    ) {
-                                        Text(
-                                            label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                                PillAction("Copiar") {
-                                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("PDF", selText))
-                                    android.widget.Toast.makeText(ctx, "Texto copiado!", android.widget.Toast.LENGTH_SHORT).show()
-                                    pdfTextSelection = null
-                                }
-                                PillAction("Grifar") { applyPdfTextMarkup(StrokeLineStyle.SOLID) }
-                                PillAction("Sublinhar") { applyPdfTextMarkup(StrokeLineStyle.UNDERLINE) }
-                                PillAction("Ondulado") { applyPdfTextMarkup(StrokeLineStyle.WAVY) }
-                                PillAction("Riscar") { applyPdfTextMarkup(StrokeLineStyle.SOLID, strikeMiddle = true) }
-                                PillAction("Compartilhar") {
-                                    runCatching {
-                                        val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(android.content.Intent.EXTRA_TEXT, selText)
-                                        }
-                                        ctx.startActivity(android.content.Intent.createChooser(share, "Compartilhar trecho").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                                    }
-                                    pdfTextSelection = null
-                                }
-                                Box(
-                                    Modifier
-                                        .width(1.dp)
-                                        .height(20.dp)
-                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                                )
-                                IconButton(
-                                    onClick = { pdfSelectionMoreMenu = true },
-                                    modifier = Modifier.size(38.dp)
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                                 ) {
-                                    Icon(Icons.Default.MoreVert, "Mais opções e IA", Modifier.size(18.dp))
+                                    // 1. Copiar
+                                    HoverTip("Copiar") {
+                                        IconButton(
+                                            onClick = {
+                                                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                cm.setPrimaryClip(android.content.ClipData.newPlainText("PDF", selText))
+                                                android.widget.Toast.makeText(ctx, "Texto copiado!", android.widget.Toast.LENGTH_SHORT).show()
+                                                pdfTextSelection = null
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) { Icon(Icons.Default.ContentCopy, "Copiar", Modifier.size(18.dp)) }
+                                    }
+                                    // 2. Grifar (letra A sobre faixa amarela de marca-texto — super intuitivo)
+                                    HoverTip("Grifar") {
+                                        IconButton(
+                                            onClick = { applyPdfTextMarkup(StrokeLineStyle.SOLID) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .size(22.dp)
+                                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
+                                                    .background(Color(0xBBFACC15)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    "A",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color(0xFF111827)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    // 3. Sublinhar reto
+                                    HoverTip("Sublinhar") {
+                                        IconButton(
+                                            onClick = { applyPdfTextMarkup(StrokeLineStyle.UNDERLINE) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) { Icon(Icons.Default.FormatUnderlined, "Sublinhar", Modifier.size(19.dp)) }
+                                    }
+                                    // 4. Sublinhado ondulado (letra U com linha ondulada logo abaixo — inconfundível)
+                                    HoverTip("Sublinhado ondulado") {
+                                        IconButton(
+                                            onClick = { applyPdfTextMarkup(StrokeLineStyle.WAVY) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            val waveTint = MaterialTheme.colorScheme.primary
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
+                                                Text(
+                                                    "U",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                androidx.compose.foundation.Canvas(Modifier.width(16.dp).height(5.dp)) {
+                                                    val p = androidx.compose.ui.graphics.Path().apply {
+                                                        moveTo(0f, size.height * 0.5f)
+                                                        quadraticTo(size.width * 0.25f, 0f, size.width * 0.5f, size.height * 0.5f)
+                                                        quadraticTo(size.width * 0.75f, size.height, size.width, size.height * 0.5f)
+                                                    }
+                                                    drawPath(
+                                                        p,
+                                                        color = waveTint,
+                                                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                                            width = 2.4f,
+                                                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // 5. Riscar
+                                    HoverTip("Riscar") {
+                                        IconButton(
+                                            onClick = { applyPdfTextMarkup(StrokeLineStyle.SOLID, strikeMiddle = true) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) { Icon(Icons.Default.FormatStrikethrough, "Riscar", Modifier.size(19.dp)) }
+                                    }
+                                    // 6. Compartilhar
+                                    HoverTip("Compartilhar") {
+                                        IconButton(
+                                            onClick = {
+                                                runCatching {
+                                                    val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(android.content.Intent.EXTRA_TEXT, selText)
+                                                    }
+                                                    ctx.startActivity(android.content.Intent.createChooser(share, "Compartilhar trecho").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                                                }
+                                                pdfTextSelection = null
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) { Icon(Icons.Default.Share, "Compartilhar", Modifier.size(18.dp)) }
+                                    }
+                                    Box(
+                                        Modifier
+                                            .padding(horizontal = 2.dp)
+                                            .width(1.dp)
+                                            .height(18.dp)
+                                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                                    )
+                                    // 7. Mais opções (IA & Web)
+                                    HoverTip("Pesquisar com IA e Web") {
+                                        IconButton(
+                                            onClick = { pdfSelectionMoreMenu = true },
+                                            modifier = Modifier.size(36.dp)
+                                        ) { Icon(Icons.Default.MoreVert, "Pesquisar com IA e Web", Modifier.size(18.dp)) }
+                                    }
                                 }
                             }
                         }
                     } else {
                         Surface(
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                             tonalElevation = 8.dp,
                             shadowElevation = 12.dp,
                             color = MaterialTheme.colorScheme.surface,
-                            border = androidx.compose.foundation.BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            border = androidx.compose.foundation.BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                             modifier = Modifier
                                 .offset { IntOffset(targetX.roundToInt(), targetY.roundToInt()) }
-                                .width(236.dp)
-                                .heightIn(max = 380.dp)
+                                .width(subMenuWdp)
+                                .heightIn(max = subMenuMaxHdp)
                         ) {
                             Column(Modifier.verticalScroll(rememberScrollState())) {
                                 Row(
@@ -4815,21 +4894,21 @@ fun EditorScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { pdfSelectionMoreMenu = false }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp)
                                 ) {
-                                    Icon(Icons.Default.ChevronLeft, "Voltar", Modifier.size(20.dp))
-                                    Spacer(Modifier.width(6.dp))
+                                    Icon(Icons.Default.ChevronLeft, "Voltar", Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
                                         "Pesquisar / IA",
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                 PdfWebSearchProvider.entries.forEach { provider ->
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable {
@@ -4837,44 +4916,46 @@ fun EditorScreen(
                                                 openPdfSelectionInWebSearch(ctx, provider, selText)
                                                 pdfTextSelection = null
                                             }
-                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                            .padding(horizontal = 11.dp, vertical = 8.dp)
                                     ) {
                                         Icon(
                                             when (provider) {
                                                 PdfWebSearchProvider.GEMINI, PdfWebSearchProvider.CHATGPT, PdfWebSearchProvider.PERPLEXITY -> Icons.Default.AutoAwesome
                                                 PdfWebSearchProvider.TRANSLATE -> Icons.Default.Translate
-                                                PdfWebSearchProvider.DICTIONARY -> Icons.Default.MenuBook
+                                                PdfWebSearchProvider.DICTIONARY -> Icons.AutoMirrored.Filled.MenuBook
                                                 else -> Icons.Default.Search
                                             },
                                             null,
-                                            Modifier.size(18.dp),
+                                            Modifier.size(16.dp),
                                             tint = if (provider.badge == "IA") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
                                             provider.label,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
                                         if (provider.badge == "IA") {
                                             Surface(
-                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+                                                shape = androidx.compose.foundation.shape.RoundedCornerShape(5.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer
                                             ) {
                                                 Text(
                                                     "IA",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.dp)
                                                 )
                                             }
                                         }
                                     }
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
@@ -4891,14 +4972,14 @@ fun EditorScreen(
                                             pdfSelectionMoreMenu = false
                                             pdfTextSelection = null
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                                        .padding(horizontal = 11.dp, vertical = 8.dp)
                                 ) {
-                                    Icon(Icons.Default.TextFields, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("Adicionar caixa de texto", style = MaterialTheme.typography.bodyMedium)
+                                    Icon(Icons.Default.TextFields, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Adicionar caixa de texto", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
@@ -4908,10 +4989,115 @@ fun EditorScreen(
                                             pdfTextSelection = null
                                             flashcardsDialog = true
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                                        .padding(horizontal = 11.dp, vertical = 8.dp)
                                 ) {
-                                    Icon(Icons.Default.Style, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("Enviar para Flashcards", style = MaterialTheme.typography.bodyMedium)
+                                    Icon(Icons.Default.Style, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Enviar para Flashcards", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+                // Pílula minimalista ao segurar em área vazia (sem texto) no PDF: Colar + Caixa de Texto
+                pdfEmptyAreaMenu?.let { (pageIdx, normPos, _) ->
+                    val pSize = pdfSelectionPageSizes[pageIdx] ?: IntSize(inkPageContentWidthPx.roundToInt().coerceAtLeast(1080), 1528)
+                    val pW = pSize.width.toFloat().coerceAtLeast(100f)
+                    val pH = pSize.height.toFloat().coerceAtLeast(100f)
+                    val padV = (pW * 0.005f).roundToInt().coerceAtLeast(2).toFloat()
+                    val avgH = if (itemHeights.isNotEmpty()) itemHeights.values.average().toFloat() else (pH + padV * 2f)
+                    var pageTopDocY = 0f
+                    for (i in 0 until pageIdx) {
+                        pageTopDocY += itemHeights[i]?.toFloat() ?: avgH
+                    }
+                    val densityCur = LocalDensity.current
+                    val pillWpx = with(densityCur) { 104.dp.toPx() }
+                    val pillHpx = with(densityCur) { 46.dp.toPx() }
+                    val bottomSafePx = with(densityCur) { 74.dp.toPx() }
+                    val tapScreenX = (inkHorizontalInsetPx + normPos.x * pW) * zoom + pan.x
+                    val tapScreenY = ((pageTopDocY + padV + normPos.y * pH) - scrollOffsetY) * zoom + pan.y
+                    val emptyX = (tapScreenX - pillWpx * 0.5f).coerceIn(10f, (boxSize.width - pillWpx - 10f).coerceAtLeast(10f))
+                    val emptyY = (tapScreenY - pillHpx - 14f).coerceIn(12f, (boxSize.height - pillHpx - bottomSafePx).coerceAtLeast(12f))
+                    Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                        tonalElevation = 6.dp,
+                        shadowElevation = 10.dp,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = androidx.compose.foundation.BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier.offset { IntOffset(emptyX.roundToInt(), emptyY.roundToInt()) }
+                    ) {
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                HoverTip("Colar") {
+                                    IconButton(
+                                        onClick = {
+                                            if (copiedStrokes.isNotEmpty()) {
+                                                val targetDocX = inkHorizontalInsetPx + normPos.x * pW
+                                                val targetDocY = pageTopDocY + padV + normPos.y * pH
+                                                val first = copiedStrokes.firstOrNull()?.points?.firstOrNull()
+                                                if (first != null) {
+                                                    val refS = copiedStrokes.first()
+                                                    val refSc = strokeScaleForCanvas(refS, inkPageContentWidthPx)
+                                                    val refOx = strokeOffsetXForCanvas(refS, inkHorizontalInsetPx)
+                                                    val dxDoc = targetDocX - (first.x * refSc + refOx)
+                                                    val dyDoc = targetDocY - (first.y * refSc)
+                                                    copiedStrokes.forEach { s ->
+                                                        val sc = strokeScaleForCanvas(s, inkPageContentWidthPx)
+                                                        strokes.add(s.copy(points = s.points.map { pt -> pt.copy(x = pt.x + dxDoc / sc, y = pt.y + dyDoc / sc) }))
+                                                    }
+                                                    strokeMutationTick++
+                                                    android.widget.Toast.makeText(ctx, "Traços colados!", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                            } else {
+                                                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                                                if (clipText.isNotBlank()) {
+                                                    attachments.add(
+                                                        NoteAttachment.TextBoxItem(
+                                                            text = clipText,
+                                                            pageIndex = pageIdx,
+                                                            xNorm = normPos.x.coerceIn(0.04f, 0.70f),
+                                                            yNorm = normPos.y.coerceIn(0.04f, 0.85f),
+                                                        )
+                                                    )
+                                                    android.widget.Toast.makeText(ctx, "Colado na folha!", android.widget.Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    android.widget.Toast.makeText(ctx, "Nada copiado na área de transferência.", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            pdfEmptyAreaMenu = null
+                                        },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(Icons.Default.ContentPaste, "Colar", Modifier.size(19.dp), tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                                Box(
+                                    Modifier
+                                        .width(1.dp)
+                                        .height(18.dp)
+                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                                )
+                                HoverTip("Caixa de texto") {
+                                    IconButton(
+                                        onClick = {
+                                            val created = NoteAttachment.TextBoxItem(
+                                                text = "",
+                                                pageIndex = pageIdx,
+                                                xNorm = normPos.x.coerceIn(0.04f, 0.70f),
+                                                yNorm = normPos.y.coerceIn(0.04f, 0.85f),
+                                            )
+                                            attachments.add(created)
+                                            editingTextBoxId = created.id
+                                            pdfEmptyAreaMenu = null
+                                        },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(Icons.Default.TextFields, "Caixa de texto", Modifier.size(19.dp))
+                                    }
                                 }
                             }
                         }

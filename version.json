@@ -1,7 +1,7 @@
 {
-  "versionCode": 112,
-  "versionName": "1.0.28",
-  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.28-Teste.apk",
+  "versionCode": 113,
+  "versionName": "1.0.29",
+  "apkLimitedUrl": "https://github.com/daniellucas2025/dlnotes-releases/releases/latest/download/DLNotes-v1.0.29-Teste.apk",
   "mandatory": false,
-  "changelog": "DL Notes v1.0.28 — Seleção de Texto em PDF com Alças Arrastáveis, Tooltips Hover, Exportar PDF Com/Sem Anotações & Barra Padronizada\n• Seleção de texto em PDF totalmente redesenhada: alças azuis em gota arrastáveis nas bordas para expandir/ajustar a seleção com fluidez, toque fora para fechar instantaneamente e pílula flutuante elegante logo acima da frase (Copiar, Grifar, Sublinhar, Ondulado, Riscar, Compartilhar e ⋮)\n• Submenu ⋮ limpo com ícones de IA e Web levando o texto completo da seleção para Peça ao Gemini, Perguntar ao ChatGPT, Perplexity, Traduzir, Pesquisa do Google, Pesquisa do Bing, Dicionário, Adicionar caixa de texto e Flashcards\n• Exportar / Compartilhar PDF agora permite escolher entre 'Com anotações' (grifos, desenhos e caixas) ou 'Sem anotações' (PDF original limpo)\n• Nomes flutuantes ao passar a caneta (hover) por cima de cada função nas barras móveis + Desfazer e Refazer padronizados na 7ª e 8ª posição nos modos Caneta/Pincel e Teclado\n• Remoção definitiva da opção redundante de importar/compartilhar pacotes .dlnote + redimensionamento do Laço calibrado para coordenadas normalizadas"
+  "changelog": "DL Notes v1.0.29 — Pílula de Seleção em PDF com 7 Ícones Intuitivos, Submenu IA Compacto & Ações em Área Vazia\n• Pílula flutuante de seleção de texto no PDF redesenhada com 7 ícones visuais intuitivos que cabem juntos sem rolar (Copiar, Grifar com A destacado em amarelo, Sublinhar, Sublinhado Ondulado com U ondulado, Riscar, Compartilhar e ⋮) + nomes flutuantes ao passar a caneta\n• Submenu ⋮ (Pesquisar / IA) muito mais compacto e minimalista — ideal para celular e sem nunca cortar a barra superior ou a barra móvel\n• Nova pílula minimalista ao pressionar e segurar em áreas vazias do PDF (sem texto): Colar (texto copiado ou traços do Laço) e Adicionar Caixa de Texto diretamente no ponto tocado"
 }
